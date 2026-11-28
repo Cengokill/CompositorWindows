@@ -80,6 +80,9 @@ test("appearance_locked_for_captured_brush",[]{
  require(unlocked(),"Appearance stayed locked after brush cancel");
  p.canvas->pointerDown({30,30},{});require(!unlocked(),"Second stroke did not lock appearance");
  p.canvas->pointerUp({30,30},{});require(unlocked()&&p.history.undoCount()==1,"Appearance stayed locked after a finished stroke");
+ opacity->setSliderDown(true);p.canvas->pointerDown({30,30},{});
+ require(opacity->isSliderDown()&&opacity->isEnabled()&&!blend->isEnabled()&&!percent->isEnabled(),"Brush released a held opacity slider");
+ p.canvas->pointerCancel();opacity->setSliderDown(false);require(unlocked()&&p.history.undoCount()==1,"Held opacity slider left the appearance locked or added a step");
 });
 test("gradient_remains_pending_and_redrag_uses_original",[]{
  MainWindow w(true);auto&p=w.addProject(example());action(w,"Gradient (G)");p.canvas->zoom=1;
