@@ -2,6 +2,8 @@
 #include "PropertyControls.h"
 #include "LayerPanelTokens.h"
 #include "LayerPanelWidgets.h"
+#include "SegmentedControl.h"
+#include "ToolbarControls.h"
 #include <QApplication>
 #include <QAbstractButton>
 #include <QButtonGroup>
@@ -63,7 +65,7 @@ protected:
     }
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
-        painter.fillRect(rect(), QColor("#1c1d20"));
+        painter.fillRect(rect(), QColor(layer_panel::canvasSurround));
         painter.setRenderHint(QPainter::Antialiasing);
         if (!ready) return;
         if (vectorscope) {
@@ -71,7 +73,7 @@ protected:
             double peak = 0;
             for (double value : scope.vectorscope) peak = std::max(peak, value);
             QImage image(side, side, QImage::Format_ARGB32);
-            image.fill(QColor("#1c1d20"));
+            image.fill(QColor(layer_panel::canvasSurround));
             if (peak > 0) {
                 for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {
                     const double value = scope.vectorscope[size_t(y * side + x)];
@@ -128,9 +130,9 @@ protected:
     }
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
-        painter.fillRect(rect(), QColor("#1c1d20"));
+        painter.fillRect(rect(), QColor(layer_panel::canvasSurround));
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor("#3a3c42"), 1));
+        painter.setPen(QPen(QColor(layer_panel::separator), 1));
         painter.drawLine(0, height() - 1, width(), 0);
         if (*parametric) {
             const auto table = settings->curve.toneTable();
@@ -140,10 +142,10 @@ protected:
                 if (i == 0) path.moveTo(at);
                 else path.lineTo(at);
             }
-            painter.setPen(QPen(QColor("#e4e5e7"), 1.4));
+            painter.setPen(QPen(QColor(layer_panel::primary), 1.4));
             painter.drawPath(path);
             const double splits[]{settings->curve.shadowSplit, settings->curve.darkSplit, settings->curve.lightSplit};
-            painter.setPen(QPen(QColor("#8d9098"), 1));
+            painter.setPen(QPen(QColor(layer_panel::secondary), 1));
             for (double split : splits) painter.drawLine(QPointF(split / 100 * (width() - 1), 0), QPointF(split / 100 * (width() - 1), height()));
             return;
         }
@@ -154,9 +156,9 @@ protected:
             if (i == 0) path.moveTo(at);
             else path.lineTo(at);
         }
-        painter.setPen(QPen(QColor("#e4e5e7"), 1.4));
+        painter.setPen(QPen(QColor(layer_panel::primary), 1.4));
         painter.drawPath(path);
-        painter.setBrush(QColor("#f2f2f2"));
+        painter.setBrush(QColor(layer_panel::knob));
         painter.setPen(Qt::NoPen);
         for (const auto& point : points()) painter.drawEllipse(toView(point), 3.5, 3.5);
     }
@@ -219,8 +221,8 @@ void paintThumb(QPainter& painter, const QRectF& bounds, bool hovered) {
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor(0, 0, 0, 70));
     painter.drawEllipse(bounds.translated(0, 1));
-    painter.setPen(QPen(QColor("#b9bdc7"), 1));
-    painter.setBrush(QColor(hovered ? "#ffffff" : "#e3e6eb"));
+    painter.setPen(QPen(QColor(layer_panel::secondary), 1));
+    painter.setBrush(hovered ? QColor(Qt::white) : QColor(layer_panel::knob));
     painter.drawEllipse(bounds.adjusted(0.5, 0.5, -0.5, -0.5));
     painter.restore();
 }
@@ -318,10 +320,10 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         if (underMouse()) {
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor("#3d4047"));
+            painter.setBrush(QColor(layer_panel::hover));
             painter.drawRoundedRect(QRectF(rect()), 6, 6);
         }
-        painter.setPen(QPen(QColor("#e4e5e7"), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setPen(QPen(QColor(layer_panel::primary), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         const QPointF center = rect().center();
         QPainterPath path;
         if (isChecked()) {
@@ -351,7 +353,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         if (underMouse()) {
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor("#3d4047"));
+            painter.setBrush(QColor(layer_panel::hover));
             painter.drawRoundedRect(QRectF(rect()), 6, 6);
         }
         painter.setPen(QPen(QColor(228, 229, 231, isChecked() ? 235 : 120), 1.3));
@@ -394,7 +396,7 @@ protected:
         painter.setBrush(gradient);
         painter.drawEllipse(origin, outer, outer);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor("#1c1d20"));
+        painter.setBrush(QColor(layer_panel::canvasSurround));
         painter.drawEllipse(origin, outer * 0.46, outer * 0.46);
         const QPointF knob = knobAt();
         paintThumb(painter, QRectF(knob.x() - 7, knob.y() - 7, 14, 14), underMouse());
@@ -455,7 +457,7 @@ QString hueStops(double center) {
 CameraRawPanel::CameraRawPanel(filters::CameraRawSettings settings, QWidget* parent) : QWidget(parent), settings_(std::move(settings)) {
     setObjectName("cameraRawPanel");
     setAttribute(Qt::WA_StyledBackground, true);
-    // Controls use the application's Windows theme; only the transparent scroll content needs overrides.
+    // Controls take the application style and the dialog the neutral surface; only the transparent scroll content needs overrides.
     setStyleSheet(
         "QWidget#cameraRawPanel QLabel { background: transparent; }"
         "QWidget#cameraRawPanel QScrollArea, QWidget#cameraRawPanel QScrollArea > QWidget > QWidget { background: transparent; border: 0; }");
@@ -638,6 +640,8 @@ void CameraRawPanel::build() {
     shadows->setText("▼");
     highlights->setAccessibleName("Highlight clipping");
     shadows->setAccessibleName("Shadow clipping");
+    markDialogPill(highlights);
+    markDialogPill(shadows);
     clips->addWidget(highlights);
     clips->addStretch(1);
     clips->addWidget(shadows);
@@ -676,9 +680,8 @@ void CameraRawPanel::build() {
         spin->setSingleStep(std::pow(10, -std::min(decimals, 1)));
         if (field) spin->setValue(*field);
         spin->setAccessibleName(name);
-        spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        styleAsPanelNumberField(spin);
         spin->setAlignment(Qt::AlignCenter);
-        spin->setFixedWidth(72);
         slider->setRange(0, 10000);
         slider->setSingleStep(1);
         slider->setPageStep(100);
@@ -743,7 +746,7 @@ void CameraRawPanel::build() {
         button->setText(name);
         button->setCheckable(true);
         button->setAccessibleName(name);
-        button->setAutoRaise(true);
+        markDialogPill(button);
         connect(button, &QToolButton::clicked, this, [this, tool] { arm(tool); });
         tools_[size_t(tool) - 1] = button;
         return button;
@@ -780,16 +783,11 @@ void CameraRawPanel::build() {
     auto* curvePages = new QWidget;
     auto* curvePageLayout = new QHBoxLayout(curvePages);
     curvePageLayout->setContentsMargins(0, 0, 0, 0);
-    auto* parametric = new QPushButton("Parametric");
-    auto* point = new QPushButton("Point");
-    parametric->setCheckable(true);
-    point->setCheckable(true);
-    parametric->setChecked(true);
-    auto* curveGroup = new QButtonGroup(curvePages);
-    curveGroup->addButton(parametric, 0);
-    curveGroup->addButton(point, 1);
-    curvePageLayout->addWidget(parametric);
-    curvePageLayout->addWidget(point);
+    auto* curveMode = new SegmentedControl({"Parametric", "Point"});
+    curveMode->setObjectName("cameraRawCurveMode");
+    curveMode->setAccessibleName("Curve Mode");
+    curvePageLayout->addWidget(curveMode);
+    curvePageLayout->addStretch(1);
     curvePageLayout->addWidget(toolButton("Curve Target", Tool::Curve));
     curve->addWidget(curvePages);
     auto* channel = glassCombo();
@@ -814,7 +812,7 @@ void CameraRawPanel::build() {
     presets->addItems({"Curve Preset", "Linear", "Medium Contrast", "Strong Contrast"});
     presets->setAccessibleName("Curve Preset");
     curve->addWidget(presets);
-    connect(curveGroup, &QButtonGroup::idClicked, this, [this, channel, graph](int id) { curveParametric_ = id == 0; channel->setVisible(id == 1); graph->update(); });
+    curveMode->changed = [this, channel, graph](int id) { curveParametric_ = id == 0; channel->setVisible(id == 1); graph->update(); };
     channel->setVisible(false);
     connect(channel, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, graph](int id) { curveChannel_ = id; graph->update(); });
     connect(presets, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, presets](int id) {
@@ -828,35 +826,20 @@ void CameraRawPanel::build() {
 
     auto* mixer = addSection(sections, "Mixer", "mixer", true, &eyes_.mixer, [this] { return settings_.mixer.adjusts(); });
     auto* mixerPages = new QHBoxLayout;
-    auto* hsl = new QPushButton("HSL");
-    auto* colors = new QPushButton("Color");
-    auto* points = new QPushButton("Point");
-    hsl->setCheckable(true);
-    colors->setCheckable(true);
-    points->setCheckable(true);
-    colors->setChecked(true);
-    auto* mixerGroup = new QButtonGroup(this);
-    mixerGroup->addButton(hsl, 0);
-    mixerGroup->addButton(colors, 1);
-    mixerGroup->addButton(points, 2);
-    mixerPages->addWidget(hsl);
-    mixerPages->addWidget(colors);
-    mixerPages->addWidget(points);
+    auto* mixerPage = new SegmentedControl({"HSL", "Color", "Point"});
+    mixerPage->setObjectName("cameraRawMixerPage");
+    mixerPage->setAccessibleName("Mixer Page");
+    mixerPage->setCurrentIndex(1);
+    mixerPages->addWidget(mixerPage);
+    mixerPages->addStretch(1);
     mixerPages->addWidget(toolButton("Mixer Target", Tool::Mixer));
     mixer->addLayout(mixerPages);
     auto* mixerTabs = new QHBoxLayout;
-    auto* hueTab = new QPushButton("Hue");
-    auto* satTab = new QPushButton("Saturation");
-    auto* lumTab = new QPushButton("Luminance");
-    for (auto* tab : {hueTab, satTab, lumTab}) tab->setCheckable(true);
-    hueTab->setChecked(true);
-    auto* tabGroup = new QButtonGroup(this);
-    tabGroup->addButton(hueTab, 0);
-    tabGroup->addButton(satTab, 1);
-    tabGroup->addButton(lumTab, 2);
-    mixerTabs->addWidget(hueTab);
-    mixerTabs->addWidget(satTab);
-    mixerTabs->addWidget(lumTab);
+    auto* mixerTab = new SegmentedControl({"Hue", "Saturation", "Luminance"});
+    mixerTab->setObjectName("cameraRawMixerTab");
+    mixerTab->setAccessibleName("Mixer Channel");
+    mixerTabs->addWidget(mixerTab);
+    mixerTabs->addStretch(1);
     auto* tabHost = new QWidget;
     tabHost->setLayout(mixerTabs);
     mixer->addWidget(tabHost);
@@ -882,7 +865,11 @@ void CameraRawPanel::build() {
         swatch->setFixedSize(28, 28);
         swatch->setAccessibleName(filters::CameraRawMixerSettings::names[size_t(i)]);
         const auto swatchColor = QColor::fromHsv(int(filters::CameraRawMixerSettings::centers[size_t(i)]), 180, 210);
-        swatch->setStyleSheet(QString("background:%1; border-radius:14px;").arg(swatchColor.name()));
+        // The chosen family carries a light ring; keyboard focus rings an unchosen one in the accent blue.
+        swatch->setStyleSheet(QString("QToolButton, QToolButton:hover, QToolButton:pressed { background: %1; border: 3px solid transparent; border-radius: 14px; padding: 0; min-width: 0; min-height: 0; }"
+                                      "QToolButton:focus { background: %1; border-color: %3; }"
+                                      "QToolButton:checked, QToolButton:checked:focus { background: %1; border-color: %2; }")
+                                  .arg(swatchColor.name(), layer_panel::primary, layer_panel::accent));
         familyGroup->addButton(swatch, i);
         swatches->addWidget(swatch);
     }
@@ -909,15 +896,15 @@ void CameraRawPanel::build() {
     pointLayout->addWidget(visualize);
     mixer->addWidget(pointHost);
     pointHost->hide();
-    connect(tabGroup, &QButtonGroup::idClicked, this, [this, hueRows, satRows, lumRows](int id) {
+    mixerTab->changed = [this, hueRows, satRows, lumRows](int id) {
         mixerTab_ = id;
         for (int i = 0; i < 8; ++i) {
             hueRows[size_t(i)]->setVisible(id == 0);
             satRows[size_t(i)]->setVisible(id == 1);
             lumRows[size_t(i)]->setVisible(id == 2);
         }
-    });
-    connect(mixerGroup, &QButtonGroup::idClicked, this, [this, tabHost, colorHost, pointHost, hueRows, satRows, lumRows](int id) {
+    };
+    mixerPage->changed = [this, tabHost, colorHost, pointHost, hueRows, satRows, lumRows](int id) {
         tabHost->setVisible(id == 0);
         colorHost->setVisible(id == 1);
         pointHost->setVisible(id == 2);
@@ -926,7 +913,7 @@ void CameraRawPanel::build() {
             satRows[size_t(i)]->setVisible(id == 0 && mixerTab_ == 1);
             lumRows[size_t(i)]->setVisible(id == 0 && mixerTab_ == 2);
         }
-    });
+    };
     connect(familyGroup, &QButtonGroup::idClicked, this, [this, familyHue, familySat, familyLum](int id) {
         mixerFamily_ = id;
         writing_ = true;
@@ -1124,7 +1111,8 @@ void CameraRawPanel::build() {
     geometry->addWidget(toolButton("Draw Guides", Tool::Guide));
     auto* clearGuides = new QPushButton("Clear Guides");
     clearGuides->setAccessibleName("Clear Guides");
-    geometry->addWidget(clearGuides);
+    markDialogPill(clearGuides);
+    geometry->addWidget(clearGuides, 0, Qt::AlignLeft);
     addSlider(geometry, "Vertical", &settings_.geometry.vertical, -100, 100, 0, 0, 0, {}, false);
     addSlider(geometry, "Horizontal", &settings_.geometry.horizontal, -100, 100, 0, 0, 0, {}, false);
     addSlider(geometry, "Rotate", &settings_.geometry.rotate, -45, 45, 0, 0, 0, {}, false);

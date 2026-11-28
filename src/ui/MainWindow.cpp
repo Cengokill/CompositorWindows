@@ -341,7 +341,10 @@ bool MainWindow::closeProject(int i){
         if(!p.saveJob.isNull()&&!waitForProjectSave(p))return false;
         if(!p.history.modified())break;
         tabs_->setCurrentIndex(i);
-        auto answer=QMessageBox::warning(this,"Unsaved Changes","Save changes before closing this project?",QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Save);
+        QMessageBox prompt(QMessageBox::Warning,"Unsaved Changes","Save changes before closing this project?",QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel,this);
+        prompt.setDefaultButton(QMessageBox::Save);
+        for(auto* button:prompt.buttons())ui::markDialogPill(button,button==prompt.button(QMessageBox::Save));
+        const auto answer=prompt.exec();
         if(answer==QMessageBox::Cancel)return false;
         if(answer==QMessageBox::Discard)break;
         try{if(!saveProject())return false;}catch(const std::exception&e){QMessageBox::critical(this,"Save Project",e.what());return false;}

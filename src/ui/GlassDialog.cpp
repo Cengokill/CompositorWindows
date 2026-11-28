@@ -67,6 +67,7 @@ QString glassStyleSheet() {
         QDialog[glassDialog="true"] QWidget#dialogContent { background: transparent; }
         QLabel[glassHeading="true"] { color: %1; font-size: 28px; font-weight: 600; }
         QLabel[glassSubtitle="true"] { color: %2; font-size: 13px; }
+        QLabel[glassFigure="true"] { color: %1; font-size: 18px; font-weight: 600; }
         QFrame[glassRule="true"] { background: %3; border: 0; }
         QFrame[glassCard="true"], QTextBrowser[glassCard="true"], QTreeView[glassCard="true"] { background: rgba(255,255,255,12); border: 1px solid rgba(255,255,255,34); border-radius: 16px; color: %1; }
         QTextBrowser[glassCard="true"] { padding: 14px; }

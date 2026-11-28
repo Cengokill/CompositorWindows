@@ -4,6 +4,9 @@
 #include "filters/CameraRaw.h"
 #include "ui/ImportCommit.h"
 #include "ui/LayerPanelWidgets.h"
+#include "ui/LayerPanelTokens.h"
+#include "ui/SegmentedControl.h"
+#include <QScrollArea>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -410,6 +413,78 @@ void slider_knob_geometry() {
         QApplication::sendEvent(wheel, &release);
     }, false);
 }
+int pixelsOf(QWidget& widget, const char* color) {
+    const auto image = widget.grab().toImage();
+    int found = 0;
+    for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) found += image.pixelColor(x, y).name() == color;
+    return found;
+}
+void modern_style() {
+    namespace tokens = compositor::ui::layer_panel;
+    Fixture f;
+    f.window.show();
+    rawModal(f, [](QDialog& dialog) {
+        QApplication::processEvents();
+        auto* panel = dialog.findChild<QWidget*>("cameraRawPanel");
+        require(panel, "Camera Raw content");
+        for (const char* title : {"Curve", "Effects", "Detail", "Optics", "Geometry", "Calibration"}) {
+            auto* section = field<QToolButton>(dialog, ("section." + std::string(title)).c_str());
+            if (!section->isChecked()) section->click();
+        }
+        QApplication::processEvents();
+        const QStringList families{"Reds", "Oranges", "Yellows", "Greens", "Aquas", "Blues", "Purples", "Magentas"};
+        int swatches = 0;
+        for (auto* button : panel->findChildren<QAbstractButton*>()) {
+            if (qobject_cast<QCheckBox*>(button) || button->property("dialogPill").toBool() || button->property("segment").toBool()) continue;
+            if (button->objectName().startsWith("section.") || button->objectName().startsWith("eye.")) continue;
+            require(button->isCheckable() && button->styleSheet().contains("border-radius: 14px"), "a Camera Raw button keeps the old style");
+            ++swatches;
+        }
+        require(swatches == 8, "eight mixer family swatches");
+        auto* box = dialog.findChild<QDialogButtonBox*>();
+        require(box->button(QDialogButtonBox::Ok)->property("dialogPill").toBool() && box->button(QDialogButtonBox::Ok)->property("primary").toBool(), "OK is the primary capsule");
+        require(box->button(QDialogButtonBox::Cancel)->property("dialogPill").toBool() && !box->button(QDialogButtonBox::Cancel)->property("primary").toBool(), "Cancel is a quiet capsule");
+        const auto surface = dialog.grab().toImage();
+        require(surface.pixelColor(4, surface.height() / 2).name() == tokens::background, "the panel uses the neutral surface");
+        auto* scroll = panel->findChild<QScrollArea*>();
+        require(scroll && scroll->widget()->minimumSizeHint().width() <= scroll->viewport()->width(), "every section fits the panel width");
+
+        auto* curveMode = compositor::ui::findSegmentedControl(&dialog, "cameraRawCurveMode");
+        auto* channel = field<QComboBox>(dialog, "cameraRawCurveChannel");
+        require(curveMode && curveMode->currentIndex() == 0 && !channel->isVisible(), "the parametric curve starts chosen");
+        curveMode->segment(1)->click();
+        require(channel->isVisible(), "Point shows the curve channel");
+        curveMode->segment(0)->click();
+        require(!channel->isVisible(), "Parametric hides the curve channel");
+        auto* page = compositor::ui::findSegmentedControl(&dialog, "cameraRawMixerPage");
+        auto* tab = compositor::ui::findSegmentedControl(&dialog, "cameraRawMixerTab");
+        require(page && tab && page->currentIndex() == 1 && !tab->isVisible(), "the Color page starts chosen");
+        page->segment(0)->click();
+        auto* redSaturation = field<QDoubleSpinBox>(dialog, "Reds Saturation");
+        require(tab->isVisible() && !redSaturation->isVisible(), "HSL starts on Hue");
+        tab->segment(1)->click();
+        require(redSaturation->isVisible(), "the Saturation tab shows its rows");
+        page->segment(2)->click();
+        require(!tab->isVisible() && !redSaturation->isVisible() && field<QCheckBox>(dialog, "cameraRawVisualize")->isVisible(), "Point shows its own page");
+        page->segment(1)->click();
+
+        auto* reds = field<QToolButton>(dialog, "Reds");
+        auto* blues = field<QToolButton>(dialog, "Blues");
+        require(pixelsOf(*reds, tokens::primary) > 20 && pixelsOf(*blues, tokens::primary) == 0, "only the chosen family is ringed");
+        blues->click();
+        require(pixelsOf(*blues, tokens::primary) > 20 && pixelsOf(*reds, tokens::primary) == 0, "the ring follows the chosen family");
+
+        auto* clip = field<QToolButton>(dialog, "clipHighlights");
+        require(pixelsOf(*clip, "#067dff") == 0, "an off clipping button is quiet");
+        clip->click();
+        require(pixelsOf(*clip, "#067dff") > 50, "an on clipping button fills with the accent blue");
+        auto* target = field<QToolButton>(dialog, "Curve Target");
+        target->click();
+        require(target->isChecked() && pixelsOf(*target, "#067dff") > 100, "an armed tool fills with the accent blue");
+        target->click();
+        require(!target->isChecked() && pixelsOf(*target, "#067dff") == 0, "a disarmed tool is quiet again");
+    }, false);
+}
 Document checkerboard() {
     auto picture = document(96, 64);
     std::vector<Pixel> pixels(std::size_t(picture.width) * picture.height);
@@ -577,7 +652,7 @@ void guided_lines() {
 }
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
-    const std::map<std::string, void (*)()> cases{{"identity_ok", identity_ok}, {"commit_ok", commit_ok}, {"commit_auto_white_balance", commit_auto_white_balance}, {"commit_during_native_preview", commit_during_native_preview}, {"native_preview_session", native_preview_session}, {"cancel_keeps", cancel_keeps}, {"texture_grading_session", texture_grading_session}, {"raw_import_history", raw_import_history}, {"hidden_group", hidden_group}, {"dock_and_menu", dock_and_menu}, {"slider_knob_geometry", slider_knob_geometry}, {"guided_lines", guided_lines}};
+    const std::map<std::string, void (*)()> cases{{"identity_ok", identity_ok}, {"modern_style", modern_style}, {"commit_ok", commit_ok}, {"commit_auto_white_balance", commit_auto_white_balance}, {"commit_during_native_preview", commit_during_native_preview}, {"native_preview_session", native_preview_session}, {"cancel_keeps", cancel_keeps}, {"texture_grading_session", texture_grading_session}, {"raw_import_history", raw_import_history}, {"hidden_group", hidden_group}, {"dock_and_menu", dock_and_menu}, {"slider_knob_geometry", slider_knob_geometry}, {"guided_lines", guided_lines}};
     try {
         require(argc == 2 && cases.contains(argv[1]), "provide named case");
         cases.at(argv[1])();

@@ -619,7 +619,8 @@ public:
         status_.setObjectName("filterPreviewStatus");status_.setWordWrap(true);status_.setStyleSheet("color: #989ba3; font-size: 11px;");layout_.addWidget(&status_);
         if(cameraRaw&&before_.selection){auto* note=new QLabel("Limited to the selection");note->setObjectName("cameraRawSelection");layout_.addWidget(note);}
         layout_.addWidget(&buttons_);apply_=buttons_.button(cameraRaw?QDialogButtonBox::Ok:QDialogButtonBox::Apply);apply_->setEnabled(cameraRaw);apply_->setDefault(true);buttons_.button(QDialogButtonBox::Cancel)->setAutoDefault(false);
-        if(!cameraRaw){ui::markDialogPill(apply_,true);ui::markDialogPill(buttons_.button(QDialogButtonBox::Cancel));}
+        ui::markDialogPill(apply_,true);ui::markDialogPill(buttons_.button(QDialogButtonBox::Cancel));
+        if(cameraRaw)dialog_.setProperty("neutralSurface",true);
         layout_.setContentsMargins(18,16,18,16);layout_.setSpacing(12);fields_.setVerticalSpacing(12);
         debounce_.setSingleShot(true);debounce_.setInterval(cameraRaw?16:120);
         const filters::Settings factory{};

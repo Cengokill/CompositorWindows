@@ -232,6 +232,8 @@ private:
     QTimer timer_;
 };
 
+QWidget* makeBusyBar(QWidget* parent) { return new ExportProgressStrip(1, parent); }
+
 ExportProgressDialog::ExportProgressDialog(QWidget* parent, const QString& title, const QString& heading, int count)
     : QDialog(parent), count_(count) {
     setWindowTitle(title);

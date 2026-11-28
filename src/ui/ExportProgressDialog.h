@@ -8,6 +8,9 @@ class QPushButton;
 
 namespace compositor::ui {
 class ExportProgressStrip;
+// The sliding Liquid Glass capsule of a single-file export, for other work with no honest percentage. It animates only
+// while it is visible.
+QWidget* makeBusyBar(QWidget* parent);
 // The window shown while an export writes files. Opaque, with Liquid Glass tiles: one tile per file when there are
 // two or more (up to 84; a longer export shows a bar that fills instead), each filling with accent-blue liquid and a check mark as its file is written; otherwise a bar with a
 // sliding capsule, since one file has no honest percentage. Cancel asks for a stop (the cancel handler is called once, the

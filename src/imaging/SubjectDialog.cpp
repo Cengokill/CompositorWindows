@@ -2,6 +2,8 @@
 #include "onnx_subject_provider.h"
 #include "../ui/PropertyControls.h"
 #include "../ui/LayerPanelWidgets.h"
+#include "../ui/ExportProgressDialog.h"
+#include "../ui/ToolbarControls.h"
 #include <QtConcurrent/QtConcurrentRun>
 #include <QComboBox>
 #include <QDialog>
@@ -12,7 +14,6 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QPainter>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
@@ -48,7 +49,7 @@ class SubjectDialog final:public QDialog {
     bool nonmodal_{};
     std::shared_ptr<const GrayMask> base_;
     QComboBox* quality_{};QWidget* advanced_{};QAbstractSpinBox* refine_{};QAbstractSpinBox* contrast_{};QAbstractSpinBox* shift_{};
-    Preview* preview_{};QLabel* status_{};QProgressBar* progress_{};QPushButton* apply_{};
+    Preview* preview_{};QLabel* status_{};QWidget* progress_{};QPushButton* apply_{};
     QPushButton* cancel_{};QCheckBox* previewEnabled_{};
     std::shared_ptr<const RgbaImage> completedPreview_;
     QFutureWatcher<Result> watcher_;QTimer debounce_;Stage stage_{Stage::Idle},pending_{Stage::Idle};
@@ -63,7 +64,7 @@ class SubjectDialog final:public QDialog {
         }else{auto* field=new QSpinBox(advanced_);field->setRange(low,high);field->setValue(value);field->setSuffix(suffix);spin=field;
             connect(slider,&QSlider::valueChanged,field,&QSpinBox::setValue);connect(field,&QSpinBox::valueChanged,this,[this,slider](int v){slider->setValue(v);queuePreview();});
         }
-        spin->setAccessibleName(text);label->setBuddy(spin);
+        ui::styleAsPanelNumberField(spin);spin->setAccessibleName(text);label->setBuddy(spin);
         layout->addWidget(label,row,0);layout->addWidget(slider,row,1);layout->addWidget(spin,row,2);
         return spin;
     }
@@ -117,15 +118,19 @@ class SubjectDialog final:public QDialog {
 public:
     SubjectDialog(QWidget* parent,const RgbaImage& source,const GrayMask* existing,const std::filesystem::path& model,const SubjectDialogOptions& options,bool nonmodal=false,SubjectDialogCallbacks callbacks={}):QDialog(parent),source_(std::make_shared<const RgbaImage>(source)),existing_(existing?std::make_shared<const GrayMask>(*existing):nullptr),model_(model),onApply_(options.onApply),callbacks_(std::move(callbacks)),nonmodal_(nonmodal){
         const auto setting=[](double value,int low,int high,int fallback){return std::isfinite(value)?int(std::lround(std::clamp(value,double(low),double(high)))):fallback;};
-        setWindowTitle(tr("Remove Background"));setObjectName("subjectPanel");setModal(!nonmodal_);resize(nonmodal_?440:760,nonmodal_?380:690);if(nonmodal_)setWindowFlags(Qt::Tool|Qt::WindowTitleHint|Qt::WindowCloseButtonHint);auto* layout=new QVBoxLayout(this);
+        setWindowTitle(tr("Remove Background"));setObjectName("subjectPanel");setModal(!nonmodal_);resize(nonmodal_?440:760,nonmodal_?380:690);if(nonmodal_)setWindowFlags(Qt::Tool|Qt::WindowTitleHint|Qt::WindowCloseButtonHint);auto* layout=new QVBoxLayout(this);layout->setContentsMargins(18,16,18,16);layout->setSpacing(12);setProperty("neutralSurface",true);
         preview_=new Preview(this);preview_->setImage(source);layout->addWidget(preview_,1);
         if(nonmodal_)preview_->hide();
         auto* qualityLayout=new QHBoxLayout;auto* qualityLabel=new QLabel(tr("Quality"),this);auto* qualityBox=new ui::CapsuleDropdown(this);qualityBox->useGlassPopup();quality_=qualityBox;quality_->setObjectName("backgroundQuality");quality_->addItems({tr("Basic"),tr("Advanced")});quality_->setCurrentIndex(options.initial.advanced?1:0);quality_->setAccessibleName(tr("Quality"));qualityLabel->setBuddy(quality_);qualityLayout->addWidget(qualityLabel);qualityLayout->addWidget(quality_);qualityLayout->addStretch();layout->addLayout(qualityLayout);
-        advanced_=new QWidget(this);auto* grid=new QGridLayout(advanced_);grid->setContentsMargins(0,0,0,0);refine_=control(grid,0,tr("Refine"),0,40,setting(options.initial.refineEdges,0,40,12),12,tr(" px"));contrast_=control(grid,1,tr("Contrast"),0,100,setting(options.initial.contrast,0,100,25),25,tr(" %"));shift_=control(grid,2,tr("Shift Edge"),-10,10,setting(options.initial.shiftEdge,-10,10,0),0,tr(" px"));advanced_->setVisible(options.initial.advanced);layout->addWidget(advanced_);
-        auto* guidance=new QLabel(tr("Works best with a distinct, opaque subject. Transparent objects, fine hair and fur may need manual mask cleanup."),this);guidance->setWordWrap(true);layout->addWidget(guidance);
-        status_=new QLabel(this);status_->setWordWrap(true);layout->addWidget(status_);progress_=new QProgressBar(this);progress_->setRange(0,0);progress_->setTextVisible(false);layout->addWidget(progress_);
-        previewEnabled_=new QCheckBox(tr("Preview"),this);previewEnabled_->setChecked(true);previewEnabled_->setObjectName("subjectPreviewEnabled");layout->addWidget(previewEnabled_);connect(previewEnabled_,&QCheckBox::toggled,this,[this]{publish();if(!nonmodal_)preview_->setImage(previewEnabled_->isChecked()&&completedPreview_?*completedPreview_:*source_);});
-        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Apply|QDialogButtonBox::Cancel,this);apply_=buttons->button(QDialogButtonBox::Apply);cancel_=buttons->button(QDialogButtonBox::Cancel);apply_->setObjectName("applySubjectMask");apply_->setEnabled(false);layout->addWidget(buttons);
+        advanced_=new QWidget(this);auto* grid=new QGridLayout(advanced_);grid->setContentsMargins(0,0,0,0);grid->setHorizontalSpacing(8);grid->setVerticalSpacing(12);grid->setColumnStretch(1,1);refine_=control(grid,0,tr("Refine"),0,40,setting(options.initial.refineEdges,0,40,12),12,tr(" px"));contrast_=control(grid,1,tr("Contrast"),0,100,setting(options.initial.contrast,0,100,25),25,tr(" %"));shift_=control(grid,2,tr("Shift Edge"),-10,10,setting(options.initial.shiftEdge,-10,10,0),0,tr(" px"));advanced_->setVisible(options.initial.advanced);layout->addWidget(advanced_);
+        // One label column, so the quality list and the three sliders start at the same place.
+        qualityLayout->setSpacing(8);auto labels=advanced_->findChildren<QLabel*>(Qt::FindDirectChildrenOnly);labels.append(qualityLabel);int labelWidth=0;for(auto* label:labels){label->ensurePolished();labelWidth=std::max(labelWidth,label->sizeHint().width());}for(auto* label:labels)label->setFixedWidth(labelWidth);
+        auto* guidance=new QLabel(tr("Works best with a distinct, opaque subject. Transparent objects, fine hair and fur may need manual mask cleanup."),this);guidance->setWordWrap(true);guidance->setProperty("optionCaption",true);layout->addWidget(guidance);
+        status_=new QLabel(this);status_->setObjectName("subjectStatus");status_->setWordWrap(true);status_->setProperty("optionCaption",true);layout->addWidget(status_);
+        // Shown only while a stage runs; it keeps its place so that the rows below do not move.
+        progress_=ui::makeBusyBar(this);progress_->setObjectName("subjectProgress");progress_->setAccessibleName(tr("Background removal progress"));auto keep=progress_->sizePolicy();keep.setRetainSizeWhenHidden(true);progress_->setSizePolicy(keep);progress_->hide();layout->addWidget(progress_);
+        previewEnabled_=new QCheckBox(tr("Preview"),this);previewEnabled_->setChecked(true);previewEnabled_->setObjectName("subjectPreviewEnabled");auto* footer=new QHBoxLayout;footer->addWidget(previewEnabled_);footer->addStretch();layout->addLayout(footer);connect(previewEnabled_,&QCheckBox::toggled,this,[this]{publish();if(!nonmodal_)preview_->setImage(previewEnabled_->isChecked()&&completedPreview_?*completedPreview_:*source_);});
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Apply|QDialogButtonBox::Cancel,this);apply_=buttons->button(QDialogButtonBox::Apply);cancel_=buttons->button(QDialogButtonBox::Cancel);apply_->setObjectName("applySubjectMask");apply_->setEnabled(false);ui::markDialogPill(apply_,true);ui::markDialogPill(cancel_);footer->addWidget(buttons);
         connect(buttons,&QDialogButtonBox::rejected,this,&SubjectDialog::reject);connect(apply_,&QPushButton::clicked,this,[this]{debounce_.stop();apply_->setEnabled(false);quality_->setEnabled(false);advanced_->setEnabled(false);pending_=Stage::Apply;launch(Stage::Apply);});
         connect(quality_,&QComboBox::currentIndexChanged,this,[this](int index){advanced_->setVisible(index==1);queuePreview();});
         debounce_.setSingleShot(true);connect(&debounce_,&QTimer::timeout,this,[this]{if(pending_!=Stage::Idle)launch(pending_);});
