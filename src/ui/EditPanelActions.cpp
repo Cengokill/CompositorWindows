@@ -51,8 +51,6 @@ ui::EditPanelHost MainWindow::makeEditPanelHost(EditorProject& project,const Doc
     host.valid=[this,owner,present]{return present()&&current()==owner;};
     host.view=[owner,present,state]{return present()&&owner->document?state->view(*owner->document):nullptr;};
     host.currentDocument=[owner,present]{return present()?owner->document:std::optional<Document>{};};
-    host.openColor=[this](effects_tools::PaletteColor color,const QString& title,std::function<void(effects_tools::PaletteColor)> changed){openEditPanelColor(color,title,std::move(changed));};
-    host.closeColor=[this](bool commit){closeEditPanelColor(commit);};
     host.stateChanged=[this,owner,present]{if(present()&&current()==owner)refresh(false,false);};
     host.sampleComposite=[owner,present,state](Point point)->std::optional<effects_tools::PaletteColor>{
         if(!present()||!owner->document)return {};

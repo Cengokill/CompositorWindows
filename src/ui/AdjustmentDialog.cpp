@@ -172,10 +172,24 @@ class AdjustmentPanel final:public ui::EditPanelSession {
     LevelsAdvancedControls* levelsControls{};
     QString balanceTone{"midtones"};
     HueAdvancedControls* hueControls{};
+    QPointer<QColorDialog> colorWindow_;
+    // The Stroke Color window (QColorDialog without options), held as an instance so that the canvas follows the choice.
+    // apply receives each color shown and the confirmed one, or nothing after Cancel so that the previous color returns.
+    void chooseColor(const QColor& initial,const QString& title,const std::function<void(const std::optional<QColor>&)>& apply){
+        if(colorWindow_||closed_||committing_)return;
+        const QPointer<QColorDialog> window=new QColorDialog(initial,&dialog);colorWindow_=window;window->setWindowTitle(title);
+        bool edited=false;
+        QObject::connect(window.data(),&QColorDialog::currentColorChanged,window.data(),[&edited,apply](const QColor& color){edited=true;apply(color);});
+        const bool accepted=window->exec()==QDialog::Accepted;
+        if(!window)return;
+        // A confirmation without a change keeps the stored color exactly, which may be finer than the window's 8 bits.
+        if(edited)apply(accepted?std::optional(window->currentColor()):std::nullopt);
+        window->deleteLater();colorWindow_=nullptr;
+    }
     void retire(){if(closed_&&!watcher.isRunning()&&!histogramWatcher.isRunning())deleteLater();}
     void finish(int answer){
         if(closed_)return;closed_=true;closing=true;previewCancelled->store(true);histogramCancelled->store(true);debounce.stop();
-        if(host_.closeColor)host_.closeColor(answer==QDialog::Accepted);
+        if(QDialog* window=colorWindow_.data())window->done(answer);
         if(!modal)ui::rememberEditPanel(&dialog);
         try{if(answer==QDialog::Accepted&&completed&&(!host_.valid||host_.valid())&&host_.commit)host_.commit({std::move(completed->document),std::move(completed->active),false});}
         catch(const std::exception& error){if(host_.error)host_.error(QString::fromUtf8(error.what()));}
@@ -316,8 +330,7 @@ class AdjustmentPanel final:public ui::EditPanelSession {
         QObject::connect(color,&QAbstractButton::clicked,&dialog,[this,update]{
             const auto c=vignetteSettings()["color"].toObject();
             auto store=[owner=QPointer<AdjustmentPanel>(this),update](effects_tools::PaletteColor color){if(!owner||owner->closed_||owner->committing_)return;auto v=owner->vignetteSettings();v["color"]=Object{{"red",color.red},{"green",color.green},{"blue",color.blue}};owner->writeVignette(v);update();owner->changed();};
-            if(host_.openColor){host_.openColor({c["red"].toDouble(),c["green"].toDouble(),c["blue"].toDouble()},"Color Picker (Vignette)",store);return;}
-            auto picked=QColorDialog::getColor(QColor::fromRgbF(c["red"].toDouble(),c["green"].toDouble(),c["blue"].toDouble()),&dialog,"Vignette color");if(picked.isValid())store({picked.redF(),picked.greenF(),picked.blueF()});
+            chooseColor(QColor::fromRgbF(c["red"].toDouble(),c["green"].toDouble(),c["blue"].toDouble()),"Vignette Color",[store,c](const std::optional<QColor>& picked){if(picked)store({picked->redF(),picked->greenF(),picked->blueF()});else store({c["red"].toDouble(),c["green"].toDouble(),c["blue"].toDouble()});});
         });
     }else if(kind=="Grain"){
         property("grainSettings","amount","Amount",25,0,100,1);property("grainSettings","size","Size",1.5,.5,20,2);property("grainSettings","roughness","Roughness",50,0,100,1);
@@ -363,9 +376,8 @@ class AdjustmentPanel final:public ui::EditPanelSession {
     }else if(kind=="Gradient Map"){
         for(const QString key:{"shadows","highlights"}){const QString name=key=="shadows"?"Shadows":"Highlights";auto*button=new ui::ColorWell;button->setObjectName("gradientMap"+name);button->setAccessibleName(name+" color");button->setFixedSize(button->sizeHint());auto* hex=ui::makeCaption({});auto update=[&,button,hex,key]{auto c=settings["gradientMapSettings"].toObject()[key].toObject();const auto shown=QColor::fromRgbF(c["red"].toDouble(key=="highlights"),c["green"].toDouble(key=="highlights"),c["blue"].toDouble(key=="highlights"));button->setColor(shown);hex->setText(shown.name());button->setToolTip(shown.name());button->setAccessibleDescription(shown.name());};update();reloadControls.push_back(update);
             auto* colorRow=new QWidget;auto* colorLayout=new QHBoxLayout(colorRow);colorLayout->setContentsMargins(0,0,0,0);colorLayout->setSpacing(10);colorLayout->addWidget(button);colorLayout->addWidget(hex,1);form.addRow(name,colorRow);form.labelForField(colorRow)->setMinimumHeight(ui::layer_panel::controlHeight);
-            QObject::connect(button,&QAbstractButton::clicked,&dialog,[&,key,update]{auto o=settings["gradientMapSettings"].toObject();auto c=o[key].toObject();
-                if(host_.openColor){QPointer<AdjustmentPanel> owner=this;host_.openColor({c["red"].toDouble(),c["green"].toDouble(),c["blue"].toDouble()},key=="highlights"?"Color Picker (Gradient Map Highlights)":"Color Picker (Gradient Map Shadows)",[owner,key,update](effects_tools::PaletteColor color){if(!owner||owner->closed_||owner->committing_)return;auto next=owner->settings["gradientMapSettings"].toObject();auto value=Object{{"red",color.red},{"green",color.green},{"blue",color.blue}};if(next[key].toObject()==value)return;next[key]=value;owner->settings["gradientMapSettings"]=next;update();owner->changed();});return;}
-                auto color=QColorDialog::getColor(QColor::fromRgbF(c["red"].toDouble(),c["green"].toDouble(),c["blue"].toDouble()),&dialog,key);if(color.isValid()){o[key]=Object{{"red",color.redF()},{"green",color.greenF()},{"blue",color.blueF()}};settings["gradientMapSettings"]=o;update();changed();}});}
+            QObject::connect(button,&QAbstractButton::clicked,&dialog,[this,button,key,update]{const auto c=settings["gradientMapSettings"].toObject()[key].toObject();
+                chooseColor(button->color(),key=="highlights"?"Highlights Color":"Shadows Color",[owner=QPointer<AdjustmentPanel>(this),key,update,c](const std::optional<QColor>& picked){if(!owner||owner->closed_||owner->committing_)return;auto next=owner->settings["gradientMapSettings"].toObject();const auto value=picked?Object{{"red",picked->redF()},{"green",picked->greenF()},{"blue",picked->blueF()}}:c;if(next[key].toObject()==value)return;next[key]=value;owner->settings["gradientMapSettings"]=next;update();owner->changed();});});}
         auto* reverse=flag("Reverse",settings["gradientMapSettings"].toObject()["reversed"].toBool(),[&](bool v){auto o=settings["gradientMapSettings"].toObject();o["reversed"]=v;settings["gradientMapSettings"]=o;});reloadControls.push_back([this,reverse]{reverse->setChecked(settings["gradientMapSettings"].toObject()["reversed"].toBool());});
     }else if(kind=="Levels"){
         auto* channel=dropdown("levelsChannel",{"RGB","Red","Green","Blue"});form.addRow("Channel",channel);form.labelForField(channel)->setMinimumHeight(ui::layer_panel::controlHeight);
@@ -446,7 +458,7 @@ class AdjustmentPanel final:public ui::EditPanelSession {
     QObject::connect(&watcher,&QFutureWatcher<PreviewResult>::finished,&dialog,[&]{if(closing){retire();return;}auto result=watcher.result();if(pending||runningRevision!=revision){start();return;}if(!result.error.isEmpty()){status.setText(result.error);apply->setEnabled(false);if(result.full){if(host_.error)host_.error(result.error);committing_=false;dialog.reject();}return;}completed=std::move(result.value);if(host_.valid&&!host_.valid()){committing_=false;cancel();return;}if(result.full){dialog.accept();return;}if(host_.preview)host_.preview(previewEnabled.isChecked()?std::make_shared<const Document>(completed->document):nullptr);preview.setPixmap(QPixmap::fromImage(result.image));status.setText(previewEnabled.isChecked()?"":"Original image");apply->setEnabled(true);});
     QObject::connect(apply,&QPushButton::clicked,&dialog,[&]{
         if(host_.valid&&!host_.valid()){cancel();return;}
-        if(host_.closeColor)host_.closeColor(true);
+        if(colorWindow_)colorWindow_->accept();
         if(!live){
             const auto exposure=settings["exposureSettings"].toObject(),grain=settings["grainSettings"].toObject();
             if((kind=="Exposure"&&exposure.value("exposure").toDouble()==0&&exposure.value("offset").toDouble()==0&&exposure.value("gamma").toDouble(1)==1)||(kind=="Grain"&&grain.value("amount").toDouble(25)==0)){dialog.reject();return;}
