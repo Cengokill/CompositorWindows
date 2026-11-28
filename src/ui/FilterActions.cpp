@@ -636,6 +636,7 @@ public:
                 name->setMinimumHeight(ui::layer_panel::controlHeight);
                 const double stepPerPixel=low==0.&&high==1.?spin->singleStep():0.;
                 ui::attachScrub(name,spin,{},stepPerPixel);
+                ui::setScrubDefault(spin,fallback);
             }
             connect(slider,&QSlider::valueChanged,&dialog_,[spin,first,last,logarithmic,stepDecimals](int v){const double normalized=first+(last-first)*v/10000.;const double factor=std::pow(10.,stepDecimals);spin->setValue(std::round((logarithmic?std::exp(normalized):normalized)*factor)/factor);});
             connect(spin,&QDoubleSpinBox::valueChanged,&dialog_,[slider,position](double v){QSignalBlocker block(slider);slider->setValue(position(v));});

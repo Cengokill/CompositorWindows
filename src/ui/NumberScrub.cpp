@@ -1,5 +1,6 @@
 #include "NumberScrub.h"
 #include "LayerPanelTokens.h"
+#include "PropertyControls.h"
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
 #include <QApplication>
@@ -24,6 +25,7 @@ namespace compositor::ui {
 namespace {
 constexpr int dragThreshold = 3;
 constexpr double fineFactor = .1, coarseFactor = 10;
+constexpr const char* defaultProperty = "scrubDefault";
 
 class Scrubber final : public QObject {
 public:
@@ -99,6 +101,11 @@ private:
             lastModifiers_ = mouse->modifiers();
             return true;
         }
+        case QEvent::MouseButtonDblClick: {
+            // The click before it only focused the field, so the reset is the one edit of the double-click.
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            return mouse->button() == Qt::LeftButton && usable() && reset();
+        }
         case QEvent::MouseMove:
             if (!pressed_) return false;
             drag(static_cast<QMouseEvent*>(event));
@@ -112,8 +119,7 @@ private:
                 // The field commits on editingFinished, so a drag is one edit, like typing a value and pressing Enter.
                 emit field_->editingFinished();
             } else {
-                field_->setFocus(Qt::MouseFocusReason);
-                if (auto* edit = field_->findChild<QLineEdit*>()) edit->selectAll();
+                focusField();
             }
             setHover(label_->underMouse());
             return true;
@@ -124,6 +130,24 @@ private:
             break;
         }
         return false;
+    }
+    void focusField() {
+        field_->setFocus(Qt::MouseFocusReason);
+        if (auto* edit = field_->findChild<QLineEdit*>()) edit->selectAll();
+    }
+    bool reset() {
+        const auto original = field_->property(defaultProperty);
+        if (!original.isValid()) return false;
+        const double before = value();
+        setValue(original.toDouble());
+        // Committed like a typed value; an unchanged value opens no edit.
+        if (value() != before) emit field_->editingFinished();
+        // A field of an options bar hands the focus back: while focused it keeps its text over the model's, and Ctrl+Z must show.
+        if (auto* property = dynamic_cast<PropertyNumber*>(field_); property && property->releaseFocus) {
+            property->clearFocus();
+            property->releaseFocus();
+        } else focusField();
+        return true;
     }
     void finish() {
         pressed_ = false;
@@ -194,6 +218,10 @@ void attachScrub(QLabel* label, QAbstractSpinBox* field, ScrubHistory history, d
     if (!label || !field || label->findChild<QObject*>("numberScrub")) return;
     auto* scrubber = new Scrubber(label, field, std::move(history), stepPerPixel);
     scrubber->setObjectName("numberScrub");
+}
+
+void setScrubDefault(QAbstractSpinBox* field, double value) {
+    if (field) field->setProperty(defaultProperty, value);
 }
 
 void installNumberScrubbing(QMainWindow* window, ScrubHistory hooks) {

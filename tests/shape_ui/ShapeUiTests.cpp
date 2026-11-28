@@ -346,6 +346,60 @@ void scrub_zoom_title(){
     for(const char* name:{"brushSize","textTracking"}){auto* field=w.findChild<QWidget*>(name);if(!field){auto any=w.findChildren<QDoubleSpinBox*>();for(auto* box:any)if(box->accessibleName()==(QString(name)=="brushSize"?"Brush diameter":"Tracking"))field=box;}
         REQUIRE(field);auto* label=field->parentWidget()->findChild<QLabel*>();REQUIRE(label&&label->cursor().shape()==Qt::SplitHCursor);}
 }
+// Double-clicking a caption in an options bar restores the original value, as one undo step where the field edits the document.
+void scrub_double_click_reset(){
+    MainWindow w(true);auto& p=w.addProject(fixture());w.resize(3200,900);w.show();shapeTool(w);draw(p,{10,12},{90,72});
+    auto doubleClick=[](QLabel* label){REQUIRE(label);for(auto type:{QEvent::MouseButtonPress,QEvent::MouseButtonRelease,QEvent::MouseButtonDblClick,QEvent::MouseButtonRelease})sendMouse(label,type,0);QApplication::processEvents();};
+    w.findChild<QCheckBox*>("shapeStroke")->setChecked(true);QApplication::processEvents();
+    auto* width=w.findChild<QDoubleSpinBox*>("shapeStrokeWidth");auto* label=captionOf(w,"shapeStrokeGroup");auto* slider=w.findChild<QSlider*>("shapeStrokeWidthSlider");
+    width->setValue(9);QMetaObject::invokeMethod(width,"editingFinished");const auto base=p.history.undoCount();const auto before=added(p);
+    doubleClick(label);
+    REQUIRE(width->value()==2&&slider->value()==2&&editing::decodeShapeStyle(added(p).shapeJson).strokeWidth==2);
+    REQUIRE(p.history.undoCount()==base+1&&p.history.undoName()=="Shape Style");
+    doubleClick(label);REQUIRE(width->value()==2&&p.history.undoCount()==base+1);
+    // A real Ctrl+Z, sent to whatever holds the focus after the double-click.
+    QWidget* focus=QApplication::focusWidget();QTest::keyClick(focus?focus:static_cast<QWidget*>(p.canvas),Qt::Key_Z,Qt::ControlModifier);QApplication::processEvents();
+    REQUIRE(p.history.undoCount()==base&&added(p)==before&&width->value()==9&&width->text().startsWith("9"));
+    width->setEnabled(false);doubleClick(label);REQUIRE(width->value()==9&&p.history.undoCount()==base);width->setEnabled(true);
+    // A drag still works after a double-click.
+    doubleClick(label);sendMouse(label,QEvent::MouseButtonPress,0);sendMouse(label,QEvent::MouseMove,10);sendMouse(label,QEvent::MouseButtonRelease,10);REQUIRE(width->value()==12);
+
+    command(w,"tool.zoom")->trigger();QApplication::processEvents();
+    auto* zoom=w.findChild<QDoubleSpinBox*>("zoomPercent");p.canvas->zoomAt(3,p.canvas->contentRect().center());QApplication::processEvents();
+    doubleClick(w.findChild<QLabel*>("zoomTitle"));REQUIRE(zoom->value()==100&&std::abs(p.canvas->zoom-1)<1e-9);
+
+    // The caption of a bar field: the scrub label that shares the closest container with it.
+    auto numberField=[&](const char* accessibleName){for(auto* box:w.findChildren<QDoubleSpinBox*>())if(box->accessibleName()==accessibleName&&box->property("numberField").toBool())return box;throw std::runtime_error(std::string("missing field ")+accessibleName);};
+    auto captionFor=[](QWidget* box)->QLabel*{for(auto* candidate:box->parentWidget()->findChildren<QLabel*>(Qt::FindDirectChildrenOnly))if(candidate->cursor().shape()==Qt::SplitHCursor)return candidate;return nullptr;};
+    auto resets=[&](const char* tool,const char* accessibleName,double changed,double wanted){
+        command(w,tool)->trigger();QApplication::processEvents();
+        auto* box=numberField(accessibleName);auto* caption=captionFor(box);REQUIRE(caption&&box->isEnabled());
+        box->setValue(changed);doubleClick(caption);
+        if(std::abs(box->value()-wanted)>1e-9)throw std::runtime_error(std::string(accessibleName)+" reset to "+std::to_string(box->value()));
+    };
+    resets("tool.brush","Brush diameter",300,40);
+    resets("tool.brush","Brush hardness",30,100);
+    resets("tool.brush","Brush opacity",30,100);
+    resets("tool.clone","Retouch diameter",300,40);
+    resets("tool.clone","Retouch hardness",30,0);
+    resets("tool.heal","Retouch hardness",30,100);
+    resets("tool.heal","Retouch opacity",30,100);
+    resets("tool.gradient","Gradient opacity",30,100);
+    command(w,"tool.wand")->trigger();QApplication::processEvents();
+    {auto* tolerance=w.findChild<QSpinBox*>("wandTolerance");tolerance->setValue(200);doubleClick(w.findChild<QLabel*>("wandToleranceCaption"));REQUIRE(tolerance->value()==32);}
+    shapeTool(w);QApplication::processEvents();
+    {kind(w)->choose(2);QApplication::processEvents();auto* line=w.findChild<QDoubleSpinBox*>("shapeLineWidth");line->setValue(30);doubleClick(captionOf(w,"shapeLineWidthGroup"));REQUIRE(line->value()==4);}
+    {kind(w)->choose(0);QApplication::processEvents();auto* corner=radius(w);corner->setValue(30);doubleClick(captionOf(w,"shapeCornerRadiusGroup"));REQUIRE(corner->value()==0);}
+    command(w,"tool.type")->trigger();QApplication::processEvents();
+    {auto* size=w.findChild<QDoubleSpinBox*>("textSize");size->setValue(90);doubleClick(captionOf(w,"textSizeGroup"));REQUIRE(size->value()==48);}
+
+    // Transform: X has no original value, Scale goes back to 100 percent.
+    command(w,"tool.move")->trigger();p.active="top";p.selected={p.active};QApplication::processEvents();
+    auto* xName=w.findChild<QLabel*>("transformCaptionX");auto* x=w.findChild<QDoubleSpinBox*>("transformGeometryX");REQUIRE(x&&xName);
+    const double position=x->value();doubleClick(xName);REQUIRE(x->value()==position);
+    auto* scale=w.findChild<QDoubleSpinBox*>("transformScale");REQUIRE(scale&&scale->isEnabled());scale->setValue(250);QApplication::processEvents();
+    doubleClick(w.findChild<QLabel*>("transformScaleCaption"));REQUIRE(std::abs(scale->value()-100)<1e-9);
+}
 // The Magic Wand sample, Crop ratio and Gradient color lists and the Type font and style lists open as rounded glass panels:
 // painted inside, transparent outside the rounded corners.
 bool glass(QWidget* popup){
@@ -496,4 +550,4 @@ void glass_darkens_bright_backdrops(){
     backdrop.fill(QColor(30,30,30));for(int y=0;y<16;++y)for(int x=0;x<16;++x)backdrop.setPixelColor(x,y,Qt::white);
     REQUIRE(ui::glassVeilOpacity(backdrop)>0.5);
 }
-int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}
+int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"scrub_double_click_reset",scrub_double_click_reset},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}

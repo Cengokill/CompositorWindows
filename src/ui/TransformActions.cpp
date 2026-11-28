@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "NumberScrub.h"
 #include "LayerPanel.h"
 #include "PropertyControls.h"
 #include "LayerPanelTokens.h"
@@ -233,7 +234,7 @@ void MainWindow::setupTransformActions(){
     auto*ratio=new LinkToggle;ratio->setObjectName("transformLockRatio");ratio->setAccessibleName("Lock aspect ratio");ratio->setToolTip("Lock aspect ratio");bar->addWidget(ratio);connect(ratio,&QCheckBox::toggled,this,[this](bool v){lockRatio_=v;});
     gap();
     ui::addToolbarCaption(bar,"Scale","transformScaleCaption");
-    auto*scale=new ui::PropertyNumber;scale->releaseFocus=[this]{if(canvas())canvas()->setFocus();};scale->setCompactDisplay(true);scale->setObjectName("transformScale");scale->setAccessibleName("Transform scale percent");scale->setRange(.01,100000);scale->setDecimals(2);scale->setValue(100);ui::styleAsNumberField(scale);bar->addWidget(scale);connect(scale,&QDoubleSpinBox::valueChanged,this,[this](double value){changeTransformDraft([&](Transform& draft){draft=editing_transform::scaledPercent(draft,value,transformScalePixelSize());});});
+    auto*scale=new ui::PropertyNumber;scale->releaseFocus=[this]{if(canvas())canvas()->setFocus();};scale->setCompactDisplay(true);scale->setObjectName("transformScale");scale->setAccessibleName("Transform scale percent");scale->setRange(.01,100000);scale->setDecimals(2);scale->setValue(100);ui::setScrubDefault(scale,100);ui::styleAsNumberField(scale);bar->addWidget(scale);connect(scale,&QDoubleSpinBox::valueChanged,this,[this](double value){changeTransformDraft([&](Transform& draft){draft=editing_transform::scaledPercent(draft,value,transformScalePixelSize());});});
     ui::addToolbarCaption(bar,"%","transformScaleUnit");
     geometryField(4,"transformGeometryAngle","Rotation angle");ui::addToolbarCaption(bar,"°","transformAngleUnit");
     gap();

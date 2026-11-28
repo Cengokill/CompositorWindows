@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "NumberScrub.h"
 #include "PropertyControls.h"
 #include "WrappingToolOptions.h"
 #include "LayerPanelTokens.h"
@@ -73,6 +74,7 @@ void MainWindow::setupBrushControls(){
     auto*size=ui::makeNumberField(1,2000,40,"Brush diameter");options->addGroup({ui::makeCaption("Size"),size,ui::makeCaption("px"),sizePressure});
     auto*hardness=ui::makeNumberField(0,100,100,"Brush hardness");options->addGroup({ui::makeCaption("Hardness"),slider(0),hardness,ui::makeCaption("%")});
     auto*opacity=ui::makeNumberField(1,100,100,"Brush opacity");options->addGroup({ui::makeCaption("Opacity"),slider(1),opacity,ui::makeCaption("%"),opacityPressure});
+    const graphics::BrushSessionSettings factory;ui::setScrubDefault(size,factory.radius*2);ui::setScrubDefault(hardness,factory.hardness*100);ui::setScrubDefault(opacity,factory.opacity*100);
     auto* colorWell=new ui::ColorWell;colorWell->setObjectName("brushColor");colorWell->setAccessibleName("Brush color");options->addGroup({ui::makeCaption("Color"),colorWell});
     connect(colorWell,&QAbstractButton::clicked,this,[this]{
         if(stroke_||retouch_||(current()&&current()->maskSelected))return;
