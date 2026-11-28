@@ -73,8 +73,13 @@ test("appearance_cannot_modify_pending_transform",[]{
 });
 test("appearance_locked_for_captured_brush",[]{
  MainWindow w(true);auto&p=w.addProject(example());action(w,"Brush (B)");auto*blend=named<QComboBox>(w,"layerBlend");auto*opacity=named<QSlider>(w,"layerOpacity");
+ auto*percent=named<QLineEdit>(w,"layerOpacityPercent");auto unlocked=[&]{return blend->isEnabled()&&opacity->isEnabled()&&percent->isEnabled();};
  const auto before=p.document;p.canvas->pointerDown({30,30},{});require(!blend->isEnabled()&&!opacity->isEnabled(),"Brush did not lock appearance");
+ require(!percent->isEnabled(),"Brush did not lock the opacity percentage");
  opacity->setValue(40);blend->setCurrentIndex(2);p.canvas->pointerCancel();require(p.document==before&&p.history.undoCount()==0,"Brush cancel leaked appearance edit");
+ require(unlocked(),"Appearance stayed locked after brush cancel");
+ p.canvas->pointerDown({30,30},{});require(!unlocked(),"Second stroke did not lock appearance");
+ p.canvas->pointerUp({30,30},{});require(unlocked()&&p.history.undoCount()==1,"Appearance stayed locked after a finished stroke");
 });
 test("gradient_remains_pending_and_redrag_uses_original",[]{
  MainWindow w(true);auto&p=w.addProject(example());action(w,"Gradient (G)");p.canvas->zoom=1;
@@ -86,7 +91,8 @@ test("gradient_remains_pending_and_redrag_uses_original",[]{
 test("gradient_settings_and_palette_rebuild_before_one_apply",[]{
  MainWindow w(true);auto&p=w.addProject(example());action(w,"Gradient (G)");const auto before=p.document;
  drag(p,{10,30},{110,30});const auto linear=p.gradientPreview;
- named<QComboBox>(w,"gradientShape")->setCurrentIndex(1);require(p.gradientPreview!=linear&&p.document==before,"Shape control did not update pending gradient");
+ auto*shape=ui::findSegmentedControl(&w,"gradientShape");require(shape,"Missing gradient shape control");
+ shape->choose(1);require(p.gradientPreview!=linear&&p.document==before,"Shape control did not update pending gradient");
  const auto radial=p.gradientPreview;action(w,"Swap (X)");require(p.gradientPreview!=radial&&p.document==before,"Palette did not update pending gradient");
  QTest::keyClick(&w,Qt::Key_Return);require(p.history.undoCount()==1&&p.history.undoName()=="Gradient","Gradient apply did not commit one transaction");
  auto undo=p.history.undo();require(undo&&undo->document==before,"Gradient undo lost exact original");
