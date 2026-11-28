@@ -26,6 +26,7 @@ namespace {
 constexpr int dragThreshold = 3;
 constexpr double fineFactor = .1, coarseFactor = 10;
 constexpr const char* defaultProperty = "scrubDefault";
+constexpr const char* afterResetProperty = "scrubAfterReset";
 
 class Scrubber final : public QObject {
 public:
@@ -102,7 +103,7 @@ private:
             return true;
         }
         case QEvent::MouseButtonDblClick: {
-            // The click before it only focused the field, so the reset is the one edit of the double-click.
+            // The click before it only focused the field, so the double-click itself holds at most one edit: the reset.
             auto* mouse = static_cast<QMouseEvent*>(event);
             return mouse->button() == Qt::LeftButton && usable() && reset();
         }
@@ -138,6 +139,8 @@ private:
     bool reset() {
         const auto original = field_->property(defaultProperty);
         if (!original.isValid()) return false;
+        // Arrow keys and the wheel leave their edit open on a focused field; close it so that the reset is a step of its own.
+        emit field_->editingFinished();
         const double before = value();
         setValue(original.toDouble());
         // Committed like a typed value; an unchanged value opens no edit.
@@ -147,6 +150,7 @@ private:
             property->clearFocus();
             property->releaseFocus();
         } else focusField();
+        if (const auto after = field_->property(afterResetProperty).value<std::function<void()>>()) after();
         return true;
     }
     void finish() {
@@ -220,8 +224,10 @@ void attachScrub(QLabel* label, QAbstractSpinBox* field, ScrubHistory history, d
     scrubber->setObjectName("numberScrub");
 }
 
-void setScrubDefault(QAbstractSpinBox* field, double value) {
-    if (field) field->setProperty(defaultProperty, value);
+void setScrubDefault(QAbstractSpinBox* field, double value, std::function<void()> afterReset) {
+    if (!field) return;
+    field->setProperty(defaultProperty, value);
+    field->setProperty(afterResetProperty, QVariant::fromValue(std::move(afterReset)));
 }
 
 void installNumberScrubbing(QMainWindow* window, ScrubHistory hooks) {

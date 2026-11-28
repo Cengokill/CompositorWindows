@@ -27,6 +27,7 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <tuple>
 using namespace compositor;
 #define REQUIRE(...) do{if(!(__VA_ARGS__))throw std::runtime_error(std::string("line ")+std::to_string(__LINE__)+": " #__VA_ARGS__);}while(false)
 Document fixture(){Document d;d.id="shape-witness";d.width=100;d.height=80;for(const char* id:{"bottom","middle","top"}){Layer l;l.id=id;l.name=id;l.transform={0,0,8,8};l.raster=Raster::filled(8,8,{50,60,70,255});d.layers.push_back(l);}return d;}
@@ -360,6 +361,11 @@ void scrub_double_click_reset(){
     // A real Ctrl+Z, sent to whatever holds the focus after the double-click.
     QWidget* focus=QApplication::focusWidget();QTest::keyClick(focus?focus:static_cast<QWidget*>(p.canvas),Qt::Key_Z,Qt::ControlModifier);QApplication::processEvents();
     REQUIRE(p.history.undoCount()==base&&added(p)==before&&width->value()==9&&width->text().startsWith("9"));
+    // Arrow steps leave their edit open while the field keeps the focus; the reset is still a step of its own.
+    width->setFocus();for(int i=0;i<5;++i)QTest::keyClick(width,Qt::Key_Up);REQUIRE(width->value()==14);
+    doubleClick(label);REQUIRE(width->value()==2&&p.history.undoCount()==base+2);
+    command(w,"edit.undo")->trigger();QApplication::processEvents();REQUIRE(width->value()==14&&editing::decodeShapeStyle(added(p).shapeJson).strokeWidth==14);
+    command(w,"edit.undo")->trigger();QApplication::processEvents();REQUIRE(width->value()==9&&p.history.undoCount()==base&&added(p)==before);
     width->setEnabled(false);doubleClick(label);REQUIRE(width->value()==9&&p.history.undoCount()==base);width->setEnabled(true);
     // A drag still works after a double-click.
     doubleClick(label);sendMouse(label,QEvent::MouseButtonPress,0);sendMouse(label,QEvent::MouseMove,10);sendMouse(label,QEvent::MouseButtonRelease,10);REQUIRE(width->value()==12);
@@ -367,6 +373,9 @@ void scrub_double_click_reset(){
     command(w,"tool.zoom")->trigger();QApplication::processEvents();
     auto* zoom=w.findChild<QDoubleSpinBox*>("zoomPercent");p.canvas->zoomAt(3,p.canvas->contentRect().center());QApplication::processEvents();
     doubleClick(w.findChild<QLabel*>("zoomTitle"));REQUIRE(zoom->value()==100&&std::abs(p.canvas->zoom-1)<1e-9);
+    // The field shows a whole percentage, so a view that only rounds to 100 still has to move to it.
+    p.canvas->zoomAt(1.004,p.canvas->contentRect().center());QApplication::processEvents();REQUIRE(zoom->value()==100);
+    doubleClick(w.findChild<QLabel*>("zoomTitle"));REQUIRE(std::abs(p.canvas->zoom-1)<1e-9);
 
     // The caption of a bar field: the scrub label that shares the closest container with it.
     auto numberField=[&](const char* accessibleName){for(auto* box:w.findChildren<QDoubleSpinBox*>())if(box->accessibleName()==accessibleName&&box->property("numberField").toBool())return box;throw std::runtime_error(std::string("missing field ")+accessibleName);};
@@ -386,10 +395,16 @@ void scrub_double_click_reset(){
     resets("tool.heal","Retouch opacity",30,100);
     resets("tool.gradient","Gradient opacity",30,100);
     command(w,"tool.wand")->trigger();QApplication::processEvents();
-    {auto* tolerance=w.findChild<QSpinBox*>("wandTolerance");tolerance->setValue(200);doubleClick(w.findChild<QLabel*>("wandToleranceCaption"));REQUIRE(tolerance->value()==32);}
+    {auto* tolerance=w.findChild<QSpinBox*>("wandTolerance");tolerance->setValue(200);doubleClick(w.findChild<QLabel*>("wandToleranceCaption"));REQUIRE(tolerance->value()==32&&QApplication::focusWidget()==p.canvas);}
     shapeTool(w);QApplication::processEvents();
     {kind(w)->choose(2);QApplication::processEvents();auto* line=w.findChild<QDoubleSpinBox*>("shapeLineWidth");line->setValue(30);doubleClick(captionOf(w,"shapeLineWidthGroup"));REQUIRE(line->value()==4);}
     {kind(w)->choose(0);QApplication::processEvents();auto* corner=radius(w);corner->setValue(30);doubleClick(captionOf(w,"shapeCornerRadiusGroup"));REQUIRE(corner->value()==0);}
+    // The shape sliders restore the same originals as the names, not the end of their tracks.
+    for(const auto& [index,name,wanted]:{std::tuple{0,"shapeStrokeWidth",2.},std::tuple{2,"shapeLineWidth",4.},std::tuple{0,"shapeCornerRadius",0.}}){
+        kind(w)->choose(index);QApplication::processEvents();w.findChild<QCheckBox*>("shapeStroke")->setChecked(true);QApplication::processEvents();
+        auto* box=w.findChild<QDoubleSpinBox*>(name);auto* track=w.findChild<QSlider*>(QString(name)+"Slider");REQUIRE(box&&track&&track->isEnabled());
+        box->setValue(30);QTest::mouseDClick(track,Qt::LeftButton);QApplication::processEvents();REQUIRE(box->value()==wanted);
+    }
     command(w,"tool.type")->trigger();QApplication::processEvents();
     {auto* size=w.findChild<QDoubleSpinBox*>("textSize");size->setValue(90);doubleClick(captionOf(w,"textSizeGroup"));REQUIRE(size->value()==48);}
 

@@ -616,13 +616,39 @@ void panel_label_reset(){
         });
         f.unchanged();
     }
+    // The value rows of a panel in the order they are shown, hidden effect groups included.
+    auto valueRows=[](QDialog& p){
+        std::vector<std::pair<QLabel*,QDoubleSpinBox*>> rows;
+        for(auto* form:p.findChildren<QFormLayout*>())for(int row=0;row<form->rowCount();++row){
+            auto* item=form->itemAt(row,QFormLayout::FieldRole);auto* value=item&&item->widget()?item->widget()->findChild<QDoubleSpinBox*>():nullptr;
+            if(value)if(auto* label=qobject_cast<QLabel*>(form->labelForField(item->widget())))rows.push_back({label,value});
+        }
+        return rows;
+    };
+    // The factory values are written out here, so that a wrong or missing one cannot agree with itself.
+    using Originals=std::vector<std::pair<const char*,double>>;
+    const std::map<std::string,Originals> originals{
+        {"Vignette",{{"Amount",35},{"Midpoint",50},{"Roundness",100},{"Feather",60},{"Highlights",25}}},
+        {"Tonal Contrast",{{"Amount",50},{"Radius",16},{"Shadows",40},{"Midtones",60},{"Highlights",30}}},
+        {"Lens Effects",{{"Threshold",90},{"Strength",50},{"Length",60},{"Blue",80},{"Threshold",90},{"Star strength",50},{"Star length",12},{"Star angle",15},
+            {"Mist strength",50},{"Size",30},{"Prism strength",80},{"Copies",5},{"Offset",6},{"Prism angle",180},{"Blur",0},{"Radius",2},{"Brightness",50},{"Ring",100}}}};
     // An applied layer reopens on its stored values; the reset still goes back to the factory ones.
     for(const auto& [command,title,label,stored,factory]:{std::tuple{"adjust.new.vignette","Vignette","Amount",81.,35.},std::tuple{"adjust.new.tonal_contrast","Tonal Contrast","Amount",81.,50.},std::tuple{"adjust.new.lens_effects","Lens Effects","Strength",81.,50.}}){
         Fixture f;
-        panel(f.window,command,title,[&,label,stored](QDialog& p){ready(p);field(p,label)->setValue(stored);ready(p);apply(p)->click();wait([guard=QPointer<QDialog>(&p)]{return !guard||!guard->isVisible();},"first Apply");});
+        panel(f.window,command,title,[&,title,label,stored](QDialog& p){
+            ready(p);const auto rows=valueRows(p);const auto& wanted=originals.at(title);require(rows.size()==wanted.size(),"every value row has an expected original");
+            for(size_t i=0;i<rows.size();++i)rows[i].second->setValue(wanted[i].second==rows[i].second->maximum()?rows[i].second->minimum():rows[i].second->maximum());
+            field(p,label)->setValue(stored);ready(p);apply(p)->click();wait([guard=QPointer<QDialog>(&p)]{return !guard||!guard->isVisible();},"first Apply");});
         const auto applied=f.project.document;require(f.project.history.undoCount()==2,"creation and settings history");
-        panel(f.window,"adjust.edit",title,[&,label,stored,factory](QDialog& p){
+        panel(f.window,"adjust.edit",title,[&,title,label,stored,factory](QDialog& p){
             expect(field(p,label)->value(),stored,"stored value on reopen");
+            const auto rows=valueRows(p);const auto& wanted=originals.at(title);require(rows.size()==wanted.size(),"every reopened row has an expected original");
+            for(size_t i=0;i<rows.size();++i){
+                const auto what=std::string(command)+" "+wanted[i].first;
+                require(rows[i].first->text()==wanted[i].first,"the rows keep their order");
+                if(std::abs(rows[i].second->value()-wanted[i].second)<=1e-9)throw std::runtime_error(what+" reopened on its original");
+                doubleClickName(rows[i].first);expect(rows[i].second->value(),wanted[i].second,what);
+            }
             doubleClickName(name(p,label));expect(field(p,label)->value(),factory,std::string(command)+" factory reset");
             sweep(p,command);
             p.reject();
