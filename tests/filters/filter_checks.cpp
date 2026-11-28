@@ -3,6 +3,8 @@
 #include "graphics/PixelAlgorithms.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <thread>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -152,6 +154,94 @@ void testSharpen(){
     for(int y=0;y<20;++y)for(int x=0;x<40;++x){float v=x<20?-1.f:2.f;hdr->setPixel(x,y,{v,v,v,1});}
     q=request(Kind::Sharpen,rasterFromDeep(*hdr));q.deepSource=hdr;q.settings.sharpenRadius=2;
     deepResult=apply(q);require(deepResult.deep&&deepResult.deep->pixel(19,10)[0]<-1.f&&deepResult.deep->pixel(20,10)[0]>2.f,"sharpen retains HDR range");
+}
+// Grain on brightness (`grain`) and on color alone (`speckle`, brightness kept), from a fixed generator.
+std::shared_ptr<const Raster> speckled(int w,int h,int grain,int speckle,bool edge=false){
+    std::uint32_t state=0x9E3779B9u;
+    auto next=[&state](int span){state=state*1664525u+1013904223u;return span?int((state>>16)%std::uint32_t(2*span+1))-span:0;};
+    return image(w,h,[&](int x,int){
+        const int base=(edge?(x<w/2?70:190):128)+next(grain);
+        const int red=next(speckle),blue=next(speckle);
+        const int green=int(std::lround(-(.2126*red+.0722*blue)/.7152));
+        return Pixel{std::uint8_t(base+red),std::uint8_t(base+green),std::uint8_t(base+blue),255};
+    });
+}
+double luma(const Pixel& p){return .2126*p.r+.7152*p.g+.0722*p.b;}
+double spread(const Raster& r,int left,int right,const std::function<double(const Pixel&)>& value){
+    double sum=0,square=0;int n=0;
+    for(int y=0;y<r.height;++y)for(int x=left;x<right;++x){const double v=value(r.pixel(x,y));sum+=v;square+=v*v;++n;}
+    return std::sqrt(std::max(0.,square/n-(sum/n)*(sum/n)));
+}
+double level(const Raster& r,int x){double sum=0;for(int y=0;y<r.height;++y)sum+=r.pixel(x,y).g;return sum/r.height;}
+void testReduceNoise(){
+    const Settings defaults;
+    require(defaults.reduceNoiseStrength==50&&defaults.reduceNoiseDetail==50&&defaults.reduceNoiseColor==50,"reduce noise defaults");
+    Settings bad;bad.reduceNoiseStrength=-3;bad.reduceNoiseDetail=400;bad.reduceNoiseColor=std::nan("");
+    const auto fixed=bad.normalized();require(fixed.reduceNoiseStrength==0&&fixed.reduceNoiseDetail==100&&fixed.reduceNoiseColor==50,"reduce noise ranges");
+    require(!supportsHdr(Kind::ReduceNoise),"reduce noise is SDR only");
+
+    // Taller than one parallel band.
+    const auto flat=speckled(96,160,24,0);
+    auto job=request(Kind::ReduceNoise,flat);job.settings.reduceNoiseColor=0;
+    auto at=[&](double strength,double detail){job.settings.reduceNoiseStrength=strength;job.settings.reduceNoiseDetail=detail;return apply(job).raster;};
+    const double before=spread(*flat,0,96,luma);
+    const double light=spread(*at(20,50),0,96,luma),strong=spread(*at(100,50),0,96,luma);
+    require(light<before&&strong<light&&strong<before*.35,"strength smooths luminance grain");
+    require(spread(*at(60,100),0,96,luma)>spread(*at(60,0),0,96,luma)*1.1,"preserve details keeps more texture");
+    require(at(100,50)->rgba()==at(100,50)->rgba(),"reduce noise is deterministic across bands");
+
+    const auto step=speckled(96,96,24,0,true);
+    job.source=step;job.transform={0,0,96,96};
+    const auto stepped=at(100,50);
+    require(level(*stepped,48)-level(*stepped,47)>100,"a strong edge stays a step");
+    require(spread(*stepped,0,44,luma)<spread(*step,0,44,luma)*.35,"grain beside the edge is smoothed");
+    require(spread(*at(100,100),48,96,luma)<spread(*step,48,96,luma),"extreme settings still smooth");
+
+    const auto colored=speckled(96,96,0,30);
+    auto red=[](const Pixel& p){return p.r-luma(p);};
+    auto blue=[](const Pixel& p){return p.b-luma(p);};
+    job=request(Kind::ReduceNoise,colored);job.settings.reduceNoiseStrength=0;job.settings.reduceNoiseColor=100;
+    const auto calm=apply(job).raster;
+    require(spread(*calm,0,96,red)<spread(*colored,0,96,red)*.35&&spread(*calm,0,96,blue)<spread(*colored,0,96,blue)*.35,"color noise removes hue speckle");
+    for(int y=0;y<96;++y)for(int x=0;x<96;++x)require(std::abs(luma(calm->pixel(x,y))-luma(colored->pixel(x,y)))<=1.5,"color noise keeps brightness");
+
+    auto clear=image(96,96,[](int x,int y){const int v=40+((x*37+y*11)%50);return x<48?Pixel{std::uint8_t(v),std::uint8_t(v/2),std::uint8_t(v),std::uint8_t(100+(y%3)*40)}:Pixel{};});
+    job=request(Kind::ReduceNoise,clear);job.settings.reduceNoiseStrength=100;job.settings.reduceNoiseColor=100;
+    const auto translucent=apply(job).raster;
+    for(int y=0;y<96;++y)for(int x=0;x<96;++x){
+        const auto p=translucent->pixel(x,y);require(p.a==clear->pixel(x,y).a&&p.r<=p.a&&p.g<=p.a&&p.b<=p.a,"reduce noise keeps alpha and premultiplication");
+        if(!p.a)require(p==Pixel{},"clear pixels stay clear");
+    }
+
+    const auto both=speckled(96,96,20,20);
+    job=request(Kind::ReduceNoise,both);
+    const auto whole=apply(job).raster;
+    job.selection=SourceSelection{mask(96,96,[](int x,int){return std::uint8_t(x<48?255:0);})};
+    const auto limited=apply(job).raster;
+    for(int y=0;y<96;++y)for(int x=0;x<96;++x)require(limited->pixel(x,y)==(x<48?whole:both)->pixel(x,y),"selection confines reduce noise");
+    job.preview=true;require(apply(job).raster->rgba()==limited->rgba(),"preview matches apply at full resolution");
+    job.preview=false;job.selection.reset();
+
+    job.settings.reduceNoiseStrength=0;job.settings.reduceNoiseColor=0;
+    auto identity=apply(job);require(!identity.changed&&identity.raster==both,"zero strength and color are identity");
+    job.settings={};job.settings.reduceNoiseStrength=0;require(apply(job).changed,"color noise alone changes pixels");
+    job.settings={};job.settings.reduceNoiseColor=0;require(apply(job).changed,"strength alone changes pixels");
+    job.settings={};
+    for(double value:{0.,100.})for(double detail:{0.,100.}){job.settings.reduceNoiseStrength=100-value;job.settings.reduceNoiseColor=value;job.settings.reduceNoiseDetail=detail;require(bool(apply(job).raster),"reduce noise extremes");}
+    const auto tiny=image(1,1,[](int,int){return Pixel{10,20,30,255};});
+    require(apply(request(Kind::ReduceNoise,tiny)).raster->pixel(0,0).a==255,"reduce noise accepts a single pixel");
+
+    job.settings={};job.limits.maxWorkingBytes=1;fails([&]{apply(job);},"reduce noise budget ignored");
+    job.limits={};
+
+    auto deep=makeDeep(40,20,DeepImage::Format::Unorm16);
+    for(int y=0;y<20;++y)for(int x=0;x<40;++x){float v=x<20?.3f:.6f;deep->setPixel(x,y,{v,v,v,1});}
+    auto deepJob=request(Kind::ReduceNoise,rasterFromDeep(*deep));deepJob.deepSource=deep;
+    fails([&]{apply(deepJob);},"16-bit reduce noise must require conversion");
+    deepJob.preview=true;require(!apply(deepJob).deep,"16-bit preview must not claim 16-bit precision");
+    fails([&]{runDeepPixels(Kind::ReduceNoise,*deep,Settings{},1,0);},"deep kernel path must refuse reduce noise");
+    auto hdr=makeDeep(40,20,DeepImage::Format::HalfFloat);
+    fails([&]{runDeepPixels(Kind::ReduceNoise,*hdr,Settings{},1,0);},"HDR reduce noise must be refused");
 }
 void testLensEffects(){
     auto detail=image(128,64,[](int x,int){const uint8_t v=x%2?40:100;return Pixel{v,v,v,255};});
@@ -437,6 +527,25 @@ int benchmarkLens(){
     auto source=image(1024,768,[](int x,int y){auto v=std::uint8_t((x%97<8&&y%83<8)?255:20);return Pixel{v,v,v,255};});
     for(auto effect:{LensEffect::AnamorphicFlare,LensEffect::Starburst,LensEffect::Mist,LensEffect::Prism,LensEffect::Bokeh}){auto q=request(Kind::LensEffects,source);q.settings.lens.effect=effect;auto start=std::chrono::steady_clock::now();auto result=apply(q);require(result.changed,"lens benchmark output");std::cout<<"lens mode="<<int(effect)<<" 1024x768 ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<<" peak_process_mib="<<double(peakProcessBytes())/(1024*1024)<<'\n';}return 0;
 }
+int benchmarkReduceNoise(){
+    // Runs from the smaller size up; the peak is process-wide since launch.
+    for(const auto& [width,height]:{std::pair{2048,2048},std::pair{6000,4000}}){
+        auto source=image(width,height,[](int x,int y){auto v=std::uint8_t(60+(x/64+y/64)%2*90+((x*31+y*17+x*y)&31));return Pixel{v,std::uint8_t(v+((x*7+y*3)&15)),v,255};});
+        auto q=request(Kind::CameraRaw,source);q.cameraRaw.detail.noiseLuminance=50;
+        auto start=std::chrono::steady_clock::now();auto result=apply(q);require(result.changed,"camera raw luminance benchmark output");
+        std::cout<<"camera raw luminance "<<width<<'x'<<height<<" ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<<" peak_process_mib="<<double(peakProcessBytes())/(1024*1024)<<std::endl;
+        auto reduce=request(Kind::ReduceNoise,source);
+        start=std::chrono::steady_clock::now();result=apply(reduce);require(result.changed,"reduce noise benchmark output");
+        std::cout<<"reduce noise "<<width<<'x'<<height<<" ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<<" peak_process_mib="<<double(peakProcessBytes())/(1024*1024)<<std::endl;
+        std::atomic_bool stop{false};std::chrono::steady_clock::time_point asked;
+        reduce.limits.cancelled=[&]{return stop.load();};
+        std::thread timer([&]{std::this_thread::sleep_for(std::chrono::milliseconds(150));asked=std::chrono::steady_clock::now();stop=true;});
+        bool cancelled=false;try{apply(reduce);}catch(const std::exception&){cancelled=true;}
+        const auto done=std::chrono::steady_clock::now();timer.join();
+        if(cancelled)std::cout<<"reduce noise cancel latency ms="<<std::chrono::duration<double,std::milli>(done-asked).count()<<std::endl;
+    }
+    return 0;
+}
 int benchmarkCameraRaw() {
     using Clock = std::chrono::steady_clock;
     auto elapsed = [](Clock::time_point start) {
@@ -485,5 +594,5 @@ int benchmarkCameraRaw() {
     return 0;
 }
 }
-int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testLensEffects();testDither();testMotion();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
+int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-reduce-noise")return benchmarkReduceNoise();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testReduceNoise();testLensEffects();testDither();testMotion();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
 

@@ -605,7 +605,51 @@ __declspec(noinline) void runDeepAndApply() {
         eight.preview = false; refused = false; try { applyIsolated(eight); } catch (const std::exception&) { refused = true; }
         require(refused, "mixer apply kept a silent 16-bit container");
 }
+// Grain and colored speckle from a fixed generator, with an optional step from dark to light.
+std::shared_ptr<const Raster> noisyImage(bool edge) {
+    std::uint32_t state = 0x2545F491u;
+    auto next = [&state](int span) { state = state * 1664525u + 1013904223u; return int((state >> 16) % std::uint32_t(2 * span + 1)) - span; };
+    return image(96, 96, [&](int x, int) {
+        const int base = (edge ? (x < 48 ? 70 : 190) : 128) + next(24);
+        const int r = base + next(16), g = base + next(16), b = base + next(16);
+        return Pixel{std::uint8_t(r), std::uint8_t(g), std::uint8_t(b), 255};
+    });
+}
+double luminanceSpread(const Raster& source, int left, int right) {
+    double sum = 0, square = 0; int count = 0;
+    for (int y = 0; y < source.height; ++y) for (int x = left; x < right; ++x) {
+        const auto p = source.pixel(x, y); const double v = .2126 * p.r + .7152 * p.g + .0722 * p.b;
+        sum += v; square += v * v; ++count;
+    }
+    return std::sqrt(std::max(0., square / count - (sum / count) * (sum / count)));
+}
+double columnLevel(const Raster& source, int x) {
+    double sum = 0;
+    for (int y = 0; y < source.height; ++y) sum += source.pixel(x, y).g;
+    return sum / source.height;
+}
+std::uint64_t pixelHash(const Raster& source) {
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (auto byte : source.rgba()) { hash ^= byte; hash *= 1099511628211ULL; }
+    return hash;
+}
+void noiseReduction() {
+    const auto flat = noisyImage(false), step = noisyImage(true);
+    CameraRawSettings color; color.detail.noiseColor = 80;
+    CameraRawSettings sharp; sharp.detail.sharpenAmount = 80;
+    CameraRawSettings both = color; both.detail.sharpenAmount = 80;
+    // Color Noise and Sharpen keep their earlier pixels; these hashes were recorded before the luminance change.
+    require(pixelHash(*paint(flat, color)) == 9011537541854329534ULL, "Camera Raw Color noise output is unchanged");
+    require(pixelHash(*paint(flat, sharp)) == 5423299170877806430ULL, "Camera Raw sharpening output is unchanged");
+    require(pixelHash(*paint(flat, both)) == 17555454809673057630ULL, "Camera Raw Color noise with sharpening is unchanged");
+    CameraRawSettings luma; luma.detail.noiseLuminance = 100;
+    const auto smoothed = paint(flat, luma), stepped = paint(step, luma);
+    require(luminanceSpread(*smoothed, 0, 96) < luminanceSpread(*flat, 0, 96) * .3, "luminance noise reduction smooths grain");
+    require(columnLevel(*stepped, 48) - columnLevel(*stepped, 47) > 100, "luminance noise reduction keeps an edge a step");
+    require(luminanceSpread(*stepped, 0, 44) < luminanceSpread(*step, 0, 44) * .3, "grain beside an edge is smoothed");
+}
 void run() {
+        noiseReduction();
         nativeConvergence();
         nativeBudget();
         cachedShadows();

@@ -31,6 +31,10 @@ int adjust_camera_raw_detail(uint8_t *rgba, size_t width, size_t height, size_t 
                               double sharpenAmount, double sharpenRadius, double sharpenDetail, double sharpenMasking,
                               double noiseLuminance, double noiseLuminanceDetail, double noiseLuminanceContrast,
                               double noiseColor, double noiseColorDetail, double noiseColorSmoothness, double scale, CameraRawCancel cancel);
+// Reduce Noise's color pass: smooths the red and blue differences from the brightness, which is kept.
+// Camera Raw's own Color noise control stays in adjust_camera_raw_detail.
+int adjust_chroma_noise(uint8_t *rgba, size_t width, size_t height, size_t stride,
+                        double noiseColor, double noiseColorDetail, double noiseColorSmoothness, double scale, CameraRawCancel cancel);
 int adjust_camera_raw_sharpen_mask_overlay(uint8_t *rgba, size_t width, size_t height, size_t stride,
                                             double sharpenRadius, double sharpenDetail, double sharpenMasking, double scale, CameraRawCancel cancel);
 int adjust_camera_raw_optics(uint8_t *rgba, size_t width, size_t height, size_t stride,
