@@ -625,7 +625,14 @@ static double noise_sigma(const float *luma, const float *coverage, size_t width
     for (size_t y = 1; y + 1 < height; ++y) {
         const float *up = luma + (y - 1) * width, *row = luma + y * width, *down = luma + (y + 1) * width;
         for (size_t x = 1; x + 1 < width; ++x) {
-            if (coverage[y * width + x] < 0.5f) continue;
+            // All nine must be there: a clear neighbor's brightness is 0, and its edge would read as noise.
+            size_t index = y * width + x;
+            int covered = 1;
+            for (size_t k = 0; k < 3; ++k) {
+                const float *near = coverage + index - width + k * width - 1;
+                if (near[0] < 0.5f || near[1] < 0.5f || near[2] < 0.5f) covered = 0;
+            }
+            if (!covered) continue;
             double laplacian = up[x - 1] - 2 * up[x] + up[x + 1] - 2 * row[x - 1] + 4 * row[x] - 2 * row[x + 1]
                 + down[x - 1] - 2 * down[x] + down[x + 1];
             sum += fabs(laplacian);
@@ -881,10 +888,17 @@ int adjust_chroma_noise(uint8_t *rgba, size_t width, size_t height, size_t strid
             double luminance = rec709(r, g, b);
             double redDiff = (r - luminance) + (redBlur[index] - (r - luminance)) * amount;
             double blueDiff = (b - luminance) + (blueBlur[index] - (b - luminance)) * amount;
-            r = luminance + redDiff;
-            b = luminance + blueDiff;
-            // Green follows from the brightness kept and the new red and blue.
-            g = (luminance - 0.2126 * r - 0.0722 * b) / 0.7152;
+            // Green's difference follows from the brightness kept. All three shrink together until every channel
+            // fits, since clamping them one by one would change the brightness and tint black and white.
+            double diff[3] = { redDiff, -(0.2126 * redDiff + 0.0722 * blueDiff) / 0.7152, blueDiff };
+            double fit = 1.0;
+            for (int c = 0; c < 3; ++c) {
+                if (diff[c] > 0 && luminance + diff[c] * fit > 1.0) fit = fmax(0.0, (1.0 - luminance) / diff[c]);
+                if (diff[c] < 0 && luminance + diff[c] * fit < 0.0) fit = fmax(0.0, luminance / -diff[c]);
+            }
+            r = luminance + diff[0] * fit;
+            g = luminance + diff[1] * fit;
+            b = luminance + diff[2] * fit;
             write_premultiplied(p, camera_clamp(r), camera_clamp(g), camera_clamp(b), alpha);
         }
     }

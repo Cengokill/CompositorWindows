@@ -205,6 +205,28 @@ void testReduceNoise(){
     require(spread(*calm,0,96,red)<spread(*colored,0,96,red)*.35&&spread(*calm,0,96,blue)<spread(*colored,0,96,blue)*.35,"color noise removes hue speckle");
     for(int y=0;y<96;++y)for(int x=0;x<96;++x)require(std::abs(luma(calm->pixel(x,y))-luma(colored->pixel(x,y)))<=1.5,"color noise keeps brightness");
 
+    // Saturated colors against black and white: smoothed color must fit each pixel's brightness.
+    for(const auto& [left,right]:{std::pair{Pixel{0,0,0,255},Pixel{255,0,0,255}},std::pair{Pixel{255,255,255,255},Pixel{255,0,0,255}},
+                                  std::pair{Pixel{0,0,0,255},Pixel{0,0,255,255}},std::pair{Pixel{0,0,0,255},Pixel{255,255,0,255}}}){
+        const auto edge=image(96,32,[left,right](int x,int){return x<48?left:right;});
+        job.source=edge;job.transform={0,0,96,32};
+        const auto kept=apply(job).raster;
+        for(int x=0;x<96;++x)require(std::abs(luma(kept->pixel(x,16))-luma(edge->pixel(x,16)))<=1.5,"color noise keeps brightness at saturated edges");
+    }
+
+    // A clean fine texture cut into discs: the clear surroundings must not count as noise.
+    auto inDisc=[](int x,int y){const int dx=x%28-14,dy=y%28-14;return dx*dx+dy*dy<=144;};
+    const auto cut=image(196,196,[inDisc](int x,int y){if(!inDisc(x,y))return Pixel{};const auto v=std::uint8_t(std::lround(170+5*std::sin(x*1.1)*std::sin(y*.9)));return Pixel{v,v,v,255};});
+    job=request(Kind::ReduceNoise,cut);job.settings.reduceNoiseColor=0;
+    const auto cutResult=apply(job).raster;
+    double moved=0;int interior=0;
+    for(int y=0;y<196;++y)for(int x=0;x<196;++x){
+        const int dx=x%28-14,dy=y%28-14;
+        if(dx*dx+dy*dy>64)continue;
+        moved+=std::abs(luma(cutResult->pixel(x,y))-luma(cut->pixel(x,y)));++interior;
+    }
+    require(moved/interior<.3,"transparent edges are not measured as noise");
+
     auto clear=image(96,96,[](int x,int y){const int v=40+((x*37+y*11)%50);return x<48?Pixel{std::uint8_t(v),std::uint8_t(v/2),std::uint8_t(v),std::uint8_t(100+(y%3)*40)}:Pixel{};});
     job=request(Kind::ReduceNoise,clear);job.settings.reduceNoiseStrength=100;job.settings.reduceNoiseColor=100;
     const auto translucent=apply(job).raster;
