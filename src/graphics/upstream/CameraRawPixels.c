@@ -3,6 +3,7 @@
 #include "CameraRawPixels.h"
 #include "AdjustPixels.h"
 #include "LensPixels.h"
+#include "graphics/NonLocalMeans.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -615,6 +616,33 @@ static float sharpen_edge_at(const float *luma, size_t width, size_t height, siz
     return count ? sum / count : 0;
 }
 
+// How much noise `luma` carries, as its standard deviation (0-1): Immerkaer's estimate, from how far each pixel strays
+// from what its eight neighbors predict, over the pixels that are there. Texture adds a little; flat grain is what counts.
+static double noise_sigma(const float *luma, const float *coverage, size_t width, size_t height) {
+    if (width < 3 || height < 3) return 0;
+    double sum = 0;
+    size_t count = 0;
+    for (size_t y = 1; y + 1 < height; ++y) {
+        const float *up = luma + (y - 1) * width, *row = luma + y * width, *down = luma + (y + 1) * width;
+        for (size_t x = 1; x + 1 < width; ++x) {
+            // All nine must be there: a clear neighbor's brightness is 0, and its edge would read as noise.
+            size_t index = y * width + x;
+            int covered = 1;
+            for (size_t k = 0; k < 3; ++k) {
+                const float *near = coverage + index - width + k * width - 1;
+                if (near[0] < 0.5f || near[1] < 0.5f || near[2] < 0.5f) covered = 0;
+            }
+            if (!covered) continue;
+            double laplacian = up[x - 1] - 2 * up[x] + up[x + 1] - 2 * row[x - 1] + 4 * row[x] - 2 * row[x + 1]
+                + down[x - 1] - 2 * down[x] + down[x + 1];
+            sum += fabs(laplacian);
+            count++;
+        }
+    }
+    // sqrt(pi / 2)
+    return count ? 1.2533141373155003 * sum / (6.0 * count) : 0;
+}
+
 int adjust_camera_raw_sharpen_mask_overlay(uint8_t *rgba, size_t width, size_t height, size_t stride,
                                             double sharpenRadius, double sharpenDetail, double sharpenMasking, double scale, CameraRawCancel cancel) {
     if (width == 0 || height == 0) return 1;
@@ -661,7 +689,7 @@ int adjust_camera_raw_detail(uint8_t *rgba, size_t width, size_t height, size_t 
     size_t count = width * height;
     float *luma = malloc(count * sizeof(float));
     float *work = malloc(count * sizeof(float));
-    float *chroma = NULL, *chromaBlur = NULL;
+    float *chroma = NULL, *chromaBlur = NULL, *coverage = NULL, *localMean = NULL;
     int success = 0;
     if (!luma || !work) goto done;
     for (size_t y = 0; y < height; ++y) {
@@ -676,11 +704,30 @@ int adjust_camera_raw_detail(uint8_t *rgba, size_t width, size_t height, size_t 
         }
     }
     if (noiseLuminance > 0) {
-        int radius = effects_radius(1.0 + noiseLuminance / 50.0, scale);
-        if (!box_blur_plane(luma, work, width, height, radius, cancel)) goto done;
+        // Non-local means on the brightness (see `nonlocal_means`), as strong as the noise measured in it: a clean
+        // photo is left nearly alone. Detail asks patches to be more alike before they count, so less texture goes
+        // with the grain. Smaller previews look nearer and finer, the noise already thinned by their scaling.
         double strength = noiseLuminance / 100.0;
         double preserve = noiseLuminanceDetail / 100.0;
         double contrast = noiseLuminanceContrast / 100.0;
+        coverage = malloc(count * sizeof(float));
+        if (!coverage) goto done;
+        for (size_t y = 0; y < height; ++y) {
+            if (camera_cancelled(cancel)) goto done;
+            for (size_t x = 0; x < width; ++x) coverage[y * width + x] = rgba[y * stride + x * 4 + 3] / 255.0f;
+        }
+        double sigma = fmax(0.5 / 255.0, noise_sigma(luma, coverage, width, height));
+        double h = sigma * (0.2 + 1.1 * strength) * (1.3 - 0.6 * preserve);
+        int search = (int)lround(fmin(7, fmax(3, 7 * (scale > 0 ? scale : 1)))), patch = scale > 0 && scale < 0.5 ? 1 : 2;
+        if (!nonlocal_means(luma, coverage, work, width, height, search, patch, h, sigma * (0.4 + 0.6 * (1 - preserve)),
+                            cancel.check, cancel.context)) goto done;
+        free(coverage);
+        coverage = NULL;
+        // Contrast puts back some of the local contrast smoothing took, measured on the smoothed brightness, not the grain.
+        if (contrast != 0) {
+            localMean = malloc(count * sizeof(float));
+            if (!localMean || !box_blur_plane(work, localMean, width, height, effects_radius(2, scale), cancel)) goto done;
+        }
         for (size_t y = 0; y < height; ++y) {
             if (camera_cancelled(cancel)) goto done;
             uint8_t *row = rgba + y * stride;
@@ -689,17 +736,16 @@ int adjust_camera_raw_detail(uint8_t *rgba, size_t width, size_t height, size_t 
                 double alpha = p[3];
                 if (!alpha) continue;
                 size_t index = y * width + x;
-                float edge = sharpen_edge_at(luma, width, height, x, y, 1);
-                double local = strength * (1.0 - preserve * fmin(1.0, edge * 6.0));
-                float blurred = work[index];
-                float target = (float)(luma[index] * (1.0 - local) + blurred * local);
-                if (contrast != 0) target = (float)(target + contrast * 0.25 * (luma[index] - blurred));
+                float target = work[index];
+                if (localMean) target = (float)(target + contrast * 0.5 * (work[index] - localMean[index]));
                 luma[index] = target;
                 double r = fmin(1.0, p[0] / alpha), g = fmin(1.0, p[1] / alpha), b = fmin(1.0, p[2] / alpha);
                 scale_luminance(&r, &g, &b, target);
                 write_premultiplied(p, r, g, b, alpha);
             }
         }
+        free(localMean);
+        localMean = NULL;
     }
     if (noiseColor > 0) {
         int radius = effects_radius(1.0 + noiseColorSmoothness / 40.0, scale);
@@ -782,7 +828,83 @@ int adjust_camera_raw_detail(uint8_t *rgba, size_t width, size_t height, size_t 
     }
     success = 1;
 done:
-    free(chroma); free(chromaBlur); free(luma); free(work);
+    free(chroma); free(chromaBlur); free(coverage); free(localMean); free(luma); free(work);
+    return success;
+}
+
+int adjust_chroma_noise(uint8_t *rgba, size_t width, size_t height, size_t stride,
+                        double noiseColor, double noiseColorDetail, double noiseColorSmoothness, double scale, CameraRawCancel cancel) {
+    if (width == 0 || height == 0 || noiseColor <= 0) return 1;
+    // Color noise is speckle of random hue over the picture's own color, in blotches a few pixels wide. Each pixel
+    // keeps its brightness and takes the color of the area around it: its two color differences from its brightness,
+    // red and blue, are blurred and put back over the brightness unchanged.
+    double strength = noiseColor / 100.0;
+    int radius = effects_radius(1.5 + strength * 4.0 * (0.5 + noiseColorSmoothness / 100.0), scale);
+    size_t count = width * height;
+    float *planes = malloc(count * sizeof(float) * 6);
+    int success = 0;
+    if (!planes) return 0;
+    // Red and blue differences and coverage, then the same blurred. Each pixel counts by its alpha, so clear
+    // pixels add no color of their own and don't pull the colors beside them toward gray.
+    float *red = planes, *blue = planes + count, *weight = planes + 2 * count;
+    float *redBlur = planes + 3 * count, *blueBlur = planes + 4 * count, *weightBlur = planes + 5 * count;
+    for (size_t y = 0; y < height; ++y) {
+        if (camera_cancelled(cancel)) goto done;
+        uint8_t *row = rgba + y * stride;
+        for (size_t x = 0; x < width; ++x) {
+            uint8_t *p = row + x * 4;
+            size_t index = y * width + x;
+            double alpha = p[3];
+            if (!alpha) { red[index] = 0; blue[index] = 0; weight[index] = 0; continue; }
+            double r = fmin(1.0, p[0] / alpha), g = fmin(1.0, p[1] / alpha), b = fmin(1.0, p[2] / alpha);
+            double luminance = rec709(r, g, b), covered = alpha / 255.0;
+            red[index] = (float)((r - luminance) * covered);
+            blue[index] = (float)((b - luminance) * covered);
+            weight[index] = (float)covered;
+        }
+    }
+    if (!box_blur_plane(red, redBlur, width, height, radius, cancel) || !box_blur_plane(blue, blueBlur, width, height, radius, cancel)
+        || !box_blur_plane(weight, weightBlur, width, height, radius, cancel)) goto done;
+    for (size_t i = 0; i < count; ++i) {
+        if (weightBlur[i] > 1e-6f) { redBlur[i] /= weightBlur[i]; blueBlur[i] /= weightBlur[i]; }
+    }
+    // Color Detail keeps real color edges: where the smoothed color itself changes across a blur's width.
+    double preserve = noiseColorDetail / 100.0;
+    size_t reach = (size_t)radius;
+    for (size_t y = 0; y < height; ++y) {
+        if (camera_cancelled(cancel)) goto done;
+        uint8_t *row = rgba + y * stride;
+        size_t up = y >= reach ? y - reach : 0, down = y + reach < height ? y + reach : height - 1;
+        for (size_t x = 0; x < width; ++x) {
+            uint8_t *p = row + x * 4;
+            double alpha = p[3];
+            if (!alpha) continue;
+            size_t index = y * width + x;
+            size_t left = x >= reach ? x - reach : 0, right = x + reach < width ? x + reach : width - 1;
+            double dx = fabs(redBlur[y * width + right] - redBlur[y * width + left]) + fabs(blueBlur[y * width + right] - blueBlur[y * width + left]);
+            double dy = fabs(redBlur[down * width + x] - redBlur[up * width + x]) + fabs(blueBlur[down * width + x] - blueBlur[up * width + x]);
+            double amount = strength * (1.0 - preserve * fmin(1.0, (dx + dy) * 3.0));
+            double r = fmin(1.0, p[0] / alpha), g = fmin(1.0, p[1] / alpha), b = fmin(1.0, p[2] / alpha);
+            double luminance = rec709(r, g, b);
+            double redDiff = (r - luminance) + (redBlur[index] - (r - luminance)) * amount;
+            double blueDiff = (b - luminance) + (blueBlur[index] - (b - luminance)) * amount;
+            // Green's difference follows from the brightness kept. All three shrink together until every channel
+            // fits, since clamping them one by one would change the brightness and tint black and white.
+            double diff[3] = { redDiff, -(0.2126 * redDiff + 0.0722 * blueDiff) / 0.7152, blueDiff };
+            double fit = 1.0;
+            for (int c = 0; c < 3; ++c) {
+                if (diff[c] > 0 && luminance + diff[c] * fit > 1.0) fit = fmax(0.0, (1.0 - luminance) / diff[c]);
+                if (diff[c] < 0 && luminance + diff[c] * fit < 0.0) fit = fmax(0.0, luminance / -diff[c]);
+            }
+            r = luminance + diff[0] * fit;
+            g = luminance + diff[1] * fit;
+            b = luminance + diff[2] * fit;
+            write_premultiplied(p, camera_clamp(r), camera_clamp(g), camera_clamp(b), alpha);
+        }
+    }
+    success = 1;
+done:
+    free(planes);
     return success;
 }
 

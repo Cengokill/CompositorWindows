@@ -210,7 +210,7 @@ std::function<Layer(const Layer&)> filterMerge(const Layer& rendered,const Layer
         return carryFilterMask(current,std::move(layer),job,rendered.raster!=original.raster||rendered.transform!=original.transform);
     };
 }
-QStringList filterKindNames(){return {"Gaussian Blur","Motion Blur","Add Noise","Lens Correction","Content-Aware Fill","Vignette","Bloom","Tonal Contrast","Dither","Scanlines","Camera Raw Filter","Progressive Blur","RGB Split","Lens Effects","Sharpen","Rim Light","Volumetric Light"};}
+QStringList filterKindNames(){return {"Gaussian Blur","Motion Blur","Add Noise","Lens Correction","Content-Aware Fill","Vignette","Bloom","Tonal Contrast","Dither","Scanlines","Camera Raw Filter","Progressive Blur","RGB Split","Lens Effects","Sharpen","Rim Light","Volumetric Light","Reduce Noise"};}
 filters::Request buildFilterRequest(EditorProject& project,const Document& before,const Layer& layer,filters::Kind kind){
     filters::Request request;request.settings=project.toolState.filterSettings.pixels;request.cameraRaw=project.toolState.filterSettings.cameraRaw.normalized();
     request.kind=kind;request.deepSource=layer.deep;request.source=layer.raster?layer.raster:Raster::filled(before.width,before.height);
@@ -626,7 +626,7 @@ public:
         auto number=[this](const QString& label,double& value,double low,double high,int decimals,double fallback){
             auto* spin=new ui::PropertyNumber;ui::styleAsPanelNumberField(spin);spin->setRange(low,high);spin->setDecimals(decimals);const int stepDecimals=label=="Radius"||label=="Amount"||label=="From"||label=="To"||label=="Threshold"||label=="Midpoint"?decimals:0;spin->setSingleStep(std::pow(10.,-stepDecimals));spin->setValue(value);spin->setAccessibleName(label);auto* row=new QWidget;auto* layout=new QHBoxLayout(row);layout->setContentsMargins(0,0,0,0);
             if(request_.kind==filters::Kind::Sharpen)spin->setSuffix(label=="Amount"?" %":" px");
-            if(request_.kind==filters::Kind::VolumetricLight)spin->setSuffix(" %");
+            if(request_.kind==filters::Kind::VolumetricLight||request_.kind==filters::Kind::ReduceNoise)spin->setSuffix(" %");
             auto* slider=new ui::OptionSlider(Qt::Horizontal);slider->setRange(0,10000);slider->setAccessibleName(label+" slider");
             const bool logarithmic=(label=="Radius"||label=="Distance"||label=="Amount")&&low>0;
             const double first=logarithmic?std::log(low):low,last=logarithmic?std::log(high):high;
@@ -680,6 +680,7 @@ public:
             break;
         }
         case filters::Kind::Sharpen:number("Amount",request_.settings.sharpenAmount,0,300,0,factory.sharpenAmount);number("Radius",request_.settings.sharpenRadius,.1,20,1,factory.sharpenRadius);break;
+        case filters::Kind::ReduceNoise:number("Strength",request_.settings.reduceNoiseStrength,0,100,0,factory.reduceNoiseStrength);number("Preserve Details",request_.settings.reduceNoiseDetail,0,100,0,factory.reduceNoiseDetail);number("Color Noise",request_.settings.reduceNoiseColor,0,100,0,factory.reduceNoiseColor);break;
         case filters::Kind::GaussianBlur:number("Radius",request_.settings.radius,.1,250,1,factory.radius);break;
         case filters::Kind::MotionBlur:number("Angle",request_.settings.angle,-90,90,1,factory.angle);number("Distance",request_.settings.distance,1,2000,1,factory.distance);break;
         case filters::Kind::AddNoise:{number("Amount",request_.settings.amount,.1,400,1,factory.amount);auto* gaussian=new QCheckBox("Gaussian");auto* mono=new QCheckBox("Monochromatic");gaussian->setChecked(request_.settings.gaussian);mono->setChecked(request_.settings.monochromatic);fields_.addRow(gaussian);fields_.addRow(mono);connect(gaussian,&QCheckBox::toggled,&dialog_,[this](bool value){request_.settings.gaussian=value;change();});connect(mono,&QCheckBox::toggled,&dialog_,[this](bool value){request_.settings.monochromatic=value;change();});break;}
@@ -879,6 +880,7 @@ public:
                 request_.cameraRaw=std::move(rendered);request_.cameraRawView={};
             }else if(request_.kind==filters::Kind::LensCorrection&&request_.settings.distortion==0){dialog_.reject();return;}
             else if(request_.kind==filters::Kind::RimLight&&request_.settings.rimLight.isIdentity()){dialog_.reject();return;}
+            else if(request_.kind==filters::Kind::ReduceNoise&&request_.settings.reduceNoiseStrength==0&&request_.settings.reduceNoiseColor==0){dialog_.reject();return;}
             else if(request_.kind==filters::Kind::VolumetricLight&&(request_.settings.volumetric.isIdentity()||!volumetricInputs_)){if(volumetricInputs_)dialog_.reject();return;}
             else if(request_.kind==filters::Kind::LensEffects&&request_.settings.lens.isIdentity()){dialog_.reject();return;}
             else if(request_.kind==filters::Kind::RgbSplit&&request_.settings.rgbSplitDistance==0&&request_.settings.rgbSplitBlur==0){dialog_.reject();return;}
@@ -978,7 +980,7 @@ void MainWindow::runFilter(int kindIndex,bool repeating){
     if(repeating&&!canRunFilterKind(*p,kind))return;
     if(kind==filters::Kind::ContentAwareFill&&!p->document->selection)return;
     if(layer->deep&&layer->deep->isHdr()&&!filters::supportsHdr(kind))throw std::runtime_error("Use Layer > Convert HDR to 16-Bit before this spatial filter");
-    const bool convert=layer->deep&&layer->deep->valid()&&!layer->deep->isHdr()&&(kind==filters::Kind::LensCorrection||kind==filters::Kind::ContentAwareFill||kind==filters::Kind::RimLight||kind==filters::Kind::VolumetricLight);
+    const bool convert=layer->deep&&layer->deep->valid()&&!layer->deep->isHdr()&&(kind==filters::Kind::LensCorrection||kind==filters::Kind::ContentAwareFill||kind==filters::Kind::RimLight||kind==filters::Kind::VolumetricLight||kind==filters::Kind::ReduceNoise);
     if(convert){
         QMessageBox confirmation(QMessageBox::Question,"Convert to 8-Bit","This filter uses an 8-bit kernel. Convert this 16-bit layer to 8-bit first? This conversion can be undone.",QMessageBox::Ok|QMessageBox::Cancel,this);
         confirmation.setProperty("studioChrome",true);confirmation.setDefaultButton(QMessageBox::Cancel);
