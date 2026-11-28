@@ -52,6 +52,12 @@ __pycache__/
 /tests/**/reference*/
 /tests/**/run-*/
 /tests/**/fixtures/known-*/
+/tests/brush_target_routes/fixtures/
+/tests/drop_sequence/fixtures/
+/tests/import_drafts/fixtures/
+/tests/mask_target_routes/fixtures/
+/tests/palette_accessibility/fixtures/
+/tests/project_open_batch/fixtures/
 !/tests/**/CMakeLists.txt
 !/tests/display_profile/fixtures/manifest.json
 !/tests/update/fixtures/TEST-ONLY-private-key.xml
