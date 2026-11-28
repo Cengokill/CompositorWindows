@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "NumberScrub.h"
 #include "CropViewport.h"
 #include "LayerPanelTokens.h"
 #include "PropertyControls.h"
@@ -95,6 +96,7 @@ void MainWindow::setupDrawingActions(){
     auto*reverse=ui::addOptionCheck(bar,"Reverse","gradientReverse");connect(reverse,&QCheckBox::toggled,this,[this](bool v){gradientSettings_.reversed=v;refreshGradient();refreshShapeControls();});
     auto*opacitySlider=ui::makeOptionSlider("gradientOpacitySlider","Gradient opacity slider",1,100);
     auto*opacity=ui::makeNumberField(1,100,100,"Gradient opacity");opacity->setObjectName("gradientOpacity");opacity->releaseFocus=[this]{if(canvas())canvas()->setFocus();};
+    ui::setScrubDefault(opacity,editing::GradientSettings{}.opacity*100);
     ui::addToolbarGroup(bar,{ui::makeCaption("Opacity"),opacitySlider,opacity,ui::makeCaption("%")},"gradientOpacityGroup");
     connect(opacity,&QDoubleSpinBox::valueChanged,this,[this,opacitySlider](double v){{const QSignalBlocker block(opacitySlider);opacitySlider->setValue(int(std::lround(v)));}gradientSettings_.opacity=v/100;refreshGradient();});
     connect(opacitySlider,&QSlider::valueChanged,opacity,[opacity](int v){opacity->setValue(v);});
@@ -124,22 +126,23 @@ void MainWindow::setupDrawingActions(){
     auto*strokeColor=new ui::ColorWell;strokeColor->setObjectName("shapeStrokeColor");strokeColor->setAccessibleName("Stroke color");connect(strokeColor,&QAbstractButton::clicked,this,[this]{const auto color=QColorDialog::getColor(QColor::fromRgbF(shapeStyle_.strokeRed,shapeStyle_.strokeGreen,shapeStyle_.strokeBlue),this,"Stroke color");if(color.isValid()){shapeStyle_.strokeRed=color.redF();shapeStyle_.strokeGreen=color.greenF();shapeStyle_.strokeBlue=color.blueF();applyShapeStyleToSelection();finishShapeStyleEdit();}});
     bar->addWidget(strokeColor);
     // A caption, a slider and a number field that edit one value; the slider covers the usual range, the field the whole one.
-    const auto shapeSliderField=[&](const char* caption,const char* groupName,const char* numberName,const char* accessibleName,double minimum,double maximum,int decimals,int sliderMaximum,std::function<void(double)> apply){
+    const auto shapeSliderField=[&](const char* caption,const char* groupName,const char* numberName,const char* accessibleName,double minimum,double maximum,int decimals,int sliderMaximum,double original,std::function<void(double)> apply){
         auto*field=shapeNumber(numberName,accessibleName,minimum,maximum,decimals);
         auto*slider=ui::makeOptionSlider((std::string(numberName)+"Slider").c_str(),QString(accessibleName)+" slider",0,sliderMaximum);
+        ui::setScrubDefault(field,original);slider->setDefaultValue(int(std::lround(original)));
         connect(field,&QDoubleSpinBox::valueChanged,this,[slider,sliderMaximum,apply](double v){{const QSignalBlocker block(slider);slider->setValue(int(std::lround(std::min<double>(v,sliderMaximum))));}apply(v);});
         connect(slider,&QSlider::valueChanged,field,[field,minimum](int v){field->setValue(std::max<double>(v,minimum));});
         connect(slider,&QSlider::sliderReleased,this,[this]{finishShapeStyleEdit();});
         ui::addToolbarGroup(bar,{ui::makeCaption(caption),slider,field},groupName);
     };
     // Order of the bar: Fill, Stroke, Width, Radius, Smooth Corners; a line shows Width, Style and Cap instead.
-    shapeSliderField("Width","shapeStrokeGroup","shapeStrokeWidth","Stroke width",.1,500,1,50,[this](double v){shapeStyle_.strokeWidth=v;applyShapeStyleToSelection();});
-    shapeSliderField("Width","shapeLineWidthGroup","shapeLineWidth","Line width",.1,500,1,50,[this](double v){shapeStyle_.lineWidth=v;applyShapeStyleToSelection();});
+    shapeSliderField("Width","shapeStrokeGroup","shapeStrokeWidth","Stroke width",.1,500,1,50,editing::ShapeStyle{}.strokeWidth,[this](double v){shapeStyle_.strokeWidth=v;applyShapeStyleToSelection();});
+    shapeSliderField("Width","shapeLineWidthGroup","shapeLineWidth","Line width",.1,500,1,50,editing::ShapeStyle{}.lineWidth,[this](double v){shapeStyle_.lineWidth=v;applyShapeStyleToSelection();});
     auto*lineStyle=new ui::CapsuleDropdown;lineStyle->useGlassPopup();lineStyle->setObjectName("shapeLineStyle");lineStyle->setAccessibleName("Line style");lineStyle->addItems({"Solid","Dashed","Long Dash","Dash Dot","Long Dash Dot","Dotted"});connect(lineStyle,&QComboBox::currentIndexChanged,this,[this](int i){if(refreshing_)return;finishShapeStyleEdit();shapeStyle_.lineStyle=editing::ShapeLineStyle(i);applyShapeStyleToSelection();finishShapeStyleEdit();refresh(false,false);});
     ui::addToolbarGroup(bar,{ui::makeCaption("Style"),lineStyle},"shapeLineStyleGroup");
     auto*lineCap=new ui::CapsuleDropdown;lineCap->useGlassPopup();lineCap->setObjectName("shapeLineCap");lineCap->setAccessibleName("Line cap");lineCap->addItems({"Round","Square"});connect(lineCap,&QComboBox::currentIndexChanged,this,[this](int i){if(refreshing_)return;finishShapeStyleEdit();shapeStyle_.lineCap=editing::ShapeLineCap(i);applyShapeStyleToSelection();finishShapeStyleEdit();refresh(false,false);});
     ui::addToolbarGroup(bar,{ui::makeCaption("Cap"),lineCap},"shapeLineCapGroup");
-    shapeSliderField("Radius","shapeCornerRadiusGroup","shapeCornerRadius","Corner radius",0,5000,0,200,[this](double v){shapeStyle_.cornerRadius=v;applyShapeStyleToSelection();refreshShapeControls();});
+    shapeSliderField("Radius","shapeCornerRadiusGroup","shapeCornerRadius","Corner radius",0,5000,0,200,editing::ShapeStyle{}.cornerRadius,[this](double v){shapeStyle_.cornerRadius=v;applyShapeStyleToSelection();refreshShapeControls();});
     auto*smoothing=ui::addOptionCheck(bar,"Smooth Corners","shapeSmoothing");
     smoothing->setToolTip("Smooth the transitions into rounded corners. Requires a corner radius above zero.");
     connect(smoothing,&QCheckBox::toggled,this,[this](bool enabled){

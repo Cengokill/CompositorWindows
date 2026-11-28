@@ -15,6 +15,9 @@ struct ScrubHistory { std::function<int()> depth; std::function<void()> undo; };
 // The history hooks belong to this scrubber alone, so they stay with the window that created them.
 // A positive stepPerPixel overrides the default drag sensitivity derived from the field's decimals.
 void attachScrub(QLabel* label, QAbstractSpinBox* field, ScrubHistory history = {}, double stepPerPixel = 0.);
+// The original value of the field's setting. Double-clicking the field's name restores it; a field without one is left alone.
+// afterReset runs after each reset, even one that leaves the field's value unchanged, for what that value alone cannot do.
+void setScrubDefault(QAbstractSpinBox* field, double value, std::function<void()> afterReset = {});
 // Pairs every caption of the options bars with the number field that follows it (and the Zoom title with its field) and attaches the scrub.
 void installNumberScrubbing(QMainWindow* window, ScrubHistory history = {});
 }

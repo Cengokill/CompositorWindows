@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "NumberScrub.h"
 #include "EditorIcons.h"
 #include "LayerPanelTokens.h"
 #include "LayerPanelWidgets.h"
@@ -410,6 +411,7 @@ void MainWindow::setupTypeControls(){
     }
     align->changed=[this](int index){if(!refreshing_)applyTextAlignment(TextAlignment(index));};
     auto* tracking=ui::makeNumberField(-100,1000,0,"Tracking");tracking->setObjectName("textTracking");tracking->releaseFocus=[this]{focusTextCanvas();};
+    ui::setScrubDefault(size,TextContent{}.fontSize);ui::setScrubDefault(tracking,TextContent{}.tracking);
     auto* leading=new QLineEdit;leading->setObjectName("textLeading");leading->setAccessibleName("Leading");leading->setPlaceholderText("Auto");ui::styleAsNumberField(leading);
     auto* applyForeground=new QAction("Apply Text Color",this);applyForeground->setObjectName("textApplyForeground");
     // The commands stay in the bar for their object names; the pills below are what shows.

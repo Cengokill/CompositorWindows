@@ -16,6 +16,8 @@
 #include <QComboBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
+#include <tuple>
+#include <QFormLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QSpinBox>
@@ -544,6 +546,120 @@ void panel_label_scrub(){
     panel(f.window,"filter.bloom","Bloom",[&](QDialog& p){checkUnitRange(p,"Threshold");});
     f.unchanged();
 }
+// A double-click as Windows delivers it: press, release, double-click, release.
+void doubleClickName(QLabel* label){
+    const QPointF local(5,label->height()/2.),global=label->mapToGlobal(local);
+    for(auto type:{QEvent::MouseButtonPress,QEvent::MouseButtonRelease,QEvent::MouseButtonDblClick,QEvent::MouseButtonRelease}){
+        QMouseEvent event(type,local,global,Qt::LeftButton,type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,{});QApplication::sendEvent(label,&event);
+    }
+}
+void panel_label_reset(){
+    auto name=[](QDialog& p,const QString& text){for(auto* label:p.findChildren<QLabel*>())if(label->text()==text)return label;throw std::runtime_error("value name label");};
+    auto expect=[](double actual,double wanted,const std::string& what){if(std::abs(actual-wanted)>1e-9)throw std::runtime_error(what+": "+std::to_string(actual)+" instead of "+std::to_string(wanted));};
+    // Every row with a slider: the name and the slider restore the same value.
+    auto sweep=[&](QDialog& p,const std::string& title){
+        int rows=0;
+        for(auto* slider:p.findChildren<QSlider*>()){
+            auto* row=slider->parentWidget();auto* value=row->findChild<QDoubleSpinBox*>();if(!value)continue;
+            QLabel* label=nullptr;for(auto* form:p.findChildren<QFormLayout*>())if(auto* found=qobject_cast<QLabel*>(form->labelForField(row)))label=found;
+            if(!label||!row->isVisible())continue;
+            const auto what=title+" "+value->accessibleName().toStdString();
+            value->setValue(value->maximum());QTest::mouseDClick(slider,Qt::LeftButton);const double fromSlider=value->value();
+            value->setValue(fromSlider==value->minimum()?value->maximum():value->minimum());doubleClickName(label);
+            expect(value->value(),fromSlider,what);++rows;
+        }
+        require(rows>0,"the panel has slider rows to compare");
+    };
+    {
+        Fixture f;
+        for(const auto& [command,title]:{std::pair{"adjust.exposure","Exposure"},{"adjust.gaussian","Gaussian Blur"},{"adjust.motion","Motion Blur"},{"adjust.noise","Add Noise"},{"filter.gaussian","Gaussian Blur"},{"filter.motion","Motion Blur"},{"filter.noise","Add Noise"},{"filter.vignette","Vignette"},{"filter.bloom","Bloom"},{"filter.sharpen","Sharpen"},{"filter.tonal","Tonal Contrast"},{"filter.progressive","Progressive Blur"},{"filter.rgb_split","RGB Split"},{"filter.lens_effects","Lens Effects"},{"filter.scanlines","Scanlines"},{"filter.lens","Lens Correction"}}){
+            panel(f.window,command,title,[&](QDialog& p){sweep(p,command);});
+            f.unchanged();
+        }
+        panel(f.window,"adjust.exposure","Exposure",[&](QDialog& p){
+            ready(p);auto* exposure=field(p,"Exposure");auto* offset=field(p,"Offset");
+            exposure->setValue(2);offset->setValue(.25);ready(p);
+            doubleClickName(name(p,"Exposure"));
+            expect(exposure->value(),0,"Exposure reset");expect(offset->value(),.25,"the other field keeps its value");
+            offset->setValue(0);exposure->setValue(1);wait([&]{return f.visible()==exposurePixel(f.before,1);},"preview before the reset");
+            doubleClickName(name(p,"Exposure"));
+            wait([&]{return f.visible()==exposurePixel(f.before,0);},"the preview follows the reset");
+            exposure->setValue(2);exposure->setEnabled(false);doubleClickName(name(p,"Exposure"));expect(exposure->value(),2,"a disabled field stays");
+            exposure->setEnabled(true);exposure->setReadOnly(true);doubleClickName(name(p,"Exposure"));expect(exposure->value(),2,"a read-only field stays");
+        });
+        f.unchanged();
+        panel(f.window,"filter.gaussian","Gaussian Blur",[&](QDialog& p){
+            auto* radius=field(p,"Radius");const double first=radius->value();radius->setValue(100);doubleClickName(name(p,"Radius"));expect(radius->value(),first,"filter radius reset");
+        });
+        f.unchanged();
+        panel(f.window,"adjust.levels","Levels",[&](QDialog& p){
+            const QStringList names{"Input black","Gamma","Input white","Output black","Output white"};
+            const double changed[]{20,2,200,30,220},defaults[]{0,1,255,0,255};
+            for(int i=0;i<5;++i)field(p,names[i])->setValue(changed[i]);
+            for(int i=0;i<5;++i){
+                doubleClickName(name(p,names[i]));
+                for(int j=0;j<5;++j)expect(field(p,names[j])->value(),j<=i?defaults[j]:changed[j],"Levels "+names[j].toStdString());
+            }
+        });
+        f.unchanged();
+        panel(f.window,"adjust.color_balance","Color Balance",[&](QDialog& p){
+            auto* value=control<QSpinBox>(p,"colorLevel0");auto* slider=control<QSlider>(p,"colorBalanceSlider0");auto* other=control<QSpinBox>(p,"colorLevel1");
+            for(const char* side:{"Cyan","Red"}){value->setValue(40);other->setValue(12);doubleClickName(name(p,side));require(value->value()==0&&slider->value()==0&&other->value()==12,"either Color Balance name resets its level only");}
+        });
+        f.unchanged();
+        panel(f.window,"adjust.hue_saturation","Hue/Saturation",[&](QDialog& p){
+            control<QCheckBox>(p,"hueColorize")->setChecked(true);
+            auto* saturation=field(p,"Saturation");saturation->setValue(60);doubleClickName(name(p,"Saturation"));expect(saturation->value(),25,"Colorize saturation reset");
+            QSlider* slider=nullptr;for(auto* candidate:p.findChildren<QSlider*>())if(candidate->accessibleName()=="Saturation slider")slider=candidate;require(slider,"Saturation slider");
+            saturation->setValue(60);QTest::mouseDClick(slider,Qt::LeftButton);expect(saturation->value(),25,"Colorize saturation slider reset");
+            control<QCheckBox>(p,"hueColorize")->setChecked(false);saturation->setValue(60);doubleClickName(name(p,"Saturation"));expect(saturation->value(),0,"saturation reset without Colorize");
+        });
+        f.unchanged();
+    }
+    // The value rows of a panel in the order they are shown, hidden effect groups included.
+    auto valueRows=[](QDialog& p){
+        std::vector<std::pair<QLabel*,QDoubleSpinBox*>> rows;
+        for(auto* form:p.findChildren<QFormLayout*>())for(int row=0;row<form->rowCount();++row){
+            auto* item=form->itemAt(row,QFormLayout::FieldRole);auto* value=item&&item->widget()?item->widget()->findChild<QDoubleSpinBox*>():nullptr;
+            if(value)if(auto* label=qobject_cast<QLabel*>(form->labelForField(item->widget())))rows.push_back({label,value});
+        }
+        return rows;
+    };
+    // The factory values are written out here, so that a wrong or missing one cannot agree with itself.
+    using Originals=std::vector<std::pair<const char*,double>>;
+    const std::map<std::string,Originals> originals{
+        {"Vignette",{{"Amount",35},{"Midpoint",50},{"Roundness",100},{"Feather",60},{"Highlights",25}}},
+        {"Tonal Contrast",{{"Amount",50},{"Radius",16},{"Shadows",40},{"Midtones",60},{"Highlights",30}}},
+        {"Lens Effects",{{"Threshold",90},{"Strength",50},{"Length",60},{"Blue",80},{"Threshold",90},{"Star strength",50},{"Star length",12},{"Star angle",15},
+            {"Mist strength",50},{"Size",30},{"Prism strength",80},{"Copies",5},{"Offset",6},{"Prism angle",180},{"Blur",0},{"Radius",2},{"Brightness",50},{"Ring",100}}}};
+    // An applied layer reopens on its stored values; the reset still goes back to the factory ones.
+    for(const auto& [command,title,label,stored,factory]:{std::tuple{"adjust.new.vignette","Vignette","Amount",81.,35.},std::tuple{"adjust.new.tonal_contrast","Tonal Contrast","Amount",81.,50.},std::tuple{"adjust.new.lens_effects","Lens Effects","Strength",81.,50.}}){
+        Fixture f;
+        panel(f.window,command,title,[&,title,label,stored](QDialog& p){
+            ready(p);const auto rows=valueRows(p);const auto& wanted=originals.at(title);require(rows.size()==wanted.size(),"every value row has an expected original");
+            for(size_t i=0;i<rows.size();++i)rows[i].second->setValue(wanted[i].second==rows[i].second->maximum()?rows[i].second->minimum():rows[i].second->maximum());
+            field(p,label)->setValue(stored);ready(p);apply(p)->click();wait([guard=QPointer<QDialog>(&p)]{return !guard||!guard->isVisible();},"first Apply");});
+        const auto applied=f.project.document;require(f.project.history.undoCount()==2,"creation and settings history");
+        panel(f.window,"adjust.edit",title,[&,title,label,stored,factory](QDialog& p){
+            expect(field(p,label)->value(),stored,"stored value on reopen");
+            const auto rows=valueRows(p);const auto& wanted=originals.at(title);require(rows.size()==wanted.size(),"every reopened row has an expected original");
+            for(size_t i=0;i<rows.size();++i){
+                const auto what=std::string(command)+" "+wanted[i].first;
+                require(rows[i].first->text()==wanted[i].first,"the rows keep their order");
+                if(std::abs(rows[i].second->value()-wanted[i].second)<=1e-9)throw std::runtime_error(what+" reopened on its original");
+                doubleClickName(rows[i].first);expect(rows[i].second->value(),wanted[i].second,what);
+            }
+            doubleClickName(name(p,label));expect(field(p,label)->value(),factory,std::string(command)+" factory reset");
+            sweep(p,command);
+            p.reject();
+        });
+        require(f.project.document==applied&&f.project.history.undoCount()==2&&!f.project.effectPreview,"Cancel after a reset restores the document");
+        panel(f.window,"adjust.edit",title,[&,label,factory](QDialog& p){
+            doubleClickName(name(p,label));expect(field(p,label)->value(),factory,"reset before Apply");ready(p);apply(p)->click();wait([guard=QPointer<QDialog>(&p)]{return !guard||!guard->isVisible();},"Apply after reset");});
+        require(f.project.history.undoCount()==3&&!(f.project.document==applied),"a reset applies as one step");
+        trigger(f.window,"edit.undo");require(f.project.document==applied,"one Undo restores the value from before the reset");
+    }
+}
 void levels_canvas_original_sample(){Fixture f(fixture({80,80,80,255}));panel(f.window,"adjust.levels","Levels",[&](QDialog& p){control<QDoubleSpinBox>(p,"levelsValue3")->setValue(160);ready(p);control<QPushButton>(p,"levelsSampleBlack")->click();f.click({30,20});auto settings=effects_tools::levelsFromAdjustmentJson(control<LevelsAdvancedControls>(p,"levelsAdvancedControls")->adjustmentJson());for(size_t c=1;c<4;++c)require(settings.ranges[c].black==80,"main canvas Levels samples original80 rather than preview");f.unchanged();});f.unchanged();}
 void hue_canvas_sample(){Fixture f(fixture({0,255,0,255}));panel(f.window,"adjust.hue_saturation","Hue/Saturation",[&](QDialog& p){control<QComboBox>(p,"hueRange")->setCurrentIndex(int(effects_tools::ColorRange::Reds));auto* controls=control<HueAdvancedControls>(p,"hueAdvancedControls");auto before=effects_tools::hueFromAdjustmentJson(controls->adjustmentJson());control<QPushButton>(p,"hueSampleColor")->click();f.click({30,20});const auto actual=effects_tools::hueFromAdjustmentJson(controls->adjustmentJson());const auto expected=effects_tools::sampleHueRange(before,120,effects_tools::HueSample::Replace);require(actual==expected&&actual!=before,"main canvas Hue samples visible green");f.unchanged();});f.unchanged();}
 void hue_canvas_target(){Fixture f(fixture({100,160,100,255}));panel(f.window,"adjust.hue_saturation","Hue/Saturation",[&](QDialog& p){auto* controls=control<HueAdvancedControls>(p,"hueAdvancedControls");auto expected=effects_tools::hueFromAdjustmentJson(controls->adjustmentJson());auto drag=effects_tools::beginHueTargeting(expected,effects_tools::PaletteColor{100/255.,160/255.,100/255.});require(drag.has_value(),"targeting fixture");control<QPushButton>(p,"hueTargetedAdjustment")->click();auto at=f.project.canvas->viewMapping().toView({30,20});QPoint start(int(at.x),int(at.y));QTest::mousePress(f.project.canvas,Qt::LeftButton,{},start);QTest::mouseMove(f.project.canvas,start+QPoint(20,0));QTest::mouseRelease(f.project.canvas,Qt::LeftButton,{},start+QPoint(20,0));QApplication::processEvents();expected=effects_tools::dragHueTargeting(expected,*drag,20,false);require(effects_tools::hueFromAdjustmentJson(controls->adjustmentJson())==expected,"main canvas targeted Hue drag uses view-pixel delta");f.unchanged();});f.unchanged();}
@@ -907,4 +1023,4 @@ void hdr_stale_pixels_discard_apply(){
 }
 
 }
-int main(int argc,char** argv){QApplication app(argc,argv);const std::map<std::string,void(*)()> cases{{"color_well_keyboard",color_well_keyboard},{"color_picker_theme",color_picker_theme},{"color_picker_theme_mac",color_picker_theme_mac},{"panel_label_scrub",panel_label_scrub},{"shifted_log_sliders",shifted_log_sliders},{"lens_large_adjustment_ui",lens_large_adjustment_ui},{"rim_light_control_alignment",rim_light_control_alignment},{"rim_light_panel_geometry",rim_light_panel_geometry},{"edit_panel_placement_geometry",edit_panel_placement_geometry},{"first_panel_canvas_right_edge",first_panel_canvas_right_edge},{"shared_panel_position",shared_panel_position},{"unmoved_panel_keeps_position",unmoved_panel_keeps_position},{"selection_dialog_shared_position",selection_dialog_shared_position},{"studio_chrome_panel_position",studio_chrome_panel_position},{"mac_chrome_panel_position",mac_chrome_panel_position},{"rim_light_lifecycle",rim_light_lifecycle},{"volumetric_light_lifecycle",volumetric_light_lifecycle},{"volumetric_light_large_image",volumetric_light_large_image},{"volumetric_light_panel_geometry",volumetric_light_panel_geometry},{"sharpen_filter_lifecycle",sharpen_filter_lifecycle},{"sharpen_lifecycle",sharpen_lifecycle},{"lens_native_canvas",lens_native_canvas},{"lens_adjustment_lifecycle",lens_adjustment_lifecycle},{"tonal_lifecycle",tonal_lifecycle},{"vignette_lifecycle",vignette_lifecycle},{"lens_effects_lifecycle",lens_effects_lifecycle},{"deep_adjustment_apply_cancel_undo",deep_adjustment_apply_cancel_undo},{"rgb_split_canvas_split_layers",rgb_split_canvas_split_layers},{"rgb_split_canvas_cancel_layers",rgb_split_canvas_cancel_layers},{"rgb_split_small_layer_apply_undo",rgb_split_small_layer_apply_undo},{"live_filter_adjustments",live_filter_adjustments},{"hdr_filter_apply_cancel_undo",hdr_filter_apply_cancel_undo},{"hdr_stale_pixels_discard_apply",hdr_stale_pixels_discard_apply},{"hdr_conversion_cancel_undo",hdr_conversion_cancel_undo},{"hdr_adjustment_apply_cancel_undo",hdr_adjustment_apply_cancel_undo},{"adjustment_reduced_preview_full_apply",adjustment_reduced_preview_full_apply},{"levels_reduced_preview_full_apply",levels_reduced_preview_full_apply},{"worker_cancel_no_late_result",worker_cancel_no_late_result},{"palette_visible_preview",palette_visible_preview},{"filter_mask_placed_unchanged",filter_mask_placed_unchanged},{"filter_solid_mask_unchanged",filter_solid_mask_unchanged},{"filter_mask_pretrim_order",filter_mask_pretrim_order},{"filter_mask_canvas_trim",filter_mask_canvas_trim},{"property_step_and_slider",property_step_and_slider},{"adjustment_nonmodal",adjustment_nonmodal},{"filter_nonmodal",filter_nonmodal},{"adjustment_canvas_preview",adjustment_canvas_preview},{"adjustment_preview_toggle",adjustment_preview_toggle},{"adjustment_apply_undo",adjustment_apply_undo},{"adjustment_close_cancel",adjustment_close_cancel},{"adjustment_position",adjustment_position},{"levels_canvas_original_sample",levels_canvas_original_sample},{"hue_canvas_sample",hue_canvas_sample},{"hue_canvas_target",hue_canvas_target},{"progressive_canvas_cancel_apply",progressive_canvas_cancel_apply},{"filter_canvas_preview",filter_canvas_preview},{"filter_apply_undo",filter_apply_undo},{"filter_preview_checkbox",filter_preview_checkbox},{"filter_mask_growth",filter_mask_growth},{"pending_edit_guards",pending_edit_guards},{"existing_live_preview_cancel",existing_live_preview_cancel},{"latest_preview_wins",latest_preview_wins}};try{require(argc==2&&cases.contains(argv[1]),"provide named nonmodal case");cases.at(argv[1])();std::printf("PASS %s\n",argv[1]);return 0;}catch(const std::exception& e){std::fprintf(stderr,"FAIL %s: %s\n",argc>1?argv[1]:"argument",e.what());return 1;}}
+int main(int argc,char** argv){QApplication app(argc,argv);const std::map<std::string,void(*)()> cases{{"color_well_keyboard",color_well_keyboard},{"color_picker_theme",color_picker_theme},{"color_picker_theme_mac",color_picker_theme_mac},{"panel_label_scrub",panel_label_scrub},{"panel_label_reset",panel_label_reset},{"shifted_log_sliders",shifted_log_sliders},{"lens_large_adjustment_ui",lens_large_adjustment_ui},{"rim_light_control_alignment",rim_light_control_alignment},{"rim_light_panel_geometry",rim_light_panel_geometry},{"edit_panel_placement_geometry",edit_panel_placement_geometry},{"first_panel_canvas_right_edge",first_panel_canvas_right_edge},{"shared_panel_position",shared_panel_position},{"unmoved_panel_keeps_position",unmoved_panel_keeps_position},{"selection_dialog_shared_position",selection_dialog_shared_position},{"studio_chrome_panel_position",studio_chrome_panel_position},{"mac_chrome_panel_position",mac_chrome_panel_position},{"rim_light_lifecycle",rim_light_lifecycle},{"volumetric_light_lifecycle",volumetric_light_lifecycle},{"volumetric_light_large_image",volumetric_light_large_image},{"volumetric_light_panel_geometry",volumetric_light_panel_geometry},{"sharpen_filter_lifecycle",sharpen_filter_lifecycle},{"sharpen_lifecycle",sharpen_lifecycle},{"lens_native_canvas",lens_native_canvas},{"lens_adjustment_lifecycle",lens_adjustment_lifecycle},{"tonal_lifecycle",tonal_lifecycle},{"vignette_lifecycle",vignette_lifecycle},{"lens_effects_lifecycle",lens_effects_lifecycle},{"deep_adjustment_apply_cancel_undo",deep_adjustment_apply_cancel_undo},{"rgb_split_canvas_split_layers",rgb_split_canvas_split_layers},{"rgb_split_canvas_cancel_layers",rgb_split_canvas_cancel_layers},{"rgb_split_small_layer_apply_undo",rgb_split_small_layer_apply_undo},{"live_filter_adjustments",live_filter_adjustments},{"hdr_filter_apply_cancel_undo",hdr_filter_apply_cancel_undo},{"hdr_stale_pixels_discard_apply",hdr_stale_pixels_discard_apply},{"hdr_conversion_cancel_undo",hdr_conversion_cancel_undo},{"hdr_adjustment_apply_cancel_undo",hdr_adjustment_apply_cancel_undo},{"adjustment_reduced_preview_full_apply",adjustment_reduced_preview_full_apply},{"levels_reduced_preview_full_apply",levels_reduced_preview_full_apply},{"worker_cancel_no_late_result",worker_cancel_no_late_result},{"palette_visible_preview",palette_visible_preview},{"filter_mask_placed_unchanged",filter_mask_placed_unchanged},{"filter_solid_mask_unchanged",filter_solid_mask_unchanged},{"filter_mask_pretrim_order",filter_mask_pretrim_order},{"filter_mask_canvas_trim",filter_mask_canvas_trim},{"property_step_and_slider",property_step_and_slider},{"adjustment_nonmodal",adjustment_nonmodal},{"filter_nonmodal",filter_nonmodal},{"adjustment_canvas_preview",adjustment_canvas_preview},{"adjustment_preview_toggle",adjustment_preview_toggle},{"adjustment_apply_undo",adjustment_apply_undo},{"adjustment_close_cancel",adjustment_close_cancel},{"adjustment_position",adjustment_position},{"levels_canvas_original_sample",levels_canvas_original_sample},{"hue_canvas_sample",hue_canvas_sample},{"hue_canvas_target",hue_canvas_target},{"progressive_canvas_cancel_apply",progressive_canvas_cancel_apply},{"filter_canvas_preview",filter_canvas_preview},{"filter_apply_undo",filter_apply_undo},{"filter_preview_checkbox",filter_preview_checkbox},{"filter_mask_growth",filter_mask_growth},{"pending_edit_guards",pending_edit_guards},{"existing_live_preview_cancel",existing_live_preview_cancel},{"latest_preview_wins",latest_preview_wins}};try{require(argc==2&&cases.contains(argv[1]),"provide named nonmodal case");cases.at(argv[1])();std::printf("PASS %s\n",argv[1]);return 0;}catch(const std::exception& e){std::fprintf(stderr,"FAIL %s: %s\n",argc>1?argv[1]:"argument",e.what());return 1;}}

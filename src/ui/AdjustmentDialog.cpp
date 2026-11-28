@@ -255,6 +255,10 @@ class AdjustmentPanel final:public ui::EditPanelSession {
     // Dragging a value's name left or right changes it, as in the options bars.
     auto scrubLabel=[](QLabel* name,QAbstractSpinBox* value){name->setMinimumHeight(ui::layer_panel::controlHeight);ui::attachScrub(name,value);};
     auto dropdown=[](const char* name,const QStringList& items){auto* box=new ui::CapsuleDropdown;box->useGlassPopup();box->setObjectName(name);box->addItems(items);return box;};
+    // Moves the original value of the row built last, for a name and its slider alike.
+    std::function<void(double)> rowDefault;
+    // The factory values of a filter adjustment; the stored ones are those the dialog opened on.
+    auto factory=[](const char* name,const char* group){return QJsonDocument::fromJson(QByteArray::fromStdString(effects::defaultAdjustmentJson(name))).object()["filterLayerSettings"].toObject()[group].toObject();};
     auto number=[&](const QString&label,double value,double lo,double hi,int decimals,double fallback,std::function<void(double)>setter){
         const int stepDecimals=kind=="Grain"?(label=="Size"?1:0):kind=="Hue/Saturation"?0:kind=="Levels"&&label!="Gamma"?0:decimals;
         auto*spin=new ui::PropertyNumber;ui::styleAsPanelNumberField(spin);spin->setSingleStep(std::pow(10.,-stepDecimals));spin->setRange(lo,hi);spin->setDecimals(decimals);spin->setValue(value);spin->setAccessibleName(label);
@@ -266,14 +270,14 @@ class AdjustmentPanel final:public ui::EditPanelSession {
             const bool shifted=kind=="Gaussian Blur"||kind=="Motion Blur"||kind=="Add Noise";const double shift=shifted&&label!="Angle"?1:0;
             const bool logarithmic=shift>0||(filterLike?((label=="Radius"||label=="Distance"||label=="Amount")&&lo>0):(label=="Gamma"||label=="Size"));const double first=logarithmic?std::log(lo+shift):lo,last=logarithmic?std::log(hi+shift):hi;
             auto position=[first,last,logarithmic,shift](double v){return int(std::lround(((logarithmic?std::log(v+shift):v)-first)/(last-first)*10000));};
-            slider->setValue(position(spin->value()));slider->setDefaultValue(position(fallback));slider->setMinimumWidth(170);rowLayout->addWidget(slider,1);rowLayout->addWidget(spin);form.addRow(label,row);scrubLabel(qobject_cast<QLabel*>(form.labelForField(row)),spin);
+            slider->setValue(position(spin->value()));rowDefault=[spin,slider,position](double v){slider->setDefaultValue(position(v));ui::setScrubDefault(spin,v);};rowDefault(fallback);slider->setMinimumWidth(170);rowLayout->addWidget(slider,1);rowLayout->addWidget(spin);form.addRow(label,row);scrubLabel(qobject_cast<QLabel*>(form.labelForField(row)),spin);
             if(kind=="Hue/Saturation"){
                 const auto stops=label=="Hue"?"stop:0 #db6868, stop:0.17 #d5c46b, stop:0.33 #7bb878, stop:0.5 #6bbcc3, stop:0.67 #738cda, stop:0.83 #c879c5, stop:1 #db6868":label=="Saturation"?"stop:0 #777b84, stop:1 #629ee9":"stop:0 #17181c, stop:1 #edf0f4";
                 slider->setStyleSheet(QString("QSlider::groove:horizontal { height: 6px; border-radius: 3px; background: qlineargradient(x1:0,y1:0,x2:1,y2:0,%1); } QSlider::sub-page:horizontal { background: transparent; }").arg(stops));
             }
             QObject::connect(slider,&QSlider::valueChanged,&dialog,[spin,first,last,logarithmic,shift,stepDecimals](int v){const double normalized=first+(last-first)*v/10000.;const double factor=std::pow(10.,stepDecimals);spin->setValue(std::round((logarithmic?std::exp(normalized)-shift:normalized)*factor)/factor);});
             QObject::connect(spin,&QDoubleSpinBox::valueChanged,&dialog,[slider,position](double v){QSignalBlocker block(slider);slider->setValue(position(v));});
-        }else form.addRow(label,spin);
+        }else{form.addRow(label,spin);ui::setScrubDefault(spin,fallback);}
         QObject::connect(spin,&QDoubleSpinBox::valueChanged,&dialog,[&,setter](double v){if(loadingSettings_)return;setter(v);changed();});return spin;};
     auto flag=[&](const QString&label,bool value,std::function<void(bool)>setter){auto*box=new QCheckBox(label);box->setChecked(value);form.addRow(box);QObject::connect(box,&QCheckBox::toggled,&dialog,[&,setter](bool v){if(loadingSettings_)return;setter(v);changed();});return box;};
     auto property=[&](const QString&group,const QString&key,const QString&label,double fallback,double lo,double hi,int decimals){auto* spin=number(label,settings[group].toObject().value(key).toDouble(fallback),lo,hi,decimals,fallback,[&,group,key](double v){auto o=settings[group].toObject();o[key]=v;settings[group]=o;});reloadControls.push_back([this,spin,group,key,fallback]{spin->setValue(settings[group].toObject().value(key).toDouble(fallback));});return spin;};
@@ -288,7 +292,7 @@ class AdjustmentPanel final:public ui::EditPanelSession {
         auto add=[&](int group,const char* key,const char* label,double lo,double hi,int decimals){
             if(rows[group].first==0)rows[group].first=form.rowCount();
             const QString field=key;const auto value=lensSettings()[field].toDouble();
-            auto* spin=number(label,value,lo,hi,decimals,value,[this,field](double next){auto v=lensSettings();v[field]=next;writeLens(v);});
+            auto* spin=number(label,value,lo,hi,decimals,factory("Lens Effects","lens")[field].toDouble(),[this,field](double next){auto v=lensSettings();v[field]=next;writeLens(v);});
             reloadControls.push_back([this,spin,field]{spin->setValue(lensSettings()[field].toDouble());});
             rows[group].second=form.rowCount();
         };
@@ -313,15 +317,15 @@ class AdjustmentPanel final:public ui::EditPanelSession {
     }else if(kind=="Tonal Contrast"){
         const auto values=tonalSettings();
         for(const auto& item:std::array<std::pair<const char*,const char*>,5>{{{"amount","Amount"},{"radius","Radius"},{"shadows","Shadows"},{"midtones","Midtones"},{"highlights","Highlights"}}}){
-            const QString key=item.first,label=item.second;const double fallback=values[key].toDouble();
-            auto* spin=number(label,fallback,key=="radius"?1:key=="amount"?0:-100,100,1,fallback,[this,key](double value){auto v=tonalSettings();v[key]=value;writeTonal(v);});
+            const QString key=item.first,label=item.second;const double fallback=factory("Tonal Contrast","tonal")[key].toDouble();
+            auto* spin=number(label,values[key].toDouble(),key=="radius"?1:key=="amount"?0:-100,100,1,fallback,[this,key](double value){auto v=tonalSettings();v[key]=value;writeTonal(v);});
             reloadControls.push_back([this,spin,key]{spin->setValue(tonalSettings()[key].toDouble());});
         }
     }else if(kind=="Vignette"){
         const auto values=vignetteSettings();
         for(const auto& item:std::array<std::pair<const char*,const char*>,5>{{{"amount","Amount"},{"midpoint","Midpoint"},{"roundness","Roundness"},{"feather","Feather"},{"highlights","Highlights"}}}){
-            const QString key=item.first,label=item.second;const double fallback=values[key].toDouble();
-            auto* spin=number(label,fallback,key=="roundness"?-100:0,100,1,fallback,[this,key](double value){auto v=vignetteSettings();v[key]=value;writeVignette(v);});
+            const QString key=item.first,label=item.second;const double fallback=factory("Vignette","vignette")[key].toDouble();
+            auto* spin=number(label,values[key].toDouble(),key=="roundness"?-100:0,100,1,fallback,[this,key](double value){auto v=vignetteSettings();v[key]=value;writeVignette(v);});
             reloadControls.push_back([this,spin,key]{spin->setValue(vignetteSettings()[key].toDouble());});
         }
         auto* color=new ui::ColorWell;color->setObjectName("vignetteColor");color->setAccessibleName("Vignette color");color->setFixedSize(color->sizeHint());
@@ -346,7 +350,7 @@ class AdjustmentPanel final:public ui::EditPanelSession {
         for(int i=0;i<3;++i){
             const QString pairName=leftLabels[i]+"-"+rightLabels[i];
             levelBoxes[size_t(i)]=new QSpinBox;levelBoxes[size_t(i)]->setRange(-100,100);levelBoxes[size_t(i)]->setObjectName(QString("colorLevel%1").arg(i));levelBoxes[size_t(i)]->setAccessibleName(pairName+" value");ui::styleAsPanelNumberField(levelBoxes[size_t(i)]);levelsLayout->addWidget(levelBoxes[size_t(i)]);
-            sliders[size_t(i)]=new ui::OptionSlider(Qt::Horizontal);sliders[size_t(i)]->setRange(-100,100);sliders[size_t(i)]->setDefaultValue(0);sliders[size_t(i)]->setObjectName(QString("colorBalanceSlider%1").arg(i));sliders[size_t(i)]->setAccessibleName(pairName+" slider");
+            sliders[size_t(i)]=new ui::OptionSlider(Qt::Horizontal);sliders[size_t(i)]->setRange(-100,100);sliders[size_t(i)]->setDefaultValue(0);ui::setScrubDefault(levelBoxes[size_t(i)],0);sliders[size_t(i)]->setObjectName(QString("colorBalanceSlider%1").arg(i));sliders[size_t(i)]->setAccessibleName(pairName+" slider");
             // Same muted palette as the Hue/Saturation sliders.
             const char* gradient[]{"#6bbcc3, stop:1 #db6868","#c879c5, stop:1 #7bb878","#d5c46b, stop:1 #738cda"};
             sliders[size_t(i)]->setStyleSheet(QString("QSlider::groove:horizontal { height: 6px; border-radius: 3px; background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %1); } QSlider::sub-page:horizontal { background: transparent; }").arg(gradient[i]));
@@ -383,7 +387,9 @@ class AdjustmentPanel final:public ui::EditPanelSession {
         auto* channel=dropdown("levelsChannel",{"RGB","Red","Green","Blue"});form.addRow("Channel",channel);form.labelForField(channel)->setMinimumHeight(ui::layer_panel::controlHeight);
         auto* controls=new LevelsAdvancedControls;levelsControls=controls;controls->setAdjustmentJson(encoded(settings));form.addRow(controls);
         std::array<QDoubleSpinBox*,5> values{};const QStringList labels{"Input black","Gamma","Input white","Output black","Output white"};
-        for(int i=0;i<5;++i){values[size_t(i)]=number(labels[i],i==1?1:i>=2?255:0,i==1?.1:0,i==1?9.99:255,i==1?2:1,i==1?1:i>=2?255:0,[&,controls,i](double value){auto typed=effects_tools::levelsFromAdjustmentJson(encoded(settings));auto& range=typed.ranges[size_t(typed.channel)];double* fields[]{&range.black,&range.gamma,&range.white,&range.outputBlack,&range.outputWhite};*fields[i]=value;settings=QJsonDocument::fromJson(QByteArray::fromStdString(effects_tools::withLevelsSettings(encoded(settings),typed))).object();controls->setAdjustmentJson(encoded(settings));});values[size_t(i)]->setObjectName(QString("levelsValue%1").arg(i));}
+        const auto neutral=effects_tools::levelsFromAdjustmentJson(effects::defaultAdjustmentJson("Levels")).ranges[0];
+        const double originals[]{neutral.black,neutral.gamma,neutral.white,neutral.outputBlack,neutral.outputWhite};
+        for(int i=0;i<5;++i){values[size_t(i)]=number(labels[i],originals[i],i==1?.1:0,i==1?9.99:255,i==1?2:1,originals[i],[&,controls,i](double value){auto typed=effects_tools::levelsFromAdjustmentJson(encoded(settings));auto& range=typed.ranges[size_t(typed.channel)];double* fields[]{&range.black,&range.gamma,&range.white,&range.outputBlack,&range.outputWhite};*fields[i]=value;settings=QJsonDocument::fromJson(QByteArray::fromStdString(effects_tools::withLevelsSettings(encoded(settings),typed))).object();controls->setAdjustmentJson(encoded(settings));});values[size_t(i)]->setObjectName(QString("levelsValue%1").arg(i));}
         for(auto* value:values){auto row=form.takeRow(value);if(row.labelItem)delete row.labelItem->widget();delete row.labelItem;delete row.fieldItem;}
         for(int startIndex:{0,3}){
             auto* row=new QWidget;auto* columns=new QHBoxLayout(row);columns->setContentsMargins(0,0,0,0);columns->setSpacing(12);
@@ -410,10 +416,10 @@ class AdjustmentPanel final:public ui::EditPanelSession {
         settings=QJsonDocument::fromJson(QByteArray::fromStdString(effects_tools::withHueSettings(encoded(settings),effects_tools::hueFromAdjustmentJson(encoded(settings))))).object();
         auto* range=dropdown("hueRange",{"Master","Reds","Yellows","Greens","Cyans","Blues","Magentas"});form.addRow("Range",range);form.labelForField(range)->setMinimumHeight(ui::layer_panel::controlHeight);
         auto* controls=new HueAdvancedControls;hueControls=controls;controls->setAdjustmentJson(encoded(settings));
-        std::array<QDoubleSpinBox*,3> spins{};const QStringList labels{"Hue","Saturation","Lightness"};
-        for(int i=0;i<3;++i){spins[size_t(i)]=number(labels[i],0,i==0?-180:-100,i==0?180:100,1,0,[&,controls,i](double value){auto typed=effects_tools::hueFromAdjustmentJson(encoded(settings));auto& adjustment=typed.adjustments[size_t(typed.range)];if(i==0)adjustment.hue=value;else if(i==1)adjustment.saturation=value;else adjustment.lightness=value;settings=QJsonDocument::fromJson(QByteArray::fromStdString(effects_tools::withHueSettings(encoded(settings),typed))).object();controls->setAdjustmentJson(encoded(settings));});spins[size_t(i)]->setObjectName(QString("hueValue%1").arg(i));}
+        std::array<QDoubleSpinBox*,3> spins{};std::array<std::function<void(double)>,3> hueDefaults;const QStringList labels{"Hue","Saturation","Lightness"};
+        for(int i=0;i<3;++i){spins[size_t(i)]=number(labels[i],0,i==0?-180:-100,i==0?180:100,1,0,[&,controls,i](double value){auto typed=effects_tools::hueFromAdjustmentJson(encoded(settings));auto& adjustment=typed.adjustments[size_t(typed.range)];if(i==0)adjustment.hue=value;else if(i==1)adjustment.saturation=value;else adjustment.lightness=value;settings=QJsonDocument::fromJson(QByteArray::fromStdString(effects_tools::withHueSettings(encoded(settings),typed))).object();controls->setAdjustmentJson(encoded(settings));});spins[size_t(i)]->setObjectName(QString("hueValue%1").arg(i));hueDefaults[size_t(i)]=rowDefault;}
         form.addRow(controls);auto* outside=new QCheckBox("Apply outside this range instead");outside->setObjectName("hueInvertRange");form.addRow(outside);auto* colorize=new QCheckBox("Colorize");colorize->setObjectName("hueColorize");form.addRow(colorize);
-        auto load=[&,range,controls,spins,outside,colorize]{auto typed=effects_tools::hueFromAdjustmentJson(encoded(settings));QSignalBlocker rangeBlock(range),outsideBlock(outside),colorizeBlock(colorize);range->setCurrentIndex(int(typed.range));range->setEnabled(!typed.colorize);outside->setChecked(typed.invertRange);outside->setVisible(typed.range!=effects_tools::ColorRange::Master&&!typed.colorize);colorize->setChecked(typed.colorize);auto value=typed.adjustments[size_t(typed.range)];double inputs[]{value.hue,value.saturation,value.lightness};for(int i=0;i<3;++i){QSignalBlocker spin(spins[size_t(i)]);spins[size_t(i)]->setRange(i==0?(typed.colorize?0:-180):i==1&&typed.colorize?0:-100,i==0?(typed.colorize?360:180):100);spins[size_t(i)]->setValue(inputs[i]);}controls->setAdjustmentJson(encoded(settings));};load();reloadControls.push_back(load);
+        auto load=[&,range,controls,spins,hueDefaults,outside,colorize]{auto typed=effects_tools::hueFromAdjustmentJson(encoded(settings));const auto start=(typed.colorize?effects_tools::HueSettings::colorizeStart():effects_tools::HueSettings{}).adjustments[0];const double originals[]{start.hue,start.saturation,start.lightness};for(size_t i=0;i<3;++i)hueDefaults[i](originals[i]);QSignalBlocker rangeBlock(range),outsideBlock(outside),colorizeBlock(colorize);range->setCurrentIndex(int(typed.range));range->setEnabled(!typed.colorize);outside->setChecked(typed.invertRange);outside->setVisible(typed.range!=effects_tools::ColorRange::Master&&!typed.colorize);colorize->setChecked(typed.colorize);auto value=typed.adjustments[size_t(typed.range)];double inputs[]{value.hue,value.saturation,value.lightness};for(int i=0;i<3;++i){QSignalBlocker spin(spins[size_t(i)]);spins[size_t(i)]->setRange(i==0?(typed.colorize?0:-180):i==1&&typed.colorize?0:-100,i==0?(typed.colorize?360:180):100);spins[size_t(i)]->setValue(inputs[i]);}controls->setAdjustmentJson(encoded(settings));};load();reloadControls.push_back(load);
         auto store=[&,load](const effects_tools::HueSettings& typed){settings=QJsonDocument::fromJson(QByteArray::fromStdString(effects_tools::withHueSettings(encoded(settings),typed))).object();load();changed();};
         QObject::connect(range,&QComboBox::currentIndexChanged,&dialog,[&,range,store]{auto typed=effects_tools::hueFromAdjustmentJson(encoded(settings));typed.range=effects_tools::ColorRange(range->currentIndex());store(typed);});
         QObject::connect(outside,&QCheckBox::toggled,&dialog,[&,store](bool value){auto typed=effects_tools::hueFromAdjustmentJson(encoded(settings));typed.invertRange=value;store(typed);});
