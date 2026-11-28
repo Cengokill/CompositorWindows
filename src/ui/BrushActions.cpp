@@ -159,6 +159,9 @@ bool MainWindow::beginBrush(Point point,Qt::KeyboardModifiers modifiers,std::opt
         publishBrush(stroke_->preview());
         lastBrushPoint_=point;lastBrushLayer_=l->id;lastBrushMask_=strokeMask_;
         refreshBrushControls();
+        // The captured stroke locks the Layer appearance. A full refresh() would invalidate the whole composite.
+        // A held opacity slider stays enabled: Qt releases a disabled slider, which would close its open edit.
+        blend_->setEnabled(false);if(!opacity_->isSliderDown())opacity_->setEnabled(false);refreshOpacityPercent();
         if(commands_)commands_->refresh();
         if(p->canvas)p->canvas->update();
     }catch(const std::exception&e){if(stroke_||brushHistoryOpen_)pointerCancel();else{if(p){p->brushPreview.reset();p->brushLayerId.clear();}if(pointerOwner_==p)pointerOwner_=nullptr;}statusBar()->showMessage(e.what());}
