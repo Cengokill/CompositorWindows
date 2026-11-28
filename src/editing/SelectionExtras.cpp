@@ -19,11 +19,16 @@ void blurCoverage(const GrayRaster& source,GrayRaster& out,int radius){
     std::vector<uint8_t> input(size_t(stride)*rows);
     for(int y=0;y<rows;++y)for(int x=0;x<stride;++x)input[size_t(y)*stride+x]=source.pixel(std::clamp(left-radius+x,0,source.width-1),std::clamp(top-radius+y,0,source.height-1));
     // A window holding one value keeps it, which leaves only the pixels around edges to sum.
-    // flat is that value for a whole row of the window, or -1; run counts the equal flat rows stacked in a column.
-    std::vector<int16_t> flat(size_t(width)*rows,-1);
-    for(int y=0;y<rows;++y){const auto* row=input.data()+size_t(y)*stride;int run=0;for(int x=0;x<stride;++x){run=x&&row[x]==row[x-1]?run+1:1;if(x>=diameter-1&&run>=diameter)flat[size_t(y)*width+x-diameter+1]=row[x];}}
+    // flat is that value for a whole row of the window, or -1; stacked counts the equal flat rows ending at the current one in each column.
     std::vector<uint8_t> uniform(size_t(width)*height);
-    for(int x=0;x<width;++x){int run=0,last=-1;for(int y=0;y<rows;++y){const int value=flat[size_t(y)*width+x];run=value<0?0:value==last?run+1:1;last=value;if(y>=diameter-1&&run>=diameter)uniform[size_t(y-diameter+1)*width+x]=1;}}
+    {
+        std::vector<int> stacked(size_t(width),0),last(size_t(width),-1);
+        for(int y=0;y<rows;++y){const auto* row=input.data()+size_t(y)*stride;int run=0;for(int x=0;x<stride;++x){
+            run=x&&row[x]==row[x-1]?run+1:1;const int column=x-diameter+1;if(column<0)continue;
+            const int flat=run>=diameter?row[x]:-1;stacked[column]=flat<0?0:flat==last[column]?stacked[column]+1:1;last[column]=flat;
+            if(stacked[column]>=diameter)uniform[size_t(y-diameter+1)*width+column]=1;
+        }}
+    }
     struct Tap{ptrdiff_t offset;double weight;};std::vector<Tap> taps;double total=0;
     for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx){const double w=std::max(0.,radius-std::hypot(dx,dy)+1);if(w<=0)continue;taps.push_back({ptrdiff_t(dy)*stride+dx,w});total+=w;}
     std::atomic<int> next{0};
