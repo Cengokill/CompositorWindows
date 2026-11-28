@@ -370,8 +370,6 @@ private:
     void refreshStatusInfo();
     bool wandRunning_{};
     QString toolHint() const;
-    void openEditPanelColor(effects_tools::PaletteColor,const QString&,std::function<void(effects_tools::PaletteColor)>);
-    void closeEditPanelColor(bool commit);
     void swapPalette();
     void resetPalette();
     bool beginPalette(Point,Qt::KeyboardModifiers);

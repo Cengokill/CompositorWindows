@@ -151,7 +151,7 @@ void MainWindow::openPalette(bool background){
         auto* heading=new QLabel(background?"Mask background":"Mask foreground",popup);auto font=heading->font();font.setBold(true);heading->setFont(font);layout->addWidget(heading);
         auto* choices=new QHBoxLayout;layout->addLayout(choices);
         for(bool white:{false,true}){
-            auto* choice=new QPushButton(white?"White · Reveal":"Black · Hide",popup);choices->addWidget(choice);
+            auto* choice=new QPushButton(white?"White · Reveal":"Black · Hide",popup);ui::markDialogPill(choice);choices->addWidget(choice);
             connect(choice,&QPushButton::clicked,this,[this,owner,popup,background,white]{
                 if(current()==owner&&owner->maskSelected&&ui::commandEnabled(ui::CommandGate::Palette,commandState())&&!stroke_&&!retouch_){maskPaintWhite_=background?!white:white;refreshGradient();refresh(false,false);}
                 popup->close();
@@ -165,23 +165,8 @@ void MainWindow::openPalette(bool background){
         }
         popup->move(position);popup->show();return;
     }
-    if(colorPicker_){if(colorPicker_->property("editPanelColor").toBool())colorPicker_->accept();else colorPicker_->reject();}
+    if(colorPicker_)colorPicker_->reject();
     auto*dialog=new PaletteDialog(asPalette(background?background_:foreground_),background?"Color Picker (Background Color)":"Color Picker (Foreground Color)",this);colorPicker_=dialog;connect(dialog,&QDialog::finished,this,[this,dialog,background](int result){if(result==QDialog::Accepted&&(!current()||!current()->maskSelected)){if(background)background_=color(dialog->color());else foreground_=color(dialog->color());}palettePosition_=dialog->pos();colorPicker_=nullptr;samplingPalette_=false;if(canvas())canvas()->setSampleRing({});dialog->deleteLater();refreshGradient();refresh(false,false);});if(palettePosition_)dialog->move(*palettePosition_);dialog->show();
-}
-void MainWindow::openEditPanelColor(effects_tools::PaletteColor original,const QString& title,std::function<void(effects_tools::PaletteColor)> changed){
-    if(colorPicker_||stroke_||retouch_||!editPanel_||editPanel_->committing())return;
-    auto* dialog=new PaletteDialog(original,title,this);dialog->setProperty("editPanelColor",true);colorPicker_=dialog;
-    dialog->onPreview=changed;
-    connect(dialog,&QDialog::finished,this,[this,dialog,original,changed=std::move(changed)](int result){
-        if(changed)changed(result==QDialog::Accepted?dialog->color():original);
-        palettePosition_=dialog->pos();if(colorPicker_==dialog)colorPicker_=nullptr;
-        samplingPalette_=false;if(canvas())canvas()->setSampleRing({});dialog->deleteLater();refresh(false,false);
-    });
-    if(palettePosition_)dialog->move(*palettePosition_);dialog->show();dialog->raise();dialog->activateWindow();
-}
-void MainWindow::closeEditPanelColor(bool commit){
-    if(!colorPicker_||!colorPicker_->property("editPanelColor").toBool())return;
-    if(commit)colorPicker_->accept();else colorPicker_->reject();
 }
 void MainWindow::swapPalette(){if(stroke_||retouch_)return;if(current()&&current()->maskSelected)maskPaintWhite_=!maskPaintWhite_;else std::swap(foreground_,background_);refreshGradient();refresh(false,false);}
 void MainWindow::resetPalette(){if(stroke_||retouch_)return;if(current()&&current()->maskSelected)maskPaintWhite_=false;else{foreground_=Qt::black;background_=Qt::white;}refreshGradient();refresh(false,false);}

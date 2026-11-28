@@ -34,8 +34,6 @@ struct EditPanelHost {
     std::function<std::shared_ptr<const Document>()> view;
     std::function<std::optional<Document>()> currentDocument;
     std::function<std::optional<effects_tools::PaletteColor>(Point)> sampleComposite;
-    std::function<void(effects_tools::PaletteColor,const QString&,std::function<void(effects_tools::PaletteColor)>)> openColor;
-    std::function<void(bool)> closeColor;
     std::function<void()> stateChanged;
     std::function<void()> closed;
     std::function<void(const QString&)> error;

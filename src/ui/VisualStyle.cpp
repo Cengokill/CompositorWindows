@@ -5,10 +5,14 @@
 #include "GlassDialog.h"
 #include "LayerPanelTokens.h"
 #include "LayerPanelWidgets.h"
+#include "NumberScrub.h"
+#include "PaletteDialog.h"
 #include "ToolbarControls.h"
 #include <QApplication>
 #include <QAbstractButton>
+#include <QColorDialog>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileIconProvider>
@@ -23,6 +27,8 @@
 #include <QPainterPath>
 #include <QProxyStyle>
 #include <QPushButton>
+#include <QLineEdit>
+#include <QSpinBox>
 #include <QStyleFactory>
 #include <QStyleOption>
 #include <QToolBar>
@@ -179,12 +185,22 @@ void applyTitleBar(QWidget* window,bool mac) {
     nativeTitleColor(window);
 }
 
+// Both color windows, the one behind every color button and the Compositor picker, take the edit-panel controls.
+void styleColorWindow(QDialog* dialog) {
+    auto* buttons=dialog->findChild<QDialogButtonBox*>();auto* confirm=buttons?buttons->button(QDialogButtonBox::Ok):nullptr;
+    for(auto* button:dialog->findChildren<QPushButton*>())markDialogPill(button,button==confirm);
+    for(auto* spin:dialog->findChildren<QSpinBox*>())styleAsPanelNumberField(spin);
+    for(auto* line:dialog->findChildren<QLineEdit*>())if(!qobject_cast<QAbstractSpinBox*>(line->parentWidget()))line->setProperty("numberField",true);
+    for(auto* name:dialog->findChildren<QLabel*>())if(auto* spin=qobject_cast<QSpinBox*>(name->buddy()))attachScrub(name,spin);
+}
+
 class ChromeEvents final : public QObject {
 public:
     using QObject::QObject;
     bool eventFilter(QObject* object,QEvent* event) override {
         auto* widget=qobject_cast<QWidget*>(object);if(!widget)return false;
         if(event->type()==QEvent::Polish) {
+            if(qobject_cast<QColorDialog*>(widget)||dynamic_cast<PaletteDialog*>(widget))styleColorWindow(static_cast<QDialog*>(widget));
             if(auto* picker=qobject_cast<QFileDialog*>(widget)){static FileIcons icons;picker->setOption(QFileDialog::DontUseNativeDialog);picker->setIconProvider(&icons);}
             if(auto* dialog=qobject_cast<QDialog*>(widget);dialog&&dialog->isWindow()&&!dialog->property("studioChrome").toBool()) {
                 dialog->setProperty("studioChrome",true);
