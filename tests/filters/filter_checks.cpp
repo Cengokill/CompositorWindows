@@ -380,15 +380,6 @@ void testMotionCancelsInsideRows(){
     Limits limits;limits.cancelled=[calls]{return calls->fetch_add(1)>=20;};
     fails([&]{runPixels(Kind::MotionBlur,*source,s,1,0,nullptr,limits);},"motion did not stop when cancelled inside the row workers");
 }
-void testMotionPreviewReach(){
-    // A Motion Blur draft is reduced until its kernel reaches at most 512 draft pixels; a committed result is not.
-    auto source=image(120,60,[](int x,int y){return Pixel{std::uint8_t(x),std::uint8_t(y),0,255};});
-    auto q=request(Kind::MotionBlur,source);q.settings.distance=600;q.settings.angle=0;q.canvasWidth=120;q.canvasHeight=60;q.preview=true;
-    const auto draft=apply(q);
-    require(std::abs(draft.previewScale-512./600)<.01,"motion preview kernel is not capped at 512 draft pixels");
-    q.preview=false;const auto committed=apply(q);
-    require(committed.previewScale==1,"committed motion blur must keep full resolution");
-}
 void testMotionRetainedMargin(){
     // The preview keeps the largest margin seen so far (distance + 2, up to 2002 for distance 2000); it must not be rejected.
     auto q=request(Kind::MotionBlur,image(40,20,[](int,int){return Pixel{255,255,255,255};}));
@@ -696,5 +687,5 @@ int benchmarkCameraRaw() {
     return 0;
 }
 }
-int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-reduce-noise")return benchmarkReduceNoise();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testReduceNoise();testLensEffects();testDither();testMotion();testMotionMatchesTapReference();testMotionGpuMatchesCpu();testMotionCancelsInsideRows();testMotionPreviewReach();testMotionRetainedMargin();testMotionWorkingTail();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
+int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-reduce-noise")return benchmarkReduceNoise();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testReduceNoise();testLensEffects();testDither();testMotion();testMotionMatchesTapReference();testMotionGpuMatchesCpu();testMotionCancelsInsideRows();testMotionRetainedMargin();testMotionWorkingTail();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
 

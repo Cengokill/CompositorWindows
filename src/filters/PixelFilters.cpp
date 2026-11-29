@@ -897,12 +897,6 @@ Result apply(const Request& request){
     if(request.kind==Kind::ContentAwareFill){auto selection=coverageBounds(*request.selection);int loX=std::min(0,selection.x),loY=std::min(0,selection.y);bounds={loX,loY,std::max(original.width,selection.x+selection.width)-loX,std::max(original.height,selection.y+selection.height)-loY};}
     gateSize(bounds.width,bounds.height);
     auto placed=placedGrid(request.transform,original.width,original.height,bounds);const double previewEdge=(request.kind==Kind::ProgressiveBlur||request.kind==Kind::RgbSplit||request.kind==Kind::LensEffects)&&request.previewMaxEdge>0?request.previewMaxEdge:2048.;double factor=request.preview&&request.kind!=Kind::AddNoise&&request.kind!=Kind::ContentAwareFill?std::min(1.,previewEdge/std::max(bounds.width,bounds.height)):1.;
-    // A Motion Blur draft is reduced further when its kernel would exceed this many draft pixels; the kernel
-    // is scaled with the draft. Reduction is isotropic, so the draft loses detail across the motion too. On the
-    // test photo at distance 2000, the 512-pixel reach differed from the full-size result by 3.2 of 255 on
-    // average (p99 22, max 93); distances up to 512 are unchanged.
-    constexpr double motionDraftReach=512;
-    if(request.preview&&request.kind==Kind::MotionBlur&&settings.distance>motionDraftReach)factor=std::min(factor,motionDraftReach/settings.distance);
     if(request.kind==Kind::ProgressiveBlur||request.kind==Kind::RgbSplit){
         const int w=factor<1?std::max(1,int(bounds.width*factor)):bounds.width;
         const int h=factor<1?std::max(1,int(bounds.height*factor)):bounds.height;
