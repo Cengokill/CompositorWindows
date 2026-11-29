@@ -340,6 +340,16 @@ int main(int argc, char** argv) {
     okay &= check(treeBounds.left() >= dockBounds.left() && treeBounds.right() <= dockBounds.right() &&
                   viewportBounds.left() >= dockBounds.left() && viewportBounds.right() <= dockBounds.right(),
                   "narrow panel contains layer list");
+    int previousRight = -1;
+    for (const auto* name : {"layerAddButton", "layerGroupButton", "layerAddMaskButton",
+                             "layerAdjustmentButton", "layerFilterLayerButton", "layerEffectsButton",
+                             "layerDeleteButton"}) {
+        auto* button = window.findChild<QToolButton*>(name);
+        okay &= check(button && button->isVisible() && footer->rect().contains(button->geometry()) &&
+                      button->x() > previousRight, "narrow panel footer buttons");
+        if (button) previousRight = button->geometry().right();
+    }
+    okay &= check(footer->width() <= t::minWidth, "narrow footer width");
     if (tree->topLevelItemCount() >= 2) {
         tree->clearSelection();
         tree->topLevelItem(0)->setSelected(true);
