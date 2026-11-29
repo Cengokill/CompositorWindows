@@ -842,7 +842,8 @@ static std::shared_ptr<const Raster> selectionBlend(const Raster& output,const R
 Result apply(const Request& request){
     kindCheck(request.kind);cancel(request.limits);if(!request.source||!request.transform.valid())throw std::runtime_error("Filter needs a valid image layer");const auto& original=*request.source;gateSize(original.width,original.height);
     // RGB Split's largest radial preview may be retained after switching back to Linear.
-    const auto maxRetainedMargin=request.kind==Kind::RgbSplit?blurMargin(request.kind,Settings{.rgbSplitDistance=200,.rgbSplitBlur=400,.rgbSplitRadial=true}):1002;
+    // A Motion Blur margin is distance + 2, so its largest retained value is for the maximum distance (2000).
+    const auto maxRetainedMargin=request.kind==Kind::RgbSplit?blurMargin(request.kind,Settings{.rgbSplitDistance=200,.rgbSplitBlur=400,.rgbSplitRadial=true}):request.kind==Kind::MotionBlur?blurMargin(request.kind,Settings{.distance=2000}):1002;
     if(!std::isfinite(request.retainedBlurMargin)||request.retainedBlurMargin<0||request.retainedBlurMargin>maxRetainedMargin)throw std::runtime_error("Invalid retained blur margin");
     Result result{request.source,request.transform,{0,0,original.width,original.height},1,false,{}};auto settings=request.settings.normalized();if(request.selection){if(!request.selection->coverage)throw std::runtime_error("Present selection must have coverage");checkSelection(*request.selection->coverage);if(std::abs(std::int64_t(request.selection->originX))>30000||std::abs(std::int64_t(request.selection->originY))>30000)throw std::runtime_error("Source selection origin exceeds supported extent");if(empty(*request.selection->coverage))return result;}
     if(request.kind==Kind::CameraRaw)return applyCameraRaw(request,std::move(result));
