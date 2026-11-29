@@ -381,7 +381,8 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
     };
     connect(create,&QPushButton::clicked,this,[createCanvas]{createCanvas(nullptr);});
     const auto createFromImage=[createCanvas](QImage image){
-        if(image.width()>30000||image.height()>30000)return false;
+        // Refused before the copy: Raster::fromRgba would throw past the event loop for an image over the pixel budget.
+        if(image.width()>30000||image.height()>30000||uint64_t(image.width())*uint64_t(image.height())>maxRasterPixels)return false;
         image=image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
         createCanvas(Raster::fromRgba(image.width(),image.height(),image.constBits(),size_t(image.bytesPerLine())));
         return true;
@@ -397,7 +398,7 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
                 ui::WorkspaceDropRequest request;request.paths={urls.front().toLocalFile()};request.destination=raw->canvas;request.hasDestination=true;
                 if(const QColor color=background->currentData().value<QColor>();color.alpha()>0)request.background=Pixel{uint8_t(color.red()),uint8_t(color.green()),uint8_t(color.blue()),255};
                 queue->enqueue(std::move(request));
-            }
+            }else statusBar()->showMessage("A file import is already running",5000);
             return true;
         }
         // Not hasText(): it also counts the web address that a browser's "Copy image" adds.
