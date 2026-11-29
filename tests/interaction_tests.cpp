@@ -366,6 +366,35 @@ selectionOpacity("selection_digits_lasso_polygonal","Lasso (L)","lassoKind",1);
 selectionOpacity("selection_digits_polygon","Polygon",nullptr,0);
 selectionOpacity("selection_digits_wand","Wand (W)","wandKind",0);
 selectionOpacity("selection_digits_object","Wand (W)","wandKind",1);
+test("azerty_comma_semicolon_replace_the_bracket_keys",[]{
+ // French and Belgian AZERTY type [ and ] only with AltGr, which Windows reports as Ctrl+Alt.
+ auto run=[](bool azerty){
+  qApp->setProperty("bracketKeysNeedAltGr",azerty);
+  MainWindow w(true);Document d=example();Layer top=d.layers.front();top.id=newId();top.name="Top";d.layers.push_back(top);
+  auto&p=w.addProject(d);const auto bottom=d.layers.front().id;w.show();p.canvas->setFocus();QTest::qWait(50);
+  require(commandAction(w,"layer.raise")->shortcut()==QKeySequence(azerty?"Ctrl+;":"Ctrl+]"),"Raise Layer shows the wrong shortcut");
+  require(commandAction(w,"layer.lower")->shortcut()==QKeySequence(azerty?"Ctrl+,":"Ctrl+["),"Lower Layer shows the wrong shortcut");
+  const auto moved=p.document->layers.back().id;p.active=moved;p.selected={moved};w.show();
+  action(w,"Move (V)");
+  QTest::keyClick(p.canvas,azerty?Qt::Key_Comma:Qt::Key_BracketLeft,Qt::ControlModifier);
+  require(p.document->layers.front().id==moved&&p.document->layers.back().id==bottom,"The lower shortcut did not lower the layer");
+  QTest::keyClick(p.canvas,azerty?Qt::Key_Semicolon:Qt::Key_BracketRight,Qt::ControlModifier);
+  require(p.document->layers.back().id==moved,"The raise shortcut did not raise the layer");
+  action(w,"Brush (B)");QDoubleSpinBox*size=nullptr;for(auto*box:w.findChildren<QDoubleSpinBox*>())if(box->accessibleName()=="Brush diameter")size=box;
+  require(size,"Missing brush diameter field");const double start=size->value();
+  auto press=[&](int key,Qt::KeyboardModifiers modifiers){QKeyEvent event(QEvent::KeyPress,key,modifiers);QApplication::sendEvent(&w,&event);};
+  p.canvas->setFocus();press(azerty?Qt::Key_Semicolon:Qt::Key_BracketRight,Qt::NoModifier);require(size->value()>start,"The larger brush key did nothing");
+  press(azerty?Qt::Key_Comma:Qt::Key_BracketLeft,Qt::NoModifier);press(azerty?Qt::Key_Comma:Qt::Key_BracketLeft,Qt::NoModifier);require(size->value()<start,"The smaller brush key did nothing");
+  QDoubleSpinBox*hard=nullptr;for(auto*box:w.findChildren<QDoubleSpinBox*>())if(box->accessibleName()=="Brush hardness")hard=box;
+  require(hard,"Missing brush hardness field");const double hardness=hard->value();
+  // On AZERTY, Shift turns the comma key into ? and the semicolon key into a period.
+  press(azerty?Qt::Key_Question:Qt::Key_BraceLeft,Qt::ShiftModifier);const double softer=hard->value();require(softer<hardness||(hardness==0&&softer==0),"Shift did not soften the brush");
+  press(azerty?Qt::Key_Period:Qt::Key_BraceRight,Qt::ShiftModifier);require(hard->value()>softer,"Shift did not harden the brush");
+  if(!azerty){const double kept=size->value();press(Qt::Key_Semicolon,Qt::NoModifier);press(Qt::Key_Comma,Qt::NoModifier);require(size->value()==kept,"QWERTY comma or semicolon changed the brush");}
+ };
+ try{run(false);run(true);}catch(...){qApp->setProperty("bracketKeysNeedAltGr",QVariant());throw;}
+ qApp->setProperty("bracketKeysNeedAltGr",QVariant());
+});
 test("selection_digits_from_azerty_row_and_keypad",[]{
  MainWindow w(true);Document d=example();auto&p=w.addProject(d);action(w,"Marquee (M)");
  auto press=[&](int key,Qt::KeyboardModifiers modifiers,quint32 scan,const QString&text){QKeyEvent event(QEvent::KeyPress,key,modifiers,scan,0,0,text);QApplication::sendEvent(&w,&event);};

@@ -18,6 +18,10 @@
 #include <algorithm>
 #include <set>
 #include <stdexcept>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace compositor::ui {
 bool canStartProjectOperation(const CommandState&s){return !s.projectBusy&&!s.importing&&!s.brushStroke&&!s.warpStroke&&!s.levels&&!s.showsNewDocument&&!s.showsImporter&&!s.renamingLayer&&!s.importError&&!s.adjustmentEditing;}
@@ -271,6 +275,13 @@ std::vector<CommandListItem> filterCommands(const std::vector<CommandListItem>& 
     return prefix;
 }
 bool isTextEditingWidget(QWidget*widget){return textEditor(widget)!=nullptr;}
+bool bracketKeysNeedAltGr(){
+    if(const auto forced=qApp?qApp->property("bracketKeysNeedAltGr"):QVariant();forced.isValid())return forced.toBool();
+    const auto layout=GetKeyboardLayout(0);
+    // The high byte of VkKeyScanExW holds the modifiers: 0 is none, 6 is Ctrl+Alt, which is AltGr.
+    const auto needs=[layout](wchar_t character,int modifiers){const auto key=VkKeyScanExW(character,layout);return key!=-1&&HIBYTE(key)==modifiers;};
+    return needs(L'[',6)&&needs(L']',6)&&needs(L',',0)&&needs(L';',0);
+}
 bool reservesTextShortcut(const QKeyEvent&e){
     const auto key=e.key();const auto mods=e.modifiers();
     if(key==Qt::Key_Delete||key==Qt::Key_Backspace||key==Qt::Key_Left||key==Qt::Key_Right||key==Qt::Key_Up||key==Qt::Key_Down||key==Qt::Key_Home||key==Qt::Key_End||key==Qt::Key_Return||key==Qt::Key_Enter)return true;
@@ -287,7 +298,9 @@ void CommandRegistry::bind(QAction*action,const CommandSpec&spec,std::function<v
     if(!action||spec.id.isEmpty()||!invoke)throw std::invalid_argument("Invalid command binding");
     if(std::any_of(entries_.begin(),entries_.end(),[&](const Entry&e){return e.action==action;}))throw std::invalid_argument("Action already registered");
     action->setProperty("commandId",spec.id);action->setProperty("commandSource",spec.source);if(action->objectName().isEmpty())action->setObjectName("command."+spec.id);
-    if(!spec.windowsShortcut.isEmpty())action->setShortcut(QKeySequence(spec.windowsShortcut));
+    auto shipped=spec.windowsShortcut;
+    if((spec.id=="layer.raise"||spec.id=="layer.lower")&&bracketKeysNeedAltGr())shipped=spec.id=="layer.raise"?"Ctrl+;":"Ctrl+,";
+    if(!shipped.isEmpty())action->setShortcut(QKeySequence(shipped));
     if(spec.id=="edit.redo")action->setShortcuts({QKeySequence("Ctrl+Shift+Z"),QKeySequence("Ctrl+Y")});
     if(defaults_[spec.id].isEmpty())defaults_[spec.id]=action->shortcuts();
     if(!shortcuts_.count(spec.id)||shortcuts_[spec.id].isEmpty())shortcuts_[spec.id]=defaults_[spec.id];
@@ -360,7 +373,8 @@ QString shortcutProblem(const QKeySequence& key){
     const bool plain=(mods&~Qt::ShiftModifier)==Qt::NoModifier;
     // Keys the canvas keeps for its own gestures: Escape, Tab, Enter, Space pan, digit opacity, bracket brush size, arrow nudges,
     // and Delete/Backspace with or without Alt/Ctrl/Shift (delete, fills). Shift+Delete stays assignable: it is Content-Aware Fill's shipped command key.
-    const bool canvasKey=code==Qt::Key_Escape||code==Qt::Key_Tab||code==Qt::Key_Backtab||code==Qt::Key_Return||code==Qt::Key_Enter||code==Qt::Key_Space||(code>=Qt::Key_0&&code<=Qt::Key_9)||code==Qt::Key_BracketLeft||code==Qt::Key_BracketRight||code==Qt::Key_BraceLeft||code==Qt::Key_BraceRight;
+    const bool canvasKey=code==Qt::Key_Escape||code==Qt::Key_Tab||code==Qt::Key_Backtab||code==Qt::Key_Return||code==Qt::Key_Enter||code==Qt::Key_Space||(code>=Qt::Key_0&&code<=Qt::Key_9)||code==Qt::Key_BracketLeft||code==Qt::Key_BracketRight||code==Qt::Key_BraceLeft||code==Qt::Key_BraceRight||
+        ((code==Qt::Key_Comma||code==Qt::Key_Semicolon||code==Qt::Key_Question||code==Qt::Key_Period)&&bracketKeysNeedAltGr());
     const bool arrow=code==Qt::Key_Left||code==Qt::Key_Right||code==Qt::Key_Up||code==Qt::Key_Down;
     if(arrow||(plain&&canvasKey)||((code==Qt::Key_Delete||code==Qt::Key_Backspace)&&!(code==Qt::Key_Delete&&mods==Qt::ShiftModifier)))return portable(key)+" is reserved for canvas editing.";
     return {};
