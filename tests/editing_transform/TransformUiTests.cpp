@@ -77,6 +77,10 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
     QTemporaryDir preferences;if(!preferences.isValid())return 2;
     QCoreApplication::setOrganizationName("CompositorFixture");QCoreApplication::setApplicationName("TransformUi");QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
     auto test=[&](const char* name,const std::function<void()>& run){try{QSettings().clear();run();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception& error){++failed;std::cout<<"FAIL "<<name<<": "<<error.what()<<'\n';}};
+    test("ui_distances_need_a_document",[]{
+        {MainWindow empty(true);require(!control<QAction>(empty,"viewDistances")->isEnabled(),"Distances was enabled without a document");}
+        {MainWindow window(true);window.addProject(distanceExample());require(control<QAction>(window,"viewDistances")->isEnabled(),"Distances was disabled with a document");}
+    });
     test("ui_distances_are_off_by_default_and_remembered",[]{
         {MainWindow empty(true);require(!control<QAction>(empty,"viewDistances")->isChecked(),"Distances started on");}
         {MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);

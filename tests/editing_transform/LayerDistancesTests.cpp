@@ -61,5 +61,10 @@ int main(){int failed=0;
     test("matching_sides_have_no_inset",[]{
         expect(distancesBetween({0,0,100,50},{0,0,100,80}),"[y 50-80@50]");
     });
+    test("partly_overlapping_neighbor_measures_its_outer_edge",[]{
+        // The neighbor covers the box's left side. Its outer edge is the nearest one facing the box, and its inner edge lies inside the box's span.
+        const std::vector<Rect> others{{0,100,200,100}};
+        expect(movingDistances(box,others,canvas),"[x 0-100@150][x 400-1000@150][y 0-50@250][y 250-800@250]");
+    });
     return failed?1:0;
 }
