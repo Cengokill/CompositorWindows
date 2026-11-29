@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "NumberScrub.h"
+#include "GlassDialog.h"
 #include "CropViewport.h"
 #include "LayerPanelTokens.h"
 #include "PropertyControls.h"
@@ -8,6 +9,10 @@
 #include "SegmentedControl.h"
 #include <QComboBox>
 #include <QDialog>
+#include <QDoubleSpinBox>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
 #include <QMenuBar>
 #include <QToolBar>
 #include <QWidgetAction>
@@ -63,17 +68,31 @@ std::optional<QString> customCropRatioDialog(QWidget* parent,const QString& init
 namespace compositor {
 void MainWindow::documentSizeDialog(bool imageSize){
     auto*p=current();if(!p||!p->document)return;const auto original=*p->document;
-    QDialog dialog(this);dialog.setWindowTitle(imageSize?"Image Size":"Canvas Size");QFormLayout form(&dialog);
+    QDialog dialog(this);dialog.setObjectName(imageSize?"imageSizeDialog":"canvasSizeDialog");dialog.setWindowTitle(imageSize?"Image Size":"Canvas Size");
     editing::CanvasSizeDraft draft(original.width,original.height,original.resolution);
-    QComboBox units;units.addItems({"Pixels","Percent","Inches","Centimeters"});form.addRow("Units",&units);
-    QDoubleSpinBox width,height,resolution;for(auto*spin:{&width,&height}){spin->setDecimals(3);spin->setRange(-30000,30000);}width.setValue(original.width);height.setValue(original.height);width.setAccessibleName("Width");height.setAccessibleName("Height");form.addRow("Width",&width);form.addRow("Height",&height);
-    QCheckBox relative("Relative"),locked("Lock aspect ratio");locked.setChecked(imageSize);draft.locked=imageSize;if(!imageSize)form.addRow(&relative);form.addRow(&locked);
-    resolution.setRange(1,9600);resolution.setDecimals(2);resolution.setValue(original.resolution);if(imageSize)form.addRow("Resolution (pixels/inch)",&resolution);
-    QComboBox anchor;anchor.addItems({"Top left","Top","Top right","Left","Center","Right","Bottom left","Bottom","Bottom right"});anchor.setCurrentIndex(4);if(!imageSize)form.addRow("Anchor",&anchor);
-    QComboBox sampling;sampling.addItems({"Nearest","Smooth","High quality"});sampling.setCurrentIndex(2);if(imageSize)form.addRow("Resampling",&sampling);
-    QCheckBox extension("Fill canvas extension");QPushButton fillColor("Choose Color…");QColor fill=Qt::white;if(!imageSize){form.addRow(&extension);form.addRow(&fillColor);}
-    connect(&fillColor,&QPushButton::clicked,&dialog,[&]{auto color=QColorDialog::getColor(fill,&dialog,"Canvas extension color");if(color.isValid()){fill=color;extension.setChecked(true);}});
-    QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form.addRow(&buttons);
+    // The settings sit in one glass card. The widgets below live on the stack and are destroyed before the card, which the dialog owns.
+    auto*root=new QVBoxLayout(&dialog);root->setContentsMargins(18,16,18,16);root->setSpacing(14);
+    auto*card=new QFrame(&dialog);card->setProperty("glassCard",true);card->setMinimumWidth(340);root->addWidget(card);
+    QFormLayout form(card);form.setContentsMargins(16,16,16,16);form.setHorizontalSpacing(12);form.setVerticalSpacing(12);form.setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+    const auto row=[&](const char* text,QWidget* field){auto*label=ui::makeCaption(text);label->setBuddy(field);form.addRow(label,field);return label;};
+    const auto choice=[](ui::CapsuleDropdown& box,const char* name,const char* accessibleName,const QStringList& items,int current){box.useGlassPopup();box.setObjectName(name);box.setAccessibleName(accessibleName);box.addItems(items);box.setCurrentIndex(current);};
+    // A compact number field, wide enough for -30000.000; dragging its name changes the value by one per pixel.
+    const auto number=[&](QDoubleSpinBox& spin,const char* text,const char* name,int decimals,double minimum,double maximum,double value,const char* unit=nullptr){
+        ui::styleAsNumberField(&spin);spin.setFixedWidth(ui::layer_panel::sizeFieldWidth);spin.setObjectName(name);spin.setDecimals(decimals);spin.setRange(minimum,maximum);spin.setValue(value);
+        auto*line=new QHBoxLayout;line->setSpacing(6);line->addWidget(&spin);if(unit)line->addWidget(ui::makeCaption(unit));line->addStretch();
+        auto*label=ui::makeCaption(text);label->setBuddy(&spin);form.addRow(label,line);ui::attachScrub(label,&spin,{},1.);
+    };
+    ui::CapsuleDropdown units;choice(units,"documentSizeUnits","Units",{"Pixels","Percent","Inches","Centimeters"},0);row("Units",&units);
+    QDoubleSpinBox width,height,resolution;number(width,"Width","documentSizeWidth",3,-30000,30000,original.width);number(height,"Height","documentSizeHeight",3,-30000,30000,original.height);width.setAccessibleName("Width");height.setAccessibleName("Height");
+    QCheckBox relative("Relative"),locked("Lock aspect ratio");relative.setObjectName("canvasSizeRelative");locked.setObjectName("documentSizeLocked");locked.setChecked(imageSize);draft.locked=imageSize;if(!imageSize)form.addRow(QString(),&relative);form.addRow(QString(),&locked);
+    ui::CapsuleDropdown anchor,sampling;choice(anchor,"canvasSizeAnchor","Anchor",{"Top left","Top","Top right","Left","Center","Right","Bottom left","Bottom","Bottom right"},4);choice(sampling,"imageSizeResampling","Resampling",{"Nearest","Smooth","High quality"},2);
+    if(imageSize){number(resolution,"Resolution","imageSizeResolution",2,1,9600,original.resolution,"pixels/inch");resolution.setAccessibleName("Resolution (pixels/inch)");row("Resampling",&sampling);}else{resolution.setRange(1,9600);resolution.setValue(original.resolution);row("Anchor",&anchor);}
+    QCheckBox extension("Fill canvas extension");extension.setObjectName("canvasSizeFill");ui::ColorWell fillColor;fillColor.setObjectName("canvasSizeFillColor");fillColor.setAccessibleName("Canvas extension color");fillColor.setToolTip("Canvas extension color");fillColor.setFixedSize(fillColor.sizeHint());QColor fill=Qt::white;fillColor.setColor(fill);
+    if(!imageSize){auto*line=new QHBoxLayout;line->setSpacing(8);line->addWidget(&extension);line->addWidget(&fillColor);line->addStretch();form.addRow(QString(),line);}
+    connect(&fillColor,&QAbstractButton::clicked,&dialog,[&]{auto color=QColorDialog::getColor(fill,&dialog,"Canvas extension color");if(color.isValid()){fill=color;fillColor.setColor(color);extension.setChecked(true);}});
+    QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);root->addWidget(&buttons);
+    ui::markDialogPill(buttons.button(QDialogButtonBox::Ok),true);ui::markDialogPill(buttons.button(QDialogButtonBox::Cancel));buttons.button(QDialogButtonBox::Ok)->setDefault(true);
+    ui::makeGlassDialog(&dialog);
     auto sync=[&]{QSignalBlocker a(width),b(height);width.setValue(draft.displayed(true));height.setValue(draft.displayed(false));buttons.button(QDialogButtonBox::Ok)->setEnabled(draft.valid());};
     connect(&width,&QDoubleSpinBox::valueChanged,&dialog,[&](double v){draft.set(v,true);sync();});connect(&height,&QDoubleSpinBox::valueChanged,&dialog,[&](double v){draft.set(v,false);sync();});
     connect(&units,&QComboBox::currentIndexChanged,&dialog,[&](int i){draft.unit=editing::CanvasUnit(i);sync();});connect(&relative,&QCheckBox::toggled,&dialog,[&](bool v){draft.relative=v;sync();});connect(&locked,&QCheckBox::toggled,&dialog,[&](bool v){draft.locked=v;});connect(&resolution,&QDoubleSpinBox::valueChanged,&dialog,[&](double v){draft.resolution=v;sync();});

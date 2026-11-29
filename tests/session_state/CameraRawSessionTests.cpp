@@ -4,6 +4,9 @@
 #include "filters/CameraRaw.h"
 #include "ui/ImportCommit.h"
 #include "ui/LayerPanelWidgets.h"
+#include "ui/LayerPanelTokens.h"
+#include "ui/SegmentedControl.h"
+#include <QScrollArea>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -410,6 +413,149 @@ void slider_knob_geometry() {
         QApplication::sendEvent(wheel, &release);
     }, false);
 }
+int pixelsOf(QWidget& widget, const char* color) {
+    const auto image = widget.grab().toImage();
+    int found = 0;
+    for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) found += image.pixelColor(x, y).name() == color;
+    return found;
+}
+void modern_style() {
+    namespace tokens = compositor::ui::layer_panel;
+    Fixture f;
+    f.window.show();
+    rawModal(f, [](QDialog& dialog) {
+        QApplication::processEvents();
+        auto* panel = dialog.findChild<QWidget*>("cameraRawPanel");
+        require(panel, "Camera Raw content");
+        for (const char* title : {"Curve", "Effects", "Detail", "Optics", "Geometry", "Calibration"}) {
+            auto* section = field<QToolButton>(dialog, ("section." + std::string(title)).c_str());
+            if (!section->isChecked()) section->click();
+        }
+        QApplication::processEvents();
+        const QStringList families{"Reds", "Oranges", "Yellows", "Greens", "Aquas", "Blues", "Purples", "Magentas"};
+        int swatches = 0;
+        for (auto* button : panel->findChildren<QAbstractButton*>()) {
+            if (qobject_cast<QCheckBox*>(button) || button->property("dialogPill").toBool() || button->property("segment").toBool()) continue;
+            if (button->objectName().startsWith("section.") || button->objectName().startsWith("eye.")) continue;
+            require(button->isCheckable() && button->styleSheet().contains("border-radius: 14px"), "a Camera Raw button keeps the old style");
+            require(button->size() == QSize(28, 28), "a mixer family swatch is round");
+            ++swatches;
+        }
+        require(swatches == 8, "eight mixer family swatches");
+        auto* box = dialog.findChild<QDialogButtonBox*>();
+        require(box->button(QDialogButtonBox::Ok)->property("dialogPill").toBool() && box->button(QDialogButtonBox::Ok)->property("primary").toBool(), "OK is the primary capsule");
+        require(box->button(QDialogButtonBox::Cancel)->property("dialogPill").toBool() && !box->button(QDialogButtonBox::Cancel)->property("primary").toBool(), "Cancel is a quiet capsule");
+        const auto surface = dialog.grab().toImage();
+        require(surface.pixelColor(4, surface.height() / 2).name() == tokens::background, "the panel uses the neutral surface");
+        require(field<QLabel>(dialog, "filterPreviewStatus")->styleSheet().contains(tokens::secondary), "the status line uses the neutral secondary text");
+        auto* scroll = panel->findChild<QScrollArea*>();
+        require(scroll && scroll->widget()->minimumSizeHint().width() <= scroll->viewport()->width(), "every section fits the panel width");
+
+        auto* curveMode = compositor::ui::findSegmentedControl(&dialog, "cameraRawCurveMode");
+        auto* channel = field<QComboBox>(dialog, "cameraRawCurveChannel");
+        require(curveMode && curveMode->currentIndex() == 0 && !channel->isVisible(), "the parametric curve starts chosen");
+        curveMode->segment(1)->click();
+        require(channel->isVisible(), "Point shows the curve channel");
+        curveMode->segment(0)->click();
+        require(!channel->isVisible(), "Parametric hides the curve channel");
+        auto* page = compositor::ui::findSegmentedControl(&dialog, "cameraRawMixerPage");
+        auto* tab = compositor::ui::findSegmentedControl(&dialog, "cameraRawMixerTab");
+        require(page && tab && page->currentIndex() == 1 && !tab->isVisible(), "the Color page starts chosen");
+        page->segment(0)->click();
+        auto* redSaturation = field<QDoubleSpinBox>(dialog, "Reds Saturation");
+        require(tab->isVisible() && !redSaturation->isVisible(), "HSL starts on Hue");
+        tab->segment(1)->click();
+        require(redSaturation->isVisible(), "the Saturation tab shows its rows");
+        page->segment(2)->click();
+        require(!tab->isVisible() && !redSaturation->isVisible() && field<QCheckBox>(dialog, "cameraRawVisualize")->isVisible(), "Point shows its own page");
+        page->segment(1)->click();
+
+        auto* reds = field<QToolButton>(dialog, "Reds");
+        auto* blues = field<QToolButton>(dialog, "Blues");
+        require(pixelsOf(*reds, tokens::primary) > 20 && pixelsOf(*blues, tokens::primary) == 0, "only the chosen family is ringed");
+        blues->click();
+        require(pixelsOf(*blues, tokens::primary) > 20 && pixelsOf(*reds, tokens::primary) == 0, "the ring follows the chosen family");
+
+        auto* clip = field<QToolButton>(dialog, "clipHighlights");
+        require(pixelsOf(*clip, "#067dff") == 0, "an off clipping button is quiet");
+        clip->click();
+        require(pixelsOf(*clip, "#067dff") > 50, "an on clipping button fills with the accent blue");
+        auto* target = field<QToolButton>(dialog, "Curve Target");
+        target->click();
+        require(target->isChecked() && pixelsOf(*target, "#067dff") > 100, "an armed tool fills with the accent blue");
+        target->click();
+        require(!target->isChecked() && pixelsOf(*target, "#067dff") == 0, "a disarmed tool is quiet again");
+    }, false);
+}
+int changedPixels(const QImage& before, const QImage& after) {
+    int found = 0;
+    for (int y = 0; y < before.height(); ++y) for (int x = 0; x < before.width(); ++x) found += before.pixel(x, y) != after.pixel(x, y);
+    return found;
+}
+// Pixels of the area that change when the widget takes the keyboard focus.
+int focusRing(QDialog& dialog, QWidget& widget, QWidget& area) {
+    dialog.activateWindow();
+    require(QTest::qWaitForWindowActive(&dialog, 3000), "Camera Raw window is active");
+    if (auto* focused = QApplication::focusWidget()) focused->clearFocus();
+    QTest::qWait(200);
+    require(!widget.hasFocus(), "the control starts without the keyboard focus");
+    const auto before = area.grab().toImage();
+    widget.setFocus(Qt::TabFocusReason);
+    QTest::qWait(200);
+    require(widget.hasFocus(), "the control takes the keyboard focus");
+    return changedPixels(before, area.grab().toImage());
+}
+void keyboard_choices() {
+    Fixture f;
+    f.window.show();
+    rawModal(f, [](QDialog& dialog) {
+        dialog.activateWindow();
+        require(QTest::qWaitForWindowActive(&dialog, 3000), "Camera Raw window is active");
+        for (const char* title : {"Curve"}) {
+            auto* section = field<QToolButton>(dialog, ("section." + std::string(title)).c_str());
+            if (!section->isChecked()) section->click();
+        }
+        field<QDoubleSpinBox>(dialog, "Exposure")->setValue(1);
+        auto* ok = dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        require(QTest::qWaitFor([ok] { return ok->isEnabled(); }, 5000), "OK is ready");
+        auto* mode = compositor::ui::findSegmentedControl(&dialog, "cameraRawCurveMode");
+        auto* channel = field<QComboBox>(dialog, "cameraRawCurveChannel");
+        require(focusRing(dialog, *mode->segment(1), *mode) > 20, "an unchosen segment shows the keyboard focus");
+        require(focusRing(dialog, *mode->segment(0), *mode) > 20, "the chosen segment shows the keyboard focus");
+        auto* reds = field<QToolButton>(dialog, "Reds");
+        auto* blues = field<QToolButton>(dialog, "Blues");
+        require(reds->isChecked() && focusRing(dialog, *blues, *blues) > 20, "an unchosen swatch shows the keyboard focus");
+        require(focusRing(dialog, *reds, *reds) > 20, "the chosen swatch shows the keyboard focus");
+        require(pixelsOf(*reds, compositor::ui::layer_panel::primary) > 20 && pixelsOf(*reds, compositor::ui::layer_panel::accent) > 20, "a focused chosen swatch keeps its ring and adds the accent blue");
+        for (const auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+            const int next = key == Qt::Key_Return ? 1 : 0;
+            mode->segment(next)->setFocus(Qt::TabFocusReason);
+            QTest::keyClick(mode->segment(next), key);
+            QTest::qWait(200);
+            require(mode->currentIndex() == next && channel->isVisible() == (next == 1), "Enter chooses the focused segment");
+            require(dialog.isVisible() && ok->isEnabled(), "Enter on a segment leaves the panel open");
+        }
+        // A set of exclusive choices is one Tab stop; the arrow keys move through it.
+        auto* greens = field<QToolButton>(dialog, "Greens");
+        auto* aquas = field<QToolButton>(dialog, "Aquas");
+        auto* hue = field<QSlider>(dialog, "Hue slider");
+        auto press = [](Qt::Key key, Qt::KeyboardModifiers modifiers = {}) {
+            require(QApplication::focusWidget(), "a control has the keyboard focus");
+            QTest::keyClick(QApplication::focusWidget(), key, modifiers);
+        };
+        QTest::mouseClick(greens, Qt::LeftButton);
+        require(greens->isChecked() && greens->hasFocus(), "a clicked swatch takes the focus");
+        press(Qt::Key_Tab);
+        require(hue->hasFocus(), "Tab goes on from the clicked swatch to the first slider below");
+        press(Qt::Key_Backtab, Qt::ShiftModifier);
+        require(greens->hasFocus(), "Shift+Tab comes back to the chosen swatch");
+        press(Qt::Key_Right);
+        require(aquas->isChecked() && aquas->hasFocus(), "Right chooses the next swatch");
+        press(Qt::Key_Left);
+        require(greens->isChecked() && greens->hasFocus(), "Left chooses the previous swatch");
+    }, false);
+    require(f.a->history.undoCount() == 0, "Enter on a segment commits nothing");
+}
 Document checkerboard() {
     auto picture = document(96, 64);
     std::vector<Pixel> pixels(std::size_t(picture.width) * picture.height);
@@ -577,7 +723,7 @@ void guided_lines() {
 }
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
-    const std::map<std::string, void (*)()> cases{{"identity_ok", identity_ok}, {"commit_ok", commit_ok}, {"commit_auto_white_balance", commit_auto_white_balance}, {"commit_during_native_preview", commit_during_native_preview}, {"native_preview_session", native_preview_session}, {"cancel_keeps", cancel_keeps}, {"texture_grading_session", texture_grading_session}, {"raw_import_history", raw_import_history}, {"hidden_group", hidden_group}, {"dock_and_menu", dock_and_menu}, {"slider_knob_geometry", slider_knob_geometry}, {"guided_lines", guided_lines}};
+    const std::map<std::string, void (*)()> cases{{"identity_ok", identity_ok}, {"modern_style", modern_style}, {"keyboard_choices", keyboard_choices}, {"commit_ok", commit_ok}, {"commit_auto_white_balance", commit_auto_white_balance}, {"commit_during_native_preview", commit_during_native_preview}, {"native_preview_session", native_preview_session}, {"cancel_keeps", cancel_keeps}, {"texture_grading_session", texture_grading_session}, {"raw_import_history", raw_import_history}, {"hidden_group", hidden_group}, {"dock_and_menu", dock_and_menu}, {"slider_knob_geometry", slider_knob_geometry}, {"guided_lines", guided_lines}};
     try {
         require(argc == 2 && cases.contains(argv[1]), "provide named case");
         cases.at(argv[1])();

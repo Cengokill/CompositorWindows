@@ -2,17 +2,21 @@
 #include "ui/PaletteDialog.h"
 #include "ui/LayerPanelWidgets.h"
 #include "ui/ToolbarControls.h"
+#include "ui/LayerPanelTokens.h"
 #include "imaging/wic_codec.h"
 #include <QApplication>
 #include <QAbstractSpinBox>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QAccessible>
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QSlider>
 #include <QTest>
 #include <QTimer>
@@ -33,6 +37,15 @@ QCheckBox* previewSwitch(QDialog& dialog){for(auto* box:dialog.findChildren<QChe
 template<class Fn>void panel(Fixture& f,const char* command,const QString& title,Fn body){QEventLoop loop;QTimer timer;timer.setInterval(10);QElapsedTimer elapsed;elapsed.start();std::exception_ptr failure;bool visited=false;QObject::connect(&timer,&QTimer::timeout,&f.window,[&]{QPointer<QDialog> found;for(auto* item:f.window.findChildren<QDialog*>())if(item->isVisible()&&item->windowTitle()==title){found=item;break;}if(!found){if(elapsed.elapsed()<30000)return;timer.stop();failure=std::make_exception_ptr(std::runtime_error("owned editor panel not found"));loop.quit();return;}timer.stop();visited=true;try{body(*found);}catch(...){failure=std::current_exception();}if(found&&found->isVisible())found->reject();loop.quit();});timer.start();QTimer::singleShot(0,&f.window,[&]{try{trigger(f.window,command);}catch(...){failure=std::current_exception();timer.stop();loop.quit();}});loop.exec();if(failure)std::rethrow_exception(failure);require(visited,"actual panel visited");QApplication::processEvents();}
 QAbstractSpinBox* number(QDialog& dialog,const QString& name){for(auto* field:dialog.findChildren<QAbstractSpinBox*>())if(field->accessibleName()==name)return field;throw std::runtime_error("subject numeric field");}
 void subject_nonmodal(){Fixture f(true);panel(f,"filter.subject","Remove Background",[&](QDialog& p){require(p.windowModality()==Qt::NonModal&&QApplication::activeModalWidget()==nullptr&&f.window.isEnabled(),"Remove Background uses source nonmodal Filter panel");f.unchanged();});}
+struct ShowCounter:QObject{int shows=0;bool eventFilter(QObject*,QEvent* event)override{if(event->type()==QEvent::Show)++shows;return false;}};
+void subject_modern_style(){ShowCounter counter;Fixture f(true);panel(f,"filter.subject","Remove Background",[&](QDialog& p){
+    require(p.property("neutralSurface").toBool()&&!p.findChild<QProgressBar*>(),"neutral surface without a stock progress bar");
+    auto* bar=p.findChild<QWidget*>("subjectProgress");require(bar,"shared export bar");auto* spoken=QAccessible::queryAccessibleInterface(bar);require(spoken&&spoken->role()==QAccessible::ProgressBar&&spoken->text(QAccessible::Name)=="Background removal progress","the bar is announced as a progress bar");bar->installEventFilter(&counter);
+    wait([&]{return bar->isVisible()||apply(p)->isEnabled();},"foreground stage started");require(bar->isVisible()&&!apply(p)->isEnabled(),"bar shows while the foreground is found");
+    ready(p);require(!bar->isVisible(),"bar hides once the preview is ready");
+    auto* box=p.findChild<QDialogButtonBox*>();require(apply(p)->property("dialogPill").toBool()&&apply(p)->property("primary").toBool(),"Apply is the primary capsule");require(box->button(QDialogButtonBox::Cancel)->property("dialogPill").toBool()&&!box->button(QDialogButtonBox::Cancel)->property("primary").toBool(),"Cancel is a quiet capsule");
+    const int before=counter.shows;p.findChild<QComboBox*>("backgroundQuality")->setCurrentIndex(1);ready(p);require(counter.shows>before&&!bar->isVisible(),"bar returns for a preview update and hides again");
+    const int updated=counter.shows;QPointer<QDialog> guard=&p;QPointer<QWidget> shownBar=bar;apply(p)->click();require(counter.shows>updated,"bar returns while the mask is applied");wait([guard]{return !guard||!guard->isVisible();},"mask applied");require(!shownBar||!shownBar->isVisible(),"bar is gone after Apply");});}
 void subject_canvas_preview(){Fixture f(true);panel(f,"filter.subject","Remove Background",[&](QDialog& p){ready(p);require(bool(f.project.effectPreview),"refined subject preview is displayed in main canvas");const auto shown=f.project.canvas->viewportProvider(0,0,128,128,1);const auto original=SoftwareRenderer().render(f.before,0,0,128,128);require(shown.raster->rgba()!=original->rgba(),"real foreground inference changes canvas pixels");f.unchanged();});f.unchanged();}
 void subject_preview_toggle(){Fixture f(true);panel(f,"filter.subject","Remove Background",[&](QDialog& p){ready(p);auto* toggle=previewSwitch(p);require(toggle->isChecked()&&bool(f.project.effectPreview),"subject Preview initially enabled");toggle->setChecked(false);require(!f.project.effectPreview,"Preview off restores original main canvas immediately");toggle->setChecked(true);require(bool(f.project.effectPreview),"Preview on restores cached subject result");f.unchanged();});}
 void subject_cancel(){Fixture f(true);panel(f,"filter.subject","Remove Background",[&](QDialog& p){p.reject();f.unchanged();require(!f.project.effectPreview,"Cancel clears subject preview");});QTest::qWait(250);QApplication::processEvents();f.unchanged();require(!f.project.effectPreview,"completed cancelled worker cannot publish later");}
@@ -51,4 +64,44 @@ void gradient_parent_apply(){Fixture f;panel(f,"adjust.gradient_map","Gradient M
 void gradient_picker_tools(){Fixture f;panel(f,"adjust.gradient_map","Gradient Map",[&](QDialog& p){ready(p);endpoint(f,p,[&](QColorDialog& picker){bool screen=false,custom=false;for(auto* button:picker.findChildren<QPushButton*>()){const auto text=button->text().remove('&');screen|=text=="Pick Screen Color";custom|=text=="Add to Custom Colors";}require(screen&&custom,"screen sampling and custom colors are available for an endpoint");picker.accept();});require(endpointButton(p)->color()==QColor(Qt::black),"confirming without a change keeps the endpoint");});f.unchanged();}
 void gradient_endpoint_exclusion(){Fixture f;panel(f,"adjust.gradient_map","Gradient Map",[&](QDialog& p){ready(p);endpoint(f,p,[&](QColorDialog& picker){picker.setCurrentColor(Qt::red);endpointButton(p,true)->click();require(picker.isVisible()&&QApplication::activeModalWidget()==&picker&&picker.windowTitle()=="Shadows Color"&&picker.currentColor()==QColor(Qt::red),"existing endpoint picker excludes opening another endpoint");});});}
 }
-int main(int argc,char** argv){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);QApplication app(argc,argv);const std::map<std::string,void(*)()> cases{{"subject_nonmodal",subject_nonmodal},{"subject_canvas_preview",subject_canvas_preview},{"subject_preview_toggle",subject_preview_toggle},{"subject_cancel",subject_cancel},{"subject_apply",subject_apply},{"subject_ranges",subject_ranges},{"subject_shift_step",subject_shift_step},{"gradient_picker_app",gradient_picker_app},{"gradient_working_cancel",gradient_working_cancel},{"gradient_working_apply",gradient_working_apply},{"gradient_parent_cancel",gradient_parent_cancel},{"gradient_parent_apply",gradient_parent_apply},{"gradient_picker_tools",gradient_picker_tools},{"gradient_endpoint_exclusion",gradient_endpoint_exclusion}};try{require(argc==2&&cases.contains(argv[1]),"provide named panel follow-up case");cases.at(argv[1])();std::printf("PASS %s\n",argv[1]);return 0;}catch(const std::exception& error){std::fprintf(stderr,"FAIL %s: %s\n",argc>1?argv[1]:"argument",error.what());return 1;}}
+// Runs one of the modal Canvas/Image Size dialogs: the body drives it while its event loop runs, and must close it.
+template<class Fn>void sizeDialog(Fixture& f,const char* command,const char* objectName,Fn body){
+ bool visited=false;std::exception_ptr failure;
+ QTimer::singleShot(0,&f.window,[&]{auto* dialog=f.window.findChild<QDialog*>(objectName);if(!dialog||!dialog->isVisible())return;visited=true;try{body(*dialog);}catch(...){failure=std::current_exception();dialog->reject();}});
+ trigger(f.window,command);require(visited,"size dialog opened");if(failure)std::rethrow_exception(failure);
+}
+template<class T>T& child(QDialog& dialog,const char* name){auto* result=dialog.findChild<T*>(name);require(result,name);return *result;}
+void requireModernStyle(QDialog& dialog){
+ require(dialog.property("glassDialog").toBool(),"size dialog uses the glass surface");
+ for(auto* box:dialog.findChildren<QComboBox*>())require(dynamic_cast<ui::CapsuleDropdown*>(box),"size dialog lists are capsule dropdowns");
+ for(auto* spin:dialog.findChildren<QDoubleSpinBox*>()){
+  require(spin->property("numberField").toBool()&&spin->buttonSymbols()==QAbstractSpinBox::NoButtons&&spin->height()==ui::layer_panel::controlHeight+2&&spin->width()==ui::layer_panel::sizeFieldWidth,"size fields are compact number fields");
+  const double value=spin->value();spin->setValue(spin->minimum());auto* text=spin->findChild<QLineEdit*>();require(text&&text->fontMetrics().horizontalAdvance(text->text())<=text->width()-4,"size field shows its longest value");spin->setValue(value);
+ }
+ auto* buttons=dialog.findChild<QDialogButtonBox*>();require(buttons,"size dialog buttons");auto* ok=buttons->button(QDialogButtonBox::Ok);auto* cancel=buttons->button(QDialogButtonBox::Cancel);
+ require(ok->property("dialogPill").toBool()&&ok->property("primary").toBool()&&ok->isDefault()&&cancel->property("dialogPill").toBool()&&!cancel->property("primary").toBool(),"size dialog buttons are capsules with a primary default OK");
+}
+void document_size_dialogs(){
+ Fixture f;
+ sizeDialog(f,"canvas.size","canvasSizeDialog",[&](QDialog& d){
+  requireModernStyle(d);require(!d.findChild<QPushButton*>("canvasSizeFillColor"),"canvas fill color is a color well");
+  auto& well=child<QAbstractButton>(d,"canvasSizeFillColor");auto* color=dynamic_cast<ui::ColorWell*>(&well);require(color&&color->color()==QColor(Qt::white),"canvas fill starts white");
+  bool picked=false;QTimer::singleShot(0,&d,[&]{for(auto* item:d.findChildren<QColorDialog*>())if(item->isVisible()){picked=item->windowTitle()=="Canvas extension color";item->setCurrentColor(Qt::red);item->accept();}});
+  well.click();require(picked&&color->color()==QColor(Qt::red)&&child<QCheckBox>(d,"canvasSizeFill").isChecked(),"picking a fill color shows it and turns the fill on");
+  child<QComboBox>(d,"canvasSizeAnchor").setCurrentIndex(0);auto& width=child<QDoubleSpinBox>(d,"documentSizeWidth");width.setFocus();width.selectAll();
+  QTest::keyClicks(&width,"160");QTest::keyClick(&width,Qt::Key_Return);require(d.result()==QDialog::Accepted&&!d.isVisible(),"Enter accepts the size dialog");
+ });
+ require(f.project.document->width==160&&f.project.document->height==128&&f.project.history.undoCount()==1,"Canvas Size applies one edit");
+ const auto resized=*f.project.document;
+ sizeDialog(f,"canvas.image_size","imageSizeDialog",[&](QDialog& d){
+  requireModernStyle(d);require(child<QCheckBox>(d,"documentSizeLocked").isChecked()&&child<QComboBox>(d,"imageSizeResampling").currentIndex()==2,"Image Size defaults");
+  child<QDoubleSpinBox>(d,"documentSizeWidth").setValue(80);require(child<QDoubleSpinBox>(d,"documentSizeHeight").value()==64,"locked height follows width");
+  QTest::keyClick(&d,Qt::Key_Escape);require(!d.isVisible(),"Escape closes the size dialog");
+ });
+ require(*f.project.document==resized&&f.project.history.undoCount()==1,"cancelled Image Size leaves the document alone");
+ sizeDialog(f,"canvas.image_size","imageSizeDialog",[&](QDialog& d){
+  child<QDoubleSpinBox>(d,"documentSizeWidth").setValue(80);d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+ });
+ require(f.project.document->width==80&&f.project.document->height==64&&f.project.history.undoCount()==2,"Image Size applies one edit");
+}
+int main(int argc,char** argv){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);QApplication app(argc,argv);const std::map<std::string,void(*)()> cases{{"subject_nonmodal",subject_nonmodal},{"subject_modern_style",subject_modern_style},{"subject_canvas_preview",subject_canvas_preview},{"subject_preview_toggle",subject_preview_toggle},{"subject_cancel",subject_cancel},{"subject_apply",subject_apply},{"subject_ranges",subject_ranges},{"subject_shift_step",subject_shift_step},{"gradient_picker_app",gradient_picker_app},{"gradient_working_cancel",gradient_working_cancel},{"gradient_working_apply",gradient_working_apply},{"gradient_parent_cancel",gradient_parent_cancel},{"gradient_parent_apply",gradient_parent_apply},{"gradient_picker_tools",gradient_picker_tools},{"gradient_endpoint_exclusion",gradient_endpoint_exclusion},{"document_size_dialogs",document_size_dialogs}};try{require(argc==2&&cases.contains(argv[1]),"provide named panel follow-up case");cases.at(argv[1])();std::printf("PASS %s\n",argv[1]);return 0;}catch(const std::exception& error){std::fprintf(stderr,"FAIL %s: %s\n",argc>1?argv[1]:"argument",error.what());return 1;}}

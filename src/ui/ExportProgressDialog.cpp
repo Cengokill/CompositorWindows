@@ -1,6 +1,7 @@
 #include "ExportProgressDialog.h"
 #include "LayerPanelTokens.h"
 #include "ToolbarControls.h"
+#include <QAccessibleWidget>
 #include <QElapsedTimer>
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -29,12 +30,16 @@ constexpr int maxTiles = 84;
 constexpr int settleMs = int(checkDelayMs + checkMs) + 120;
 double easeOut(double x) { x = std::clamp(x, 0., 1.); return 1 - std::pow(1 - x, 3); }
 QColor white(int alpha) { return QColor(255, 255, 255, alpha); }
+// The strip is painted by hand, so assistive technology is told that it is a progress bar.
+QAccessibleInterface* accessibleStrip(const QString&, QObject* object);
 }
 
 // Paints the tiles, or the sliding bar. One 60 Hz timer runs only while something moves.
 class ExportProgressStrip final : public QWidget {
 public:
     ExportProgressStrip(int count, QWidget* parent) : QWidget(parent), count_(count), doneAt_(size_t(std::max(count, 0)), -1), skipped_(size_t(std::max(count, 0)), false) {
+        static const bool announced = (QAccessible::installFactory(accessibleStrip), true);
+        Q_UNUSED(announced)
         setObjectName("exportProgressStrip");
         setFixedHeight(stripHeight);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -231,6 +236,15 @@ private:
     QElapsedTimer clock_;
     QTimer timer_;
 };
+
+namespace {
+QAccessibleInterface* accessibleStrip(const QString&, QObject* object) {
+    auto* strip = dynamic_cast<ExportProgressStrip*>(object);
+    return strip ? new QAccessibleWidget(strip, QAccessible::ProgressBar) : nullptr;
+}
+}
+
+QWidget* makeBusyBar(QWidget* parent) { return new ExportProgressStrip(1, parent); }
 
 ExportProgressDialog::ExportProgressDialog(QWidget* parent, const QString& title, const QString& heading, int count)
     : QDialog(parent), count_(count) {

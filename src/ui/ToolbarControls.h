@@ -45,7 +45,8 @@ void styleAsNumberField(QAbstractSpinBox* field);
 // The same field at the wider edit-panel width.
 void styleAsPanelNumberField(QAbstractSpinBox* field);
 // A capsule button of a dialog or edit panel. A click leaves the focus where it was; Tab reaches the button and rings it.
-void markDialogPill(QPushButton* button, bool primary = false);
+// A checkable one fills with the accent blue while checked.
+void markDialogPill(QAbstractButton* button, bool primary = false);
 void styleAsNumberField(QLineEdit* field);
 QLabel* makeCaption(const QString& text);
 QCheckBox* makeOptionCheck(const QString& text);

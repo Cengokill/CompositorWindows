@@ -78,13 +78,15 @@ QString optionsBarStyleSheet() {
         QPushButton[pill="true"][primary="true"]:disabled { background: %8; color: %9; }
         QPushButton[pill="true"]:checked, QPushButton[pill="true"]:checked:hover, QPushButton[pill="true"]:checked:pressed { background: %16; color: white; }
         QPushButton[pill="true"]:checked:disabled { background: %8; color: %9; }
-        QPushButton[dialogPill="true"] { border: 1px solid transparent; min-height: %19px; max-height: %19px; }
-        QPushButton[dialogPill="true"]:focus { border-color: %2; }
-        QToolButton[segment="true"] { background: transparent; color: %2; border: 0; border-radius: %10px; padding: 0 %11px; min-height: %12px; max-height: %12px; }
+        QPushButton[dialogPill="true"], QToolButton[dialogPill="true"] { border: 1px solid transparent; min-height: %19px; max-height: %19px; }
+        QPushButton[dialogPill="true"]:focus, QToolButton[dialogPill="true"]:focus { border-color: %2; }
+        QDialog[neutralSurface="true"], QDialog[neutralSurface="true"] QWidget#dialogContent, QDialog[neutralSurface="true"] QWidget#dialogTitle { background: %20; }
+        QToolButton[segment="true"] { background: transparent; color: %2; border: 1px solid transparent; border-radius: %10px; padding: 0 %11px; min-height: %12px; max-height: %12px; }
         QToolButton[segment="true"]:hover:!checked { background: %6; }
         QToolButton[segment="true"]:checked { background: transparent; color: white; }
         QToolButton[segment="true"]:disabled { background: transparent; color: %9; }
         QToolButton[segment="true"]:checked:disabled { color: %2; }
+        QToolButton[segment="true"]:focus { border-color: %2; }
         QAbstractSpinBox[numberField="true"], QLineEdit[numberField="true"] { background: %13; color: %2; border: 1px solid %14; border-radius: %15px; padding: 0 6px; min-height: %5px; max-height: %5px; }
         QAbstractSpinBox[numberField="true"]:focus, QLineEdit[numberField="true"]:focus { border-color: %16; background: %13; }
         QAbstractSpinBox[numberField="true"]:disabled, QLineEdit[numberField="true"]:disabled { background: %17; color: %9; border-color: %14; }
@@ -94,8 +96,9 @@ QString optionsBarStyleSheet() {
         )")
         .arg(t::control, t::primary).arg(t::controlHeight / 2).arg(t::pillPadding).arg(t::controlHeight)
         .arg(t::pressed, t::controlPressed, t::controlDisabled, t::controlTextDisabled)
-        .arg((t::controlHeight - 2 * t::segmentInset) / 2).arg(t::segmentPadding).arg(t::controlHeight - 2 * t::segmentInset)
-        .arg(t::field, t::separator).arg(t::fieldRadius).arg(t::accent, t::fieldDisabled, t::secondary).arg(t::controlHeight - 2);
+        // A segment's focus ring takes 1px from its padding and 2px from its height, so its size does not change.
+        .arg((t::controlHeight - 2 * t::segmentInset) / 2).arg(t::segmentPadding - 1).arg(t::controlHeight - 2 * t::segmentInset - 2)
+        .arg(t::field, t::separator).arg(t::fieldRadius).arg(t::accent, t::fieldDisabled, t::secondary).arg(t::controlHeight - 2).arg(t::background);
 }
 void styleAsNumberField(QAbstractSpinBox* field) {
     field->setButtonSymbols(QAbstractSpinBox::NoButtons);
@@ -107,7 +110,7 @@ void styleAsPanelNumberField(QAbstractSpinBox* field) {
     styleAsNumberField(field);
     field->setFixedWidth(t::panelNumberFieldWidth);
 }
-void markDialogPill(QPushButton* button, bool primary) {
+void markDialogPill(QAbstractButton* button, bool primary) {
     markPill(button);
     button->setProperty("dialogPill", true);
     if (primary) button->setProperty("primary", true);

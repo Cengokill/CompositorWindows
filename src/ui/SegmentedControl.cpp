@@ -2,6 +2,7 @@
 #include "LayerPanelTokens.h"
 #include <QButtonGroup>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QPainter>
 #include <QToolButton>
 #include <QVariantAnimation>
@@ -11,6 +12,20 @@ namespace t = layer_panel;
 namespace {
 constexpr int slideMilliseconds = 120;
 QColor dimmed(const QColor& color) { return QColor::fromRgbF((color.redF() + QColor(t::control).redF()) / 2, (color.greenF() + QColor(t::control).greenF()) / 2, (color.blueF() + QColor(t::control).blueF()) / 2); }
+// Enter chooses the focused segment; a tool button would pass it on to the dialog's default button.
+class Segment final : public QToolButton {
+public:
+    using QToolButton::QToolButton;
+protected:
+    void keyPressEvent(QKeyEvent* event) override {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            event->accept();
+            if (!event->isAutoRepeat()) click();
+            return;
+        }
+        QToolButton::keyPressEvent(event);
+    }
+};
 }
 SegmentedControl::SegmentedControl(const QStringList& items, QWidget* parent):QWidget(parent),group_(new QButtonGroup(this)),slide_(new QVariantAnimation(this)){
     setFixedHeight(t::controlHeight);
@@ -18,7 +33,7 @@ SegmentedControl::SegmentedControl(const QStringList& items, QWidget* parent):QW
     group_->setExclusive(true);
     for(int i=0;i<items.size();++i){
         // The buttons stay transparent: this control paints the capsule and the sliding pill behind them (see the segment rules in ToolbarControls.cpp).
-        auto* button=new QToolButton(this);button->setText(items[i]);button->setAccessibleName(items[i]);button->setCheckable(true);button->setProperty("segment",true);
+        auto* button=new Segment(this);button->setText(items[i]);button->setAccessibleName(items[i]);button->setCheckable(true);button->setProperty("segment",true);
         group_->addButton(button,i);row->addWidget(button);
     }
     if(auto* first=group_->button(0))first->setChecked(true);

@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 #include "ui/SegmentedControl.h"
+#include <QPushButton>
 #include <QApplication>
 #include <QLineEdit>
 #include <QTreeWidget>
@@ -284,6 +285,23 @@ test("save_as_rejects_destination_pending_in_another_project",[]{
  require(second.saveJob.isNull()&&first.saveJob.data()==job&&w.statusBar()->currentMessage().contains("already saving"),"Second project started a write to a destination pending in another project");
  gate.open();awaitSave(first);
  require(first.path==dir.filePath("Shared.comp")&&!first.history.modified(),"Pending write did not complete after the rejected Save As");
+});
+test("close_prompt_uses_capsules_and_escape_cancels",[]{
+ MainWindow w(true);auto&p=w.addProject(example());w.show();action(w,"Brush (B)");stroke(p);require(p.history.modified(),"Stroke did not modify the project");
+ const auto edited=*p.document;bool inspected=false;QString problem;
+ QTimer timer;timer.setInterval(5);QObject::connect(&timer,&QTimer::timeout,&w,[&]{
+  for(auto* box:w.findChildren<QMessageBox*>()){
+   if(!box->isVisible()||inspected)continue;inspected=true;
+   if(box->windowTitle()!="Unsaved Changes"||box->text()!="Save changes before closing this project?")problem="Prompt text changed";
+   if(static_cast<QAbstractButton*>(box->defaultButton())!=box->button(QMessageBox::Save))problem="Save is no longer the default";
+   if(box->buttons().size()!=3)problem="Prompt does not have three buttons";
+   for(auto* button:box->buttons())if(!button->property("dialogPill").toBool()||button->property("primary").toBool()!=(button==static_cast<QAbstractButton*>(box->button(QMessageBox::Save))))problem="Prompt buttons are not capsules with a primary Save";
+   QTest::keyClick(box,Qt::Key_Escape);
+  }
+ });timer.start();
+ action(w,"Close Project");timer.stop();
+ require(inspected&&problem.isEmpty(),problem.isEmpty()?"Close did not prompt":qPrintable(problem));
+ require(w.findChild<QTabWidget*>()->count()==1&&p.history.modified()&&*p.document==edited,"Escape did not keep the modified project open");
 });
 test("close_waits_for_pending_save_then_prompts_for_later_edits",[]{
  MainWindow w(true);auto&p=w.addProject(example());QTemporaryDir dir;require(dir.isValid(),"temporary directory");
