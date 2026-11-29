@@ -4,6 +4,7 @@
 #include "PixelFilters.h"
 #include <type_traits>
 #include "CameraRaw.h"
+#include "MotionBlurGpu.h"
 #include "graphics/ParallelBatch.h"
 #include "graphics/PixelAlgorithms.h"
 extern "C" {
@@ -14,6 +15,7 @@ extern "C" {
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <type_traits>
 #include <stdexcept>
@@ -142,25 +144,39 @@ template<class T> std::vector<T> progressive(const std::vector<T>& source,int w,
 template<class T> double sample(const std::vector<T>& p,int w,int h,double x,double y,int channel,LayerSides clamp){
     int ix=int(std::floor(x)),iy=int(std::floor(y));double fx=x-ix,fy=y-iy;auto get=[&](int xx,int yy){xx=along(xx,w,clamp.left,clamp.right);yy=along(yy,h,clamp.top,clamp.bottom);return xx<0||yy<0?0.:double(p[(std::size_t(yy)*w+xx)*4+channel]);};return (get(ix,iy)*(1-fx)+get(ix+1,iy)*fx)*(1-fy)+(get(ix,iy+1)*(1-fx)+get(ix+1,iy+1)*fx)*fy;
 }
-// All four channels of sample() at once: the same arithmetic per channel, with the
-// clamped neighbour indices computed once per tap instead of once per channel.
-template<class T> std::array<double,4> sampleChannels(const std::vector<T>& p,int w,int h,double x,double y,LayerSides clamp){
-    int ix=int(std::floor(x)),iy=int(std::floor(y));double fx=x-ix,fy=y-iy;
-    const int x0=along(ix,w,clamp.left,clamp.right),x1=along(ix+1,w,clamp.left,clamp.right);
-    const int y0=along(iy,h,clamp.top,clamp.bottom),y1=along(iy+1,h,clamp.top,clamp.bottom);
-    auto get=[&](int xx,int yy,int channel){return xx<0||yy<0?0.:double(p[(std::size_t(yy)*w+xx)*4+channel]);};
-    std::array<double,4> out{};
-    for(int c=0;c<4;++c)out[c]=(get(x0,y0,c)*(1-fx)+get(x1,y0,c)*fx)*(1-fy)+(get(x0,y1,c)*(1-fx)+get(x1,y1,c)*fx)*fy;
-    return out;
 }
+// The bilinear taps along the motion line, merged into integer offsets. Tap k reads (x+k*dx, y+k*dy);
+// for integer x and y that is the same weighted set of four neighbours for every pixel.
+std::vector<MotionCell> motionCells(double sigma,double angle){
+    const auto weights=gaussianWeights(sigma);const int r=int(weights.size()/2);
+    const double a=angle*std::numbers::pi/180,dx=std::cos(a),dy=-std::sin(a);
+    std::map<std::pair<int,int>,double> merged;
+    for(int k=-r;k<=r;++k){const double px=k*dx,py=k*dy;const int ix=int(std::floor(px)),iy=int(std::floor(py));const double fx=px-ix,fy=py-iy,weight=weights[k+r];
+        merged[{iy,ix}]+=weight*(1-fx)*(1-fy);merged[{iy,ix+1}]+=weight*fx*(1-fy);merged[{iy+1,ix}]+=weight*(1-fx)*fy;merged[{iy+1,ix+1}]+=weight*fx*fy;}
+    std::vector<MotionCell> cells;cells.reserve(merged.size());
+    for(const auto& [offset,weight]:merged)if(weight!=0)cells.push_back({offset.second,offset.first,float(weight),0});
+    return cells;
+}
+namespace {
 template<class T> std::vector<T> motion(const std::vector<T>& source,int w,int h,double sigma,double angle,const Limits& limits,LayerSides clamp={}){
-    auto weights=gaussianWeights(sigma);int r=int(weights.size()/2);const double a=angle*std::numbers::pi/180,dx=std::cos(a),dy=-std::sin(a);std::vector<T> out(source.size());
-    // Each row writes only its own output pixels and reads only the source, so rows run in parallel
-    // with the same per-pixel sums as a serial pass.
-    graphics::runParallelBatch(std::size_t(h),0,[&](std::size_t row){const int y=int(row);cancel(limits);
-        for(int x=0;x<w;++x){if((x&63)==0)cancel(limits);std::array<double,4> sum{};
-            for(int k=-r;k<=r;++k){const auto s=sampleChannels(source,w,h,x+k*dx,y+k*dy,clamp);for(int c=0;c<4;++c)sum[c]+=s[c]*weights[k+r];}
-            for(int c=0;c<4;++c)out[(std::size_t(y)*w+x)*4+c]=blurValue<T>(sum[c]);}});
+    const auto cells=motionCells(sigma,angle);
+    // Large 8-bit work runs on the GPU when one is usable. It rounds the same float sums; a value can differ by one level.
+    if constexpr(std::is_same_v<T,std::uint8_t>){
+        constexpr double gpuMinimumWork=1e9;
+        if(double(w)*h*double(cells.size())>=gpuMinimumWork)
+            if(auto result=motionBlurGpu(source,w,h,cells,{clamp.left,clamp.right,clamp.top,clamp.bottom},limits.cancelled))return std::move(*result);
+    }
+    std::vector<T> out(source.size());
+    // Each output row adds shifted source rows: contiguous runs that the compiler vectorizes. Rows run in parallel.
+    graphics::runParallelBatch(std::size_t(h),0,[&](std::size_t row){const int y=int(row);cancel(limits);std::vector<float> sum(std::size_t(w)*4);
+        for(const auto& cell:cells){const int ys=along(y+cell.dy,h,clamp.top,clamp.bottom);if(ys<0)continue;
+            const T* line=&source[std::size_t(ys)*w*4];const float weight=cell.weight;
+            const int first=std::clamp(-cell.dx,0,w),last=std::clamp(w-cell.dx,0,w);
+            if(first<last){const T* in=line+std::ptrdiff_t(first+cell.dx)*4;float* acc=&sum[std::size_t(first)*4];const int n=(last-first)*4;for(int i=0;i<n;++i)acc[i]+=weight*float(in[i]);}
+            // Outside the source: transparent, or the edge pixel on a clamped side.
+            if(clamp.left)for(int x=0;x<first;++x)for(int c=0;c<4;++c)sum[std::size_t(x)*4+c]+=weight*float(line[c]);
+            if(clamp.right)for(int x=last;x<w;++x)for(int c=0;c<4;++c)sum[std::size_t(x)*4+c]+=weight*float(line[std::size_t(w-1)*4+c]);}
+        T* target=&out[std::size_t(y)*w*4];for(int i=0;i<w*4;++i)target[i]=blurValue<T>(sum[i]);});
     return out;
 }
 struct LensTap {

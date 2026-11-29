@@ -1,4 +1,5 @@
 #include "filters/PixelFilters.h"
+#include "filters/MotionBlurGpu.h"
 #include "filters/RimLight.h"
 #include "graphics/PixelAlgorithms.h"
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -325,21 +327,49 @@ void testMotion(){
     // Measured impulse variance freezes the source distance/sqrt(12) interpretation.
     double mass=0,variance=0;for(int x=0;x<41;++x){double a=horizontal->pixel(x,20).a;mass+=a;variance+=a*(x-20)*(x-20);}variance/=mass;require(std::abs(std::sqrt(variance)-16/std::sqrt(12.))<.3,"motion distance conversion");
 }
-void testMotionRowsMatchReference(){
-    // Rows are computed in parallel; each output pixel must equal the serial sum over its own taps.
-    const int w=97,h=41;const double distance=9;
-    auto source=image(w,h,[](int x,int y){return Pixel{std::uint8_t(x*2+y),std::uint8_t(255-x),std::uint8_t(y*5),255};});
-    Settings s;s.distance=distance;s.angle=0;
-    auto out=runPixels(Kind::MotionBlur,*source,s,1,0);
-    const double sigma=distance/std::sqrt(12.);const int radius=int(std::ceil(sigma*3));
-    std::vector<double> weights(std::size_t(2*radius+1));double total=0;
-    for(int t=-radius;t<=radius;++t)total+=(weights[std::size_t(t+radius)]=std::exp(-double(t*t)/(2*sigma*sigma)));
-    for(auto& weight:weights)weight/=total;
-    for(int y=0;y<h;++y)for(int x=0;x<w;++x){
-        std::array<double,4> sum{};
-        for(int k=-radius;k<=radius;++k){const int xx=x+k;if(xx<0||xx>=w)continue;const Pixel p=source->pixel(xx,y);const std::array<double,4> v{double(p.r),double(p.g),double(p.b),double(p.a)};for(int c=0;c<4;++c)sum[c]+=v[c]*weights[std::size_t(k+radius)];}
-        const Pixel got=out->pixel(x,y);const std::array<double,4> g{double(got.r),double(got.g),double(got.b),double(got.a)};
-        for(int c=0;c<4;++c)require(std::abs(g[c]-sum[c])<=1.,"motion rows differ from the serial reference");
+// Premultiplied: irregular transparent edges, and saturated colors beside black and white.
+std::shared_ptr<const Raster> motionTestImage(int w,int h){
+    return image(w,h,[w,h](int x,int y){
+        const int edge=std::min({x,y,w-1-x,h-1-y});const int alpha=edge<3+(x*7+y*3)%5?(x*37+y*11)%256:255;
+        const std::array<std::array<int,3>,4> colors{{{255,0,0},{0,0,0},{255,255,255},{0,255,255}}};const auto& c=colors[std::size_t((x/6+y/5)%4)];
+        auto premultiplied=[alpha](int v){return std::uint8_t((v*alpha+127)/255);};
+        return Pixel{premultiplied(c[0]),premultiplied(c[1]),premultiplied(c[2]),std::uint8_t(alpha)};});
+}
+// The kernel as defined by its taps: Gaussian weights along the line, each tap sampled bilinearly.
+std::array<double,4> motionReference(const Raster& source,int x,int y,double distance,double angle,LayerSides sides){
+    const double sigma=distance/std::sqrt(12.);const int r=std::max(1,int(std::ceil(sigma*3)));
+    std::vector<double> weights(std::size_t(2*r+1));double total=0;
+    for(int t=-r;t<=r;++t)total+=(weights[std::size_t(t+r)]=std::exp(-double(t*t)/(2*sigma*sigma)));
+    const double a=angle*std::numbers::pi/180,dx=std::cos(a),dy=-std::sin(a);
+    auto get=[&](int xx,int yy,int c)->double{
+        if(xx<0){if(!sides.left)return 0;xx=0;}else if(xx>=source.width){if(!sides.right)return 0;xx=source.width-1;}
+        if(yy<0){if(!sides.top)return 0;yy=0;}else if(yy>=source.height){if(!sides.bottom)return 0;yy=source.height-1;}
+        const Pixel p=source.pixel(xx,yy);return c==0?p.r:c==1?p.g:c==2?p.b:p.a;};
+    std::array<double,4> sum{};
+    for(int k=-r;k<=r;++k){const double px=x+k*dx,py=y+k*dy;const int ix=int(std::floor(px)),iy=int(std::floor(py));const double fx=px-ix,fy=py-iy,weight=weights[std::size_t(k+r)]/total;
+        for(int c=0;c<4;++c)sum[std::size_t(c)]+=weight*((get(ix,iy,c)*(1-fx)+get(ix+1,iy,c)*fx)*(1-fy)+(get(ix,iy+1,c)*(1-fx)+get(ix+1,iy+1,c)*fx)*fy);}
+    return sum;
+}
+void testMotionMatchesTapReference(){
+    // The merged cells, computed row by row in parallel, must reproduce the per-tap kernel within one level.
+    auto source=motionTestImage(61,37);
+    for(const double angle:{0.,37.,90.,-63.})for(const LayerSides sides:{LayerSides{},LayerSides{true,false,true,false},LayerSides{true,true,true,true}}){
+        Settings s;s.distance=11;s.angle=angle;auto out=runPixels(Kind::MotionBlur,*source,s,1,0,nullptr,{},sides);
+        for(int y=0;y<source->height;++y)for(int x=0;x<source->width;++x){
+            const auto expected=motionReference(*source,x,y,11,angle,sides);const Pixel got=out->pixel(x,y);const std::array<double,4> g{double(got.r),double(got.g),double(got.b),double(got.a)};
+            for(std::size_t c=0;c<4;++c)require(std::abs(g[c]-expected[c])<=1.,"motion cells differ from the per-tap reference");}
+    }
+}
+void testMotionGpuMatchesCpu(){
+    // The GPU rounds the same sums as the CPU kernel. Without a usable GPU it declines and the CPU kernel runs.
+    auto source=motionTestImage(203,117);const auto rgba=source->rgba();
+    for(const double angle:{0.,37.})for(const LayerSides sides:{LayerSides{},LayerSides{true,false,true,false},LayerSides{true,true,true,true}}){
+        Settings s;s.distance=40;s.angle=angle;const auto cpu=runPixels(Kind::MotionBlur,*source,s,1,0,nullptr,{},sides)->rgba();
+        const auto cells=motionCells(40/std::sqrt(12.),angle);
+        const auto gpu=motionBlurGpu(rgba,source->width,source->height,cells,{sides.left,sides.right,sides.top,sides.bottom},{});
+        if(!gpu){std::cout<<"GPU Motion Blur unavailable: CPU kernel only\n";return;}
+        for(std::size_t i=0;i<cpu.size();++i)require(std::abs(int(cpu[i])-int((*gpu)[i]))<=1,"GPU motion blur differs from the CPU kernel");
+        fails([&]{motionBlurGpu(rgba,source->width,source->height,cells,{},[]{return true;});},"GPU motion blur ignored cancellation");
     }
 }
 void testMotionCancelsInsideRows(){
@@ -666,5 +696,5 @@ int benchmarkCameraRaw() {
     return 0;
 }
 }
-int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-reduce-noise")return benchmarkReduceNoise();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testReduceNoise();testLensEffects();testDither();testMotion();testMotionRowsMatchReference();testMotionCancelsInsideRows();testMotionPreviewReach();testMotionRetainedMargin();testMotionWorkingTail();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
+int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-reduce-noise")return benchmarkReduceNoise();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testReduceNoise();testLensEffects();testDither();testMotion();testMotionMatchesTapReference();testMotionGpuMatchesCpu();testMotionCancelsInsideRows();testMotionPreviewReach();testMotionRetainedMargin();testMotionWorkingTail();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
 
