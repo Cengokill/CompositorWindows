@@ -65,6 +65,8 @@ inline constexpr int pillPadding = 14;
 inline constexpr int numberFieldWidth = 44;
 // Edit-panel number fields hold longer values such as "-0.5000" or "2000.0".
 inline constexpr int panelNumberFieldWidth = 68;
+// Document size fields hold values such as "-30000.000".
+inline constexpr int sizeFieldWidth = 96;
 inline constexpr int checkBoxSize = 16;
 inline constexpr int checkBoxRadius = 4;
 inline constexpr int checkBoxGap = 6;
