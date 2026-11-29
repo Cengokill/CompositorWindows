@@ -22,6 +22,7 @@
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QDoubleSpinBox>
+#include <QFileInfo>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QFormLayout>
@@ -385,10 +386,17 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
         createCanvas(Raster::fromRgba(image.width(),image.height(),image.constBits(),size_t(image.bytesPerLine())));
         return true;
     };
-    // Ctrl+V of an image with no text on the clipboard. Text stays with the focused field, so a copied image with text pastes as text.
-    const auto pasteImageAsCanvas=[createFromImage]{
+    // Ctrl+V of one copied file imports it into this tab, as a drop does. Otherwise, only an image with no text is taken:
+    // text stays with the focused field, so a copied image with text pastes as text.
+    const auto pasteImageAsCanvas=[this,raw,createFromImage]{
         const auto* clipboard=QApplication::clipboard();const auto* mime=clipboard->mimeData();
-        if(!mime||mime->hasText())return false;
+        if(!mime)return false;
+        // A file copied in the file explorer has no pixels, and Qt reports its URL as text.
+        if(const auto urls=mime->urls();urls.size()==1&&urls.front().isLocalFile()&&QFileInfo(urls.front().toLocalFile()).isFile()){
+            if(ensureWorkspaceDropQueue()->idle())receiveDropPaths({urls.front().toLocalFile()},raw->canvas);
+            return true;
+        }
+        if(mime->hasText())return false;
         auto image=clipboard->image();if(image.isNull()&&mime->hasFormat("image/png"))image=QImage::fromData(mime->data("image/png"));
         return !image.isNull()&&createFromImage(std::move(image));
     };

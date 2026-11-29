@@ -10,6 +10,8 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QImage>
+#include <QMimeData>
+#include <QUrl>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTemporaryDir>
@@ -61,6 +63,17 @@ test("new_canvas_ctrl_v_from_tab_bar_creates_canvas_of_image_size",[]{
  MainWindow w(true);w.show();QTest::qWaitForWindowExposed(&w);auto&p=w.addEmptyProject();auto*tabs=w.findChild<QTabWidget*>();tabs->tabBar()->setFocus();
  QTest::keyClick(w.windowHandle(),Qt::Key_V,Qt::ControlModifier);QTest::qWait(50);
  check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1&&p.document->layers[0].name=="Paste","Ctrl+V from the tab bar did not create a canvas of the image size");
+});
+test("new_canvas_ctrl_v_copied_image_file_opens_it_in_this_tab",[]{
+ // Copying a file in the file explorer puts only its URL on the clipboard, which Qt also reports as text.
+ QTemporaryDir dir;check(dir.isValid(),"temporary directory");const auto path=dir.filePath("Copied.png");
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);check(image.save(path),"Could not write the source image");
+ auto*mime=new QMimeData;mime->setUrls({QUrl::fromLocalFile(path)});QApplication::clipboard()->setMimeData(mime);
+ MainWindow w(true);w.show();QTest::qWaitForWindowExposed(&w);auto&p=w.addEmptyProject();
+ QTest::keyClick(w.windowHandle(),Qt::Key_V,Qt::ControlModifier);
+ for(int i=0;i<100&&!p.document;++i)QTest::qWait(50);
+ check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1,"Ctrl+V of a copied image file did not create a canvas of its size");
+ check(w.findChild<QTabWidget*>()->count()==1,"Ctrl+V of a copied image file opened another tab");
 });
 test("new_canvas_ctrl_v_without_image_creates_nothing",[]{
  QApplication::clipboard()->clear();
