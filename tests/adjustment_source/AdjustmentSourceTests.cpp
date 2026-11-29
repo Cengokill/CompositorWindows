@@ -137,7 +137,7 @@ void shared_editor(const char* commandKind,const char* title){
     if(kind=="levels"){
         auto* edit=controls<LevelsAdvancedControls>(panel);required(137,edit!=nullptr);exactHistogram(*edit);auto settings=levelsFromAdjustmentJson(edit->adjustmentJson());settings.ranges[0].outputWhite=0;
         auto json=withLevelsSettings(edit->adjustmentJson(),settings);edit->setAdjustmentJson(json);edit->onChanged(json);ready(panel);expect(144,levelsFromAdjustmentJson(s.effective())==settings);
-        panel->findChild<QCheckBox*>("adjustmentPreviewEnabled")->setChecked(false);ready(panel);expect(146,equal(s.effective(),effects::defaultAdjustmentJson("Levels")));commit(panel);
+        expect(146,!panel->findChild<QCheckBox*>("adjustmentPreviewEnabled")->isVisible()&&levelsFromAdjustmentJson(s.effective())==settings);commit(panel);
     }else if(kind=="curves"){
         auto* edit=controls<CurvesAdvancedControls>(panel);required(149,edit!=nullptr);auto settings=curvesFromAdjustmentJson(edit->adjustmentJson());settings.channels[0]={{0,0},{255,0}};auto json=withCurvesSettings(edit->adjustmentJson(),settings);edit->setAdjustmentJson(json);edit->onChanged(json);ready(panel);expect(152,curvesFromAdjustmentJson(s.effective())==settings);commit(panel);
     }else if(kind=="hue_saturation"){

@@ -249,6 +249,8 @@ class AdjustmentPanel final:public ui::EditPanelSession {
     layout.addWidget(&fields);
     preview.documentWidth=original.width;preview.documentHeight=original.height;preview.setMinimumSize(400,300);preview.setAlignment(Qt::AlignCenter);rightLayout.addWidget(&preview,1);status.setWordWrap(true);rightLayout.addWidget(&status);
     previewEnabled.setObjectName("adjustmentPreviewEnabled");previewEnabled.setChecked(true);rightLayout.addWidget(&previewEnabled);
+    // An adjustment layer is compared with its eye, so its preview stays on. Unchecking could only show the settings the panel opened with.
+    if(live)previewEnabled.hide();
     rightLayout.addWidget(&buttons);layout.addWidget(&right,1);
     apply=buttons.button(QDialogButtonBox::Apply);apply->setEnabled(false);apply->setDefault(true);buttons.button(QDialogButtonBox::Cancel)->setAutoDefault(false);
     debounce.setSingleShot(true);debounce.setInterval(kind=="Lens Effects"?32:100);
@@ -393,7 +395,10 @@ class AdjustmentPanel final:public ui::EditPanelSession {
                 chooseColor(button->color(),key=="highlights"?"Highlights Color":"Shadows Color",[owner=QPointer<AdjustmentPanel>(this),key,update,c](const std::optional<QColor>& picked){if(!owner||owner->closed_||owner->committing_)return;auto next=owner->settings["gradientMapSettings"].toObject();const auto value=picked?Object{{"red",picked->redF()},{"green",picked->greenF()},{"blue",picked->blueF()}}:c;if(next[key].toObject()==value)return;next[key]=value;owner->settings["gradientMapSettings"]=next;update();owner->changed();});});}
         auto* reverse=flag("Reverse",settings["gradientMapSettings"].toObject()["reversed"].toBool(),[&](bool v){auto o=settings["gradientMapSettings"].toObject();o["reversed"]=v;settings["gradientMapSettings"]=o;});reloadControls.push_back([this,reverse]{reverse->setChecked(settings["gradientMapSettings"].toObject()["reversed"].toBool());});
     }else if(kind=="Levels"){
-        auto* channel=dropdown("levelsChannel",{"RGB","Red","Green","Blue"});form.addRow("Channel",channel);form.labelForField(channel)->setMinimumHeight(ui::layer_panel::controlHeight);
+        auto* channel=dropdown("levelsChannel",{"RGB","Red","Green","Blue"});channel->setAccessibleName("Channel");
+        auto* reset=new QPushButton("Reset");reset->setObjectName("levelsReset");reset->setAccessibleName("Reset Levels");
+        auto* channelRow=new QWidget;auto* channelLayout=new QHBoxLayout(channelRow);channelLayout->setContentsMargins(0,0,0,0);channelLayout->addWidget(channel);channelLayout->addStretch();channelLayout->addWidget(reset);
+        form.addRow("Channel",channelRow);form.labelForField(channelRow)->setMinimumHeight(ui::layer_panel::controlHeight);
         auto* controls=new LevelsAdvancedControls;levelsControls=controls;controls->setAdjustmentJson(encoded(settings));form.addRow(controls);
         std::array<QDoubleSpinBox*,5> values{};const QStringList labels{"Input black","Gamma","Input white","Output black","Output white"};
         const auto neutral=effects_tools::levelsFromAdjustmentJson(effects::defaultAdjustmentJson("Levels")).ranges[0];
@@ -409,7 +414,7 @@ class AdjustmentPanel final:public ui::EditPanelSession {
         QObject::connect(channel,&QComboBox::currentIndexChanged,&dialog,[&,channel,load]{auto typed=effects_tools::levelsFromAdjustmentJson(encoded(settings));typed.channel=effects_tools::LevelsChannel(channel->currentIndex());settings=QJsonDocument::fromJson(QByteArray::fromStdString(effects_tools::withLevelsSettings(encoded(settings),typed))).object();load();changed();});
         for(auto* spin:values)QObject::connect(spin,&QDoubleSpinBox::valueChanged,&dialog,[load]{load();});
         controls->onChanged=[&,load](const std::string& json){settings=QJsonDocument::fromJson(QByteArray::fromStdString(json)).object();load();changed();};
-        auto* reset=new QPushButton("Reset Levels");reset->setObjectName("levelsReset");form.addRow(reset);QObject::connect(reset,&QPushButton::clicked,&dialog,[&,load]{settings=QJsonDocument::fromJson(QByteArray::fromStdString(effects_tools::withLevelsSettings(encoded(settings),{}))).object();load();changed();});
+        QObject::connect(reset,&QPushButton::clicked,&dialog,[&,load]{settings=QJsonDocument::fromJson(QByteArray::fromStdString(effects_tools::withLevelsSettings(encoded(settings),{}))).object();load();changed();});
         auto sample=std::make_shared<HistogramResult>();
         controls->onSampleModeChanged=[&](auto mode){preview.setCursor(mode?Qt::CrossCursor:Qt::ArrowCursor);};
         preview.onClick=[&,controls,sample](Point point){if(!controls->sampleMode())return;try{auto rgb=sample->composite?sampleDocumentOriginalRGB(*sample->composite,point):sample->sample?effects_tools::sampleOriginalRGB(*sample->sample,sample->transform,point,original.width,original.height):std::nullopt;if(rgb)controls->applySample(*rgb);}catch(const std::exception& error){status.setText(error.what());}};
@@ -498,7 +503,8 @@ class AdjustmentPanel final:public ui::EditPanelSession {
     syncGuideOverlay();
     start();dialog.show();dialog.raise();dialog.activateWindow();
     if(auto* first=dialog.findChild<QDoubleSpinBox*>())first->setFocus(Qt::ActiveWindowFocusReason);
-    else previewEnabled.setFocus(Qt::ActiveWindowFocusReason);
+    else if(!live)previewEnabled.setFocus(Qt::ActiveWindowFocusReason);
+    else dialog.setFocus(Qt::ActiveWindowFocusReason);
 
     }
 public:
@@ -524,7 +530,7 @@ public:
         // A complete state replacement keeps the ordinary control observers,
         // debounced worker revision and eventual Apply/history transaction.
         settings=std::move(next);
-        {QScopedValueRollback<bool> loading(loadingSettings_,true);for(const auto& reload:reloadControls)reload();QSignalBlocker block(previewEnabled);previewEnabled.setChecked(previewState);}
+        {QScopedValueRollback<bool> loading(loadingSettings_,true);for(const auto& reload:reloadControls)reload();QSignalBlocker block(previewEnabled);previewEnabled.setChecked(live||previewState);}
         syncGuideOverlay();changed();return true;
     }
     bool samplePress(Point point,double viewX,Qt::KeyboardModifiers)override{
