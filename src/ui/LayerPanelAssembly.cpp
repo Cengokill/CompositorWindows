@@ -362,6 +362,17 @@ void MainWindow::setupLayerFooter() {
         if (!id.startsWith(liveAdjustment)) continue;
         (imageAdjustments.contains(id.mid(liveAdjustment.size())) ? adjustmentMenu : filterMenu)->addAction(action);
     }
+    // The command registry decides what can run; each button is greyed when none of its entries can.
+    for (auto* menu : {adjustmentMenu, filterMenu}) {
+        auto* button = menu->parentWidget();
+        const auto sync = [button, menu] {
+            const auto actions = menu->actions();
+            button->setEnabled(std::any_of(actions.begin(), actions.end(),
+                                           [](const QAction* action) { return action->isEnabled(); }));
+        };
+        for (auto* action : menu->actions()) connect(action, &QAction::enabledChanged, button, sync);
+        sync();
+    }
     auto* effectsMenu = addMenu("sparkles", "layerEffectsButton", "Effects", "Add layer effect", "layerEffectsMenu");
     const std::pair<const char*, int> effects[]{{"Stroke", 0}, {"Drop Shadow", 1}, {"Color Overlay", 2},
         {"Inner Shadow", 3}, {"Outer Glow", 4}, {"Inner Glow", 5}};

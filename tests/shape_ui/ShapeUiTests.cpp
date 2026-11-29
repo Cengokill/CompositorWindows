@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
+#include <QScreen>
 #include <QSlider>
 #include <QKeyEvent>
 #include <QTimer>
@@ -26,6 +27,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 using namespace compositor;
@@ -527,6 +529,69 @@ void layer_footer_menus_are_rounded_glass(){
         menu->hide();QApplication::processEvents();
     }
 }
+// The two Layers footer menu buttons are greyed whenever none of their layer commands can run.
+void layer_footer_menu_buttons_follow_editability(){
+    MainWindow w(true);w.resize(1600,900);w.show();QApplication::processEvents();
+    auto* adjustment=w.findChild<QToolButton*>("layerAdjustmentButton");auto* filter=w.findChild<QToolButton*>("layerFilterLayerButton");
+    REQUIRE(adjustment&&filter);
+    const auto enabled=[&](bool value){QApplication::processEvents();return adjustment->isEnabled()==value&&filter->isEnabled()==value;};
+    REQUIRE(enabled(false));
+    const auto original=fixture();auto&p=w.addProject(original);
+    REQUIRE(enabled(true));
+    command(w,"adjust.new.invert")->trigger();
+    REQUIRE(enabled(false));
+    QDialog* panel=nullptr;for(auto* widget:QApplication::topLevelWidgets())for(auto* dialog:widget->findChildren<QDialog*>())if(dialog->isVisible())panel=dialog;
+    REQUIRE(panel);panel->reject();
+    REQUIRE(enabled(true));
+    command(w,"edit.undo")->trigger();
+    REQUIRE(p.document==original&&p.history.undoCount()==0&&enabled(true));
+    command(w,"tool.crop")->trigger();
+    REQUIRE(enabled(false));
+    command(w,"tool.move")->trigger();
+    REQUIRE(enabled(true));
+    w.addEmptyProject(false);
+    REQUIRE(enabled(false));
+}
+// Each footer entry is a Layer menu command, so it creates the same layer in the same place and undo step.
+void layer_footer_menus_match_menu_commands(){
+    MainWindow w(true);
+    auto* adjustment=w.findChild<QMenu*>("layerAdjustmentFooterMenu");auto* filter=w.findChild<QMenu*>("layerFilterLayerFooterMenu");
+    REQUIRE(adjustment&&filter&&adjustment->actions().size()==9&&!filter->actions().isEmpty());
+    std::set<QString> footer,registered;
+    for(auto* menu:{adjustment,filter})for(auto* action:menu->actions())REQUIRE(footer.insert(action->property("commandId").toString()).second);
+    for(auto* action:w.findChildren<QAction*>()){const auto id=action->property("commandId").toString();if(id.startsWith("adjust.new."))registered.insert(id);}
+    REQUIRE(footer==registered);
+    for(const auto& [menuName,id]:{std::pair{"layerAdjustmentFooterMenu","adjust.new.invert"},{"layerFilterLayerFooterMenu","adjust.new.gaussian"}}){
+        MainWindow fromFooter(true),fromMenu(true);
+        auto&a=fromFooter.addProject(fixture());auto&b=fromMenu.addProject(fixture());
+        for(auto* project:{&a,&b}){project->active="middle";project->selected={"middle"};}
+        QAction* entry=nullptr;for(auto* action:fromFooter.findChild<QMenu*>(menuName)->actions())if(action->property("commandId").toString()==id)entry=action;
+        REQUIRE(entry);entry->trigger();
+        QMenu* live=nullptr;for(auto* menu:fromMenu.menuBar()->findChildren<QMenu*>())if(menu->title()=="New Adjustment Layer")live=menu;
+        REQUIRE(live);
+        QAction* original=nullptr;for(auto* action:live->actions())if(action->property("commandId").toString()==id)original=action;
+        REQUIRE(original);original->trigger();
+        REQUIRE(a.document->layers.size()==4&&b.document->layers.size()==4);
+        const auto&x=a.document->layers[2];const auto&y=b.document->layers[2];
+        REQUIRE(x.id==a.active&&y.id==b.active);
+        REQUIRE(x.name==y.name&&x.parentId==y.parentId&&x.transform==y.transform&&!x.adjustmentJson.empty()&&x.adjustmentJson==y.adjustmentJson);
+        REQUIRE(a.history.undoCount()==1&&b.history.undoCount()==1&&a.history.undoName()==b.history.undoName());
+    }
+}
+void layer_footer_menus_open_upward(){
+    MainWindow w(true);w.addProject(fixture());w.resize(1280,760);w.show();QApplication::processEvents();
+    for(const char* name:{"layerAdjustmentButton","layerFilterLayerButton"}){
+        auto* button=w.findChild<QToolButton*>(name);REQUIRE(button&&button->isEnabled()&&button->menu());
+        const QRect screen=button->screen()->availableGeometry();
+        // Bring the footer near the bottom of the screen, where a menu opening downward would not fit.
+        w.move(w.pos()+QPoint(screen.center().x(),screen.bottom()-20)-button->mapToGlobal(button->rect().center()));QApplication::processEvents();
+        button->click();QApplication::processEvents();
+        auto* menu=button->menu();REQUIRE(menu->isVisible());
+        REQUIRE(menu->geometry().bottom()<button->mapToGlobal(QPoint()).y());
+        REQUIRE(screen.contains(menu->geometry()));
+        menu->hide();QApplication::processEvents();
+    }
+}
 // Every menu of the top bar and every submenu opens as a rounded glass panel, with its disabled entries in the dimmed glass ink.
 void menu_bar_menus_are_rounded_glass(){
     MainWindow w(true);w.resize(1600,900);w.show();QApplication::processEvents();
@@ -565,4 +630,4 @@ void glass_darkens_bright_backdrops(){
     backdrop.fill(QColor(30,30,30));for(int y=0;y<16;++y)for(int x=0;x<16;++x)backdrop.setPixelColor(x,y,Qt::white);
     REQUIRE(ui::glassVeilOpacity(backdrop)>0.5);
 }
-int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"scrub_double_click_reset",scrub_double_click_reset},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}
+int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"scrub_double_click_reset",scrub_double_click_reset},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"layer_footer_menu_buttons_follow_editability",layer_footer_menu_buttons_follow_editability},{"layer_footer_menus_match_menu_commands",layer_footer_menus_match_menu_commands},{"layer_footer_menus_open_upward",layer_footer_menus_open_upward},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}
