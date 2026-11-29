@@ -76,7 +76,9 @@ void command_palette(){
 void check_clear_button(QLineEdit* field,const char* name){
     check(field&&field->isVisible(),name);
     field->setText("brush");QApplication::processEvents();
-    auto* clear=field->findChild<QToolButton*>();
+    const auto buttons=field->findChildren<QToolButton*>();
+    check(buttons.size()==1,"search field must have exactly one tool button");
+    auto* clear=buttons.first();
     check(clear&&clear->isVisible(),"search clear button missing");
     const QRect button=clear->geometry();
     check(field->rect().contains(button),"clear button leaves the search field");
