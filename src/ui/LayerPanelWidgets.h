@@ -87,6 +87,7 @@ private:
     };
     void setHover(std::optional<QPoint> point);
     void paintHover(QPainter&, const QRectF& band, const QPointF& light, qreal strength) const;
+    void updateBand(const QModelIndex& index) const;
     std::optional<QPoint> hover_;
     QString hoverRow_;
     QPersistentModelIndex hoverIndex_;

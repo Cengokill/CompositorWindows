@@ -33,6 +33,8 @@ inline constexpr auto canvasSurround = "#1b1b1b";
 // Ink on Liquid Glass, as translucent white (#AARRGGBB) so that it follows the brightness of what lies behind.
 inline constexpr auto glassDetail = "#aaffffff";
 inline constexpr auto glassDisabled = "#78ffffff";
+// Tooltip text, drawn over the glass and its veil.
+inline constexpr auto tooltipText = "#f2f2f2";
 
 inline constexpr int minWidth = 261;
 inline constexpr int maxWidth = 372;

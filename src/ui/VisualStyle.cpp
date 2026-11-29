@@ -281,8 +281,7 @@ void installVisualStyle() {
         QMenu::item { padding: 7px 24px 7px 12px; border-radius: 5px; }
         QMenu::item:disabled { color: #686b73; }
         QMenu::separator { height: 1px; background: #3d3f46; margin: 5px 8px; }
-        QToolTip { background: transparent; color: #f2f2f2; border: 0; padding: 6px 10px; }
-        QToolBar { background: #1f1f1f; border: 0; padding: 5px 10px; spacing: 7px; }
+)" + QString("        QToolTip { background: transparent; color: %1; border: 0; padding: 6px 10px; }\n").arg(layer_panel::tooltipText) + R"(        QToolBar { background: #1f1f1f; border: 0; padding: 5px 10px; spacing: 7px; }
         QToolBar::handle { width: 0; height: 0; }
         QWidget#newCanvasWelcome { background: #141414; }
         QToolBar QToolButton { padding: 5px 9px; border: 1px solid transparent; border-radius: 6px; }

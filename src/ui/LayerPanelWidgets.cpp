@@ -478,7 +478,7 @@ LayerTree::LayerTree(QWidget* parent) : QTreeWidget(parent) {
     fade_.setEndValue(1.0);
     fade_.setDuration(glassRowFadeMs);
     fade_.setEasingCurve(QEasingCurve::OutCubic);
-    connect(&fade_, &QVariantAnimation::valueChanged, this, [this] { viewport()->update(); });
+    connect(&fade_, &QVariantAnimation::valueChanged, this, [this] { if (hoverIndex_.isValid()) updateBand(hoverIndex_); });
     trailTimer_.setInterval(glassRowFrameMs);
     connect(&trailTimer_, &QTimer::timeout, this, [this] {
         trails_.removeIf([](const auto& trail) { return trail.value().remaining() <= 0; });
@@ -503,6 +503,7 @@ void LayerTree::setHover(std::optional<QPoint> point) {
     const QModelIndex index = point ? indexAt(*point).siblingAtColumn(0) : QModelIndex();
     const QString row = index.isValid() ? index.data(Qt::UserRole).toString() : QString();
     if (hover_ == point && hoverRow_ == row) return;
+    const QModelIndex previous = hoverIndex_;
     if (hoverRow_ != row) {
         if (!hoverRow_.isEmpty()) {
             // A selected row may still be fading in: it fades out from where it got to.
@@ -516,16 +517,25 @@ void LayerTree::setHover(std::optional<QPoint> point) {
         if (!row.isEmpty()) {
             // A row reached again before it faded away brightens from what is left of it.
             const auto trail = trails_.constFind(row);
-            fade_.setStartValue(trail == trails_.constEnd() ? 0.0 : trail->remaining());
+            // Only a selected row's fade is drawn; an unselected row's glass appears at once.
+            if (selectionModel()->isSelected(index)) {
+                fade_.setStartValue(trail == trails_.constEnd() ? 0.0 : trail->remaining());
+                fade_.start();
+            }
             trails_.remove(row);
-            fade_.start();
         }
         hoverRow_ = row;
     }
     hover_ = point;
     hoverIndex_ = index;
     if (index.isValid()) light_ = QPointF(point->x(), point->y() - visualRect(index).y());
-    viewport()->update();
+    // Only the band of the row left and the band of the row entered change.
+    if (previous.isValid() && previous != index) updateBand(previous);
+    if (index.isValid()) updateBand(index);
+}
+void LayerTree::updateBand(const QModelIndex& index) const {
+    const QRect row = visualRect(index);
+    viewport()->update(QRect(0, row.y(), viewport()->width(), row.height()));
 }
 bool LayerTree::viewportEvent(QEvent* event) {
     if (event->type() == QEvent::MouseMove) setHover(static_cast<QMouseEvent*>(event)->position().toPoint());
