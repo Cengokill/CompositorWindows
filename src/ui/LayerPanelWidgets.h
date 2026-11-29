@@ -8,6 +8,7 @@
 #include <QLineEdit>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QVariantAnimation>
 #include <QWidget>
 #include <functional>
 #include <optional>
@@ -59,12 +60,13 @@ void makeGlassTooltip(QWidget* tooltip);
 // How strongly the glass darkens what lies behind it so that light text stays readable: 0 over a dark backdrop.
 qreal glassVeilOpacity(const QImage& backdrop);
 
-// The layer list: the unselected row under the pointer is lit by a Liquid Glass capsule drawn under its content, like the
-// new-project button, with a sheen along its top edge and a light that follows the pointer. It has no Q_OBJECT, so that
+// The layer list: the row under the pointer is lit by a band of Liquid Glass across the whole list width, like the
+// new-project button, with a line along its top and bottom edges, a sheen and a light that follows the pointer. It lies
+// under the content of an unselected row and fades in over the fill of a selected one. It has no Q_OBJECT, so that
 // accessibility keeps seeing a QTreeWidget.
 class LayerTree final : public QTreeWidget {
 public:
-    using QTreeWidget::QTreeWidget;
+    explicit LayerTree(QWidget* parent = nullptr);
     void clearHover();
 protected:
     void drawRow(QPainter*, const QStyleOptionViewItem&, const QModelIndex&) const override;
@@ -72,7 +74,10 @@ protected:
     void scrollContentsBy(int dx, int dy) override;
 private:
     void setHover(std::optional<QPoint> point);
+    void updateRow(const QPoint& point);
+    void paintHover(QPainter&, const QRectF& band, qreal strength) const;
     std::optional<QPoint> hover_;
+    QVariantAnimation fade_;
 };
 
 // Capsule selector that preserves transient preview and dismissal callbacks.

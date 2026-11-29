@@ -656,8 +656,9 @@ void tooltips_are_glass(){
     }
     QToolTip::hideText();
 }
-// Hovering an unselected layer row lays a translucent glass capsule under its content, lit from the top. Selected rows
-// keep their own fill, and the highlight leaves with the pointer. Hovering edits nothing.
+// Hovering a layer row lights a translucent glass band across the whole list width, lined along its top and bottom edges
+// only. An unselected row is lit at once; over a selected row's own fill the glass fades in. The highlight leaves with the
+// pointer, and hovering edits nothing.
 void layer_row_hover_is_glass(){
     MainWindow w(true);const auto original=fixture();auto& p=w.addProject(original);w.resize(1600,900);w.show();QApplication::processEvents();
     auto* tree=w.findChild<QTreeWidget*>("layersTree");REQUIRE(tree&&tree->topLevelItemCount()==3);
@@ -676,9 +677,25 @@ void layer_row_hover_is_glass(){
     const double scale=lit.devicePixelRatio();const auto gray=[&](int y){return qGray(lit.pixel(int((view->width()-16)*scale),int(y*scale)));};
     REQUIRE(gray(bottom.top()+5)>gray(bottom.bottom()-5));
     REQUIRE(gray(bottom.top()+5)>qGray(rest.pixel(int((view->width()-16)*scale),int((bottom.top()+5)*scale))));
+    // The band reaches both sides of the list, with lines above and below and none at its ends.
+    const auto at=[&](const QImage& image,int x,int y){return qGray(image.pixel(int(x*scale),int(y*scale)));};
+    for(int x:{0,view->width()-1})REQUIRE(at(lit,x,bottom.center().y())>at(rest,x,bottom.center().y()));
+    REQUIRE(std::abs(at(lit,view->width()-1,bottom.center().y())-at(lit,view->width()-6,bottom.center().y()))<=2);
+    REQUIRE(at(lit,view->width()-16,bottom.top())>gray(bottom.top()+2));
+    REQUIRE(at(lit,view->width()-16,bottom.bottom())>gray(bottom.bottom()-2));
     hover({30,middle.center().y()});const QImage moved=shot();
     REQUIRE(part(moved,bottom)==part(rest,bottom)&&part(moved,middle)!=part(rest,middle));
-    hover({30,selected.center().y()});REQUIRE(shot()==rest);
+    leave();REQUIRE(shot()==rest);
+    const auto sheen=[&](const QImage& image){return at(image,view->width()-16,selected.top()+5);};
+    hover({30,selected.center().y()});const int starting=sheen(view->grab().toImage());
+    QElapsedTimer waited;waited.start();QImage faded=shot();
+    // Bounded wait for the fade: two equal frames a little apart mean it has ended.
+    for(QImage previous;waited.elapsed()<3000&&(faded!=previous||sheen(faded)==sheen(rest));){previous=faded;QTest::qWait(80);faded=shot();}
+    REQUIRE(starting<sheen(faded)&&sheen(faded)>sheen(rest));
+    REQUIRE(part(faded,bottom)==part(rest,bottom)&&part(faded,middle)==part(rest,middle));
+    // Moving inside the row does not start the fade again.
+    hover({90,selected.center().y()});REQUIRE(sheen(shot())==sheen(faded));
+    leave();REQUIRE(shot()==rest);
     hover({30,bottom.center().y()});leave();REQUIRE(shot()==rest);
     REQUIRE(p.document==original&&p.history.undoCount()==0);
 }
