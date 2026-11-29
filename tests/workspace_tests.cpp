@@ -75,6 +75,17 @@ test("new_canvas_ctrl_v_copied_image_file_opens_it_in_this_tab",[]{
  check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1,"Ctrl+V of a copied image file did not create a canvas of its size");
  check(w.findChild<QTabWidget*>()->count()==1,"Ctrl+V of a copied image file opened another tab");
 });
+test("new_canvas_ctrl_v_large_image_shows_over_white_background",[]{
+ QImage image(3072,4096,QImage::Format_ARGB32);image.fill(Qt::green);QApplication::clipboard()->setImage(image);
+ MainWindow w(true);auto&p=w.addEmptyProject();control<QComboBox>(p.welcome,"newCanvasBackground")->setCurrentIndex(1);
+ QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(p.document&&p.document->layers.size()==2,"Ctrl+V did not create two layers");
+ // Zoomed out, the canvas composes reduced copies: equally sized layers must each keep their own pixels.
+ for(const double units:{1.,7.}){
+  compositor::CompositeCache cache;const auto view=cache.renderViewport(*p.document,0,0,3072,4096,units);const auto pixel=view.raster->pixel(100,100);
+  check(pixel.r==0&&pixel.g==255&&pixel.b==0,"The pasted image is hidden under the White background");
+ }
+});
 test("new_canvas_ctrl_v_without_image_creates_nothing",[]{
  QApplication::clipboard()->clear();
  MainWindow w(true);auto&p=w.addEmptyProject();QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
