@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 #include "ui/CommandRegistry.h"
+#include "ui/KeyboardShortcutDialog.h"
 #include "CompositorVersion.h"
 #include <QApplication>
 #include <QFont>
@@ -70,6 +71,33 @@ void command_palette(){
     check(p.document->layers.size()==2&&p.history.undoCount()==1,"palette invoked existing command");
     field.setFocus();QApplication::processEvents();
     QTest::keyClicks(&field,"bml");check(field.text()=="bml","tool letters remain reserved after palette");
+}
+// Types a query, then clicks the field's clear button: it must sit centered in the field and empty it.
+void check_clear_button(QLineEdit* field,const char* name){
+    check(field&&field->isVisible(),name);
+    field->setText("brush");QApplication::processEvents();
+    auto* clear=field->findChild<QToolButton*>();
+    check(clear&&clear->isVisible(),"search clear button missing");
+    const QRect button=clear->geometry();
+    check(field->rect().contains(button),"clear button leaves the search field");
+    check(std::abs(button.center().y()-field->rect().center().y())<=1,"clear button is not vertically centered");
+    QTest::mouseClick(clear,Qt::LeftButton);QApplication::processEvents();
+    check(field->text().isEmpty(),"clear button did not empty the search field");
+}
+void search_clear_button(){
+    MainWindow w(true);w.addProject(example());w.show();QApplication::processEvents();
+    command(w,"help.command_palette")->trigger();QApplication::processEvents();
+    auto* palette=w.findChild<QWidget*>("commandPalette");
+    auto* search=palette?palette->findChild<QLineEdit*>("commandPaletteSearch"):nullptr;
+    auto* list=palette?palette->findChild<QListWidget*>("commandPaletteList"):nullptr;
+    check(search&&list,"palette controls missing");
+    const int all=list->count();
+    check_clear_button(search,"palette search missing");
+    check(list->count()==all,"clearing the palette did not restore every row");
+    auto* dialog=new ui::KeyboardShortcutDialog(&w,registry(w),[](const auto&,QString*){return true;});
+    dialog->show();QApplication::processEvents();
+    check_clear_button(dialog->findChild<QLineEdit*>("shortcutSearch"),"shortcut search missing");
+    delete dialog;
 }
 }
 double luminance(const QColor& color){const auto part=[](int value){const double v=value/255.;return v<=.03928?v/12.92:std::pow((v+.055)/1.055,2.4);};return .2126*part(color.red())+.7152*part(color.green())+.0722*part(color.blue());}
@@ -186,4 +214,4 @@ void layer_depth_history(){
     registry(w).refresh();command(w,"edit.undo")->trigger();
     check(p.history.undoCount()==1&&p.history.canRedo()&&p.document->layers[0].deep==samples,"undo must restore the large HDR pixels");
 }
-int main(int argc,char**argv){QApplication app(argc,argv);app.setFont(QFont("Segoe UI",10));try{check(argc==2,"one test name required");const std::string name=argv[1];if(name=="about_version")about_version();else if(name=="about_restores_commands")about_restores_commands();else if(name=="about_opaque_surface")about_opaque_surface();else if(name=="palette_contrast")palette_contrast();else if(name=="registered_actions")registered_actions();else if(name=="pending_gradient_undo")pending_gradient_undo();else if(name=="blocked_layers")blocked_layers();else if(name=="import_busy")import_busy();else if(name=="blank_hidden_transform")blank_hidden_transform();else if(name=="text_focus")text_focus();else if(name=="transform_draft")transform_draft();else if(name=="command_palette")command_palette();else if(name=="layer_depth")layer_depth();else if(name=="layer_depth_history")layer_depth_history();else throw std::runtime_error("unknown case");std::cout<<"PASS "<<name<<'\n';return 0;}catch(const std::exception&error){std::cerr<<"FAIL "<<error.what()<<'\n';return 1;}}
+int main(int argc,char**argv){QApplication app(argc,argv);app.setFont(QFont("Segoe UI",10));try{check(argc==2,"one test name required");const std::string name=argv[1];if(name=="about_version")about_version();else if(name=="about_restores_commands")about_restores_commands();else if(name=="about_opaque_surface")about_opaque_surface();else if(name=="search_clear_button")search_clear_button();else if(name=="palette_contrast")palette_contrast();else if(name=="registered_actions")registered_actions();else if(name=="pending_gradient_undo")pending_gradient_undo();else if(name=="blocked_layers")blocked_layers();else if(name=="import_busy")import_busy();else if(name=="blank_hidden_transform")blank_hidden_transform();else if(name=="text_focus")text_focus();else if(name=="transform_draft")transform_draft();else if(name=="command_palette")command_palette();else if(name=="layer_depth")layer_depth();else if(name=="layer_depth_history")layer_depth_history();else throw std::runtime_error("unknown case");std::cout<<"PASS "<<name<<'\n';return 0;}catch(const std::exception&error){std::cerr<<"FAIL "<<error.what()<<'\n';return 1;}}
