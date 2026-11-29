@@ -139,6 +139,15 @@ void shortcut_conflicts(){
     check(f.registry.shortcuts()==before&&move->shortcuts()==keys({"V"})&&redo->shortcuts()==keys({"Ctrl+Shift+Z","Ctrl+Y"}),"conflict leaves actions unchanged");
     for(auto* key:{"Delete","Backspace","Ctrl+Backspace","Alt+Backspace","Ctrl+Delete","Alt+Delete","Shift+Backspace"})check(!shortcutProblem(QKeySequence(key)).isEmpty(),"canvas Delete/Backspace gestures are reserved");
     check(shortcutProblem(QKeySequence("Shift+Delete")).isEmpty(),"Content-Aware Fill keeps its shipped Shift+Delete");
+    // French and Belgian AZERTY: plain , ; . ? are canvas keys, while Ctrl+; and Ctrl+, stay assignable.
+    qApp->setProperty("bracketKeysNeedAltGr",true);
+    try{
+        for(auto* key:{",",";",".","?"})check(!shortcutProblem(QKeySequence(key)).isEmpty(),"AZERTY punctuation is reserved for the canvas");
+        check(shortcutProblem(QKeySequence("Ctrl+;")).isEmpty()&&shortcutProblem(QKeySequence("Ctrl+,")).isEmpty(),"AZERTY layer shortcuts stay assignable");
+        qApp->setProperty("bracketKeysNeedAltGr",false);
+        check(shortcutProblem(QKeySequence(",")).isEmpty()&&shortcutProblem(QKeySequence(";")).isEmpty(),"other layouts leave comma and semicolon assignable");
+    }catch(...){qApp->setProperty("bracketKeysNeedAltGr",QVariant());throw;}
+    qApp->setProperty("bracketKeysNeedAltGr",QVariant());
     check(!f.registry.applyShortcuts({{"layer.new",keys({"Ctrl+Backspace"})}},&error)&&error.contains("reserved")&&f.registry.shortcuts()["layer.new"]==keys({"Ctrl+Shift+N"}),"Ctrl+Backspace fill gesture cannot be taken");
     check(f.registry.applyShortcuts({{"tool.move",keys({"Ctrl+Y"})},{"edit.redo",keys({"Ctrl+Shift+Z"})}}),"moving a key resolves the conflict");
 }

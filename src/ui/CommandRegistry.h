@@ -68,6 +68,11 @@ const CommandSpec* commandSpec(const QString& menu,const QString& label);
 const CommandSpec* commandSpecById(const QString& id);
 std::vector<CommandListItem> filterCommands(const std::vector<CommandListItem>&,const QString& query);
 bool isTextEditingWidget(QWidget*);
+// True on layouts that type [ and ] only with AltGr but , and ; directly (French and Belgian AZERTY). The comma and
+// semicolon keys then take the place of the bracket keys, for layer order and brush size.
+bool bracketKeysNeedAltGr();
+// The bracket or brace key that a brush size or hardness press stands for, or -1 when the key does not resize the brush.
+int brushSizeKey(const QKeyEvent&);
 bool reservesTextShortcut(const QKeyEvent&);
 
 // Shortcut preferences are application settings keyed by stable command id.

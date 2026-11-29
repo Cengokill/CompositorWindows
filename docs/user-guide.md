@@ -156,16 +156,21 @@ Shortcuts apply to the editor when a text field or dialog is not using the keys.
 | Gradient / Shape / Crop | G / U / C |
 | Eyedropper / Zoom | I / Z |
 | Temporary pan | Hold Space and drag |
+| Raise / lower layer | Ctrl+] / Ctrl+[ (French and Belgian AZERTY: Ctrl+; / Ctrl+,) |
+| Smaller / larger brush | [ / ] (French and Belgian AZERTY: , / ;) |
+| Softer / harder brush | Shift+[ / Shift+] (French and Belgian AZERTY: Shift with the , / ; keys) |
 | Foreground/background swap / defaults | X / D |
 | Last Filter | Ctrl+Alt+F |
 | Command Palette | Ctrl+Shift+P |
 | Cancel a pending gesture | Escape |
 
+The layer shortcuts use the keyboard layout that is active when Compositor starts; after a layout change, they apply from the next launch. The brush keys follow the active layout at once.
+
 Help → Command Palette… opens the same search. It lists currently bound commands and tools. Arrow keys move the highlight, and Enter runs the selected command.
 
 ![Command palette in the Windows editor, filtered to flip, with Flip V selected from the keyboard](images/command-palette.png)
 
-To change a shortcut, choose **Help > Keyboard Shortcuts**. Select a command, then press a key combination in **Shortcut**, or in **Alternate** for a second binding such as Redo's Ctrl+Y. **Clear** removes the command's shortcuts. A key assigned to two commands is listed below the table, and **Save** stays unavailable until you change or clear one of them. Escape, Tab, Enter, Space, the digits, the bracket keys, the arrow keys, and Delete and Backspace (alone or with Alt, Ctrl, or Shift, except Content-Aware Fill's Shift+Delete) stay reserved for canvas editing. **Save** applies the shortcuts and keeps them for later sessions; **Cancel** discards your changes. **Restore Defaults** returns every command to its original shortcuts; then choose **Save**. Text fields keep their usual typing and editing keys, and changing shortcuts does not affect project files or undo history.
+To change a shortcut, choose **Help > Keyboard Shortcuts**. Select a command, then press a key combination in **Shortcut**, or in **Alternate** for a second binding such as Redo's Ctrl+Y. **Clear** removes the command's shortcuts. A key assigned to two commands is listed below the table, and **Save** stays unavailable until you change or clear one of them. Escape, Tab, Enter, Space, the digits, the bracket keys (on French and Belgian AZERTY, also the comma and semicolon keys without Ctrl or Alt), the arrow keys, and Delete and Backspace (alone or with Alt, Ctrl, or Shift, except Content-Aware Fill's Shift+Delete) stay reserved for canvas editing. **Save** applies the shortcuts and keeps them for later sessions; **Cancel** discards your changes. **Restore Defaults** returns every command to its original shortcuts; then choose **Save**. Text fields keep their usual typing and editing keys, and changing shortcuts does not affect project files or undo history.
 
 Menu items show additional shortcuts and current availability. Updates are manual: install the next MSI, or extract the next portable download into a separate folder. Keep projects outside the application folder and back up each complete `.comp` directory. Compositor does not download or install updates itself. About 10 seconds after startup dialogs finish, it asks GitHub for the latest stable CompositorWindows release (any `vX.Y.Z` release not marked draft or prerelease), even if it checked earlier that day. While it stays open, it checks periodically after at least 24 hours have passed since the last check. Nothing about your projects is sent. When a newer version exists, a notice offers **Download…** (opens the release page in your browser), **Skip This Version** or **Later**. Your open projects are not touched. Network errors are silent; a new launch retries, and periodic checks remain spaced by at least 24 hours. Turn the check off with **Check for new stable releases automatically** in **Help > Check for Updates…**, where **Check for New Release** also runs it on demand. The notice only points to the GitHub release page: Compositor does not verify the downloaded package, which is unsigned.
 
