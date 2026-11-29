@@ -240,9 +240,8 @@ void MainWindow::keyPressEvent(QKeyEvent*e){
     const bool brushTool=tool_==Tool::Brush||tool_==Tool::Eraser||tool_==Tool::SpotHealing||tool_==Tool::CloneStamp||tool_==Tool::Blur;
     if(brushTool&&!stroke_&&!retouch_&&(e->modifiers()==Qt::NoModifier||e->modifiers()==Qt::ShiftModifier)){
         double*radius=&brushSettings_.radius,*hardness=&brushSettings_.hardness;if(tool_==Tool::CloneStamp){radius=&cloneSettings_.radius;hardness=&cloneSettings_.hardness;}else if(tool_==Tool::Blur){radius=&blurSettings_.radius;hardness=&blurSettings_.hardness;}
-        int key=e->key();
-        if(ui::bracketKeysNeedAltGr()){const bool shifted=e->modifiers()==Qt::ShiftModifier;if(key==(shifted?Qt::Key_Question:Qt::Key_Comma))key=shifted?Qt::Key_BraceLeft:Qt::Key_BracketLeft;else if(key==(shifted?Qt::Key_Period:Qt::Key_Semicolon))key=shifted?Qt::Key_BraceRight:Qt::Key_BracketRight;}
-        if(key==Qt::Key_BracketLeft||key==Qt::Key_BracketRight||key==Qt::Key_BraceLeft||key==Qt::Key_BraceRight){bool up=key==Qt::Key_BracketRight||key==Qt::Key_BraceRight;if(e->modifiers()==Qt::ShiftModifier||key==Qt::Key_BraceLeft||key==Qt::Key_BraceRight){double quarter=*hardness*4;*hardness=std::clamp(up?std::floor(quarter+.001)+1:std::ceil(quarter-.001)-1,0.,4.)/4;}else{double diameter=*radius*2;*radius=std::clamp(up?std::max(diameter+1,std::round(diameter*1.2)):std::min(diameter-1,std::round(diameter/1.2)),1.,2000.)/2;}refresh(false,false);return;}
+        const int key=ui::brushSizeKey(*e);
+        if(key!=-1){bool up=key==Qt::Key_BracketRight||key==Qt::Key_BraceRight;if(e->modifiers()==Qt::ShiftModifier||key==Qt::Key_BraceLeft||key==Qt::Key_BraceRight){double quarter=*hardness*4;*hardness=std::clamp(up?std::floor(quarter+.001)+1:std::ceil(quarter-.001)-1,0.,4.)/4;}else{double diameter=*radius*2;*radius=std::clamp(up?std::max(diameter+1,std::round(diameter*1.2)):std::min(diameter-1,std::round(diameter/1.2)),1.,2000.)/2;}refresh(false,false);return;}
     }
     const bool selectionTool=tool_==Tool::Marquee||tool_==Tool::Lasso||tool_==Tool::Polygon||tool_==Tool::Wand;
     const int typedDigit=ui::plainDigit(e);

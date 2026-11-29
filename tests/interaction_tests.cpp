@@ -395,6 +395,31 @@ test("azerty_comma_semicolon_replace_the_bracket_keys",[]{
  try{run(false);run(true);}catch(...){qApp->setProperty("bracketKeysNeedAltGr",QVariant());throw;}
  qApp->setProperty("bracketKeysNeedAltGr",QVariant());
 });
+test("brush_size_keys_reach_window_after_layers_focus",[]{
+ // A layer click leaves focus in the Layers tree, whose type-ahead search would take ; , and [ before the window resizes the brush.
+ qApp->setProperty("bracketKeysNeedAltGr",true);
+ try{
+  MainWindow w(true);Document d=example();Layer top=d.layers.front();top.id=newId();top.name="Top";d.layers.push_back(top);
+  w.addProject(d);w.show();w.activateWindow();QTest::qWaitForWindowActive(&w);
+  auto*tree=named<QTreeWidget>(w,"layersTree");auto*row=tree->topLevelItem(0);require(row,"Missing layer row");
+  QToolButton*brush=nullptr;for(auto*button:w.findChildren<QToolButton*>())if(button->defaultAction()&&button->defaultAction()->text()=="Brush (B)")brush=button;
+  require(brush,"Missing Brush tool button");
+  QTest::mouseClick(brush,Qt::LeftButton);QTest::qWait(10);
+  QTest::mouseClick(tree->viewport(),Qt::LeftButton,{},tree->visualItemRect(row).center());QTest::qWait(10);
+  require(QApplication::focusWidget()==tree,"Layer click did not focus the Layers list");
+  QDoubleSpinBox*size=nullptr;for(auto*box:w.findChildren<QDoubleSpinBox*>())if(box->accessibleName()=="Brush diameter")size=box;
+  require(size,"Missing brush diameter field");const double start=size->value();
+  QTest::keyClick(tree,Qt::Key_Semicolon);
+  require(size->value()>start,"Semicolon did not enlarge the brush from the Layers list");
+  const double enlarged=size->value();
+  QTest::keyClick(tree,Qt::Key_Comma);
+  require(size->value()<enlarged,"Comma did not shrink the brush from the Layers list");
+  const double shrunk=size->value();
+  QTest::keyClick(tree,Qt::Key_BracketLeft);
+  require(size->value()<shrunk,"Left bracket did not shrink the brush from the Layers list");
+ }catch(...){qApp->setProperty("bracketKeysNeedAltGr",QVariant());throw;}
+ qApp->setProperty("bracketKeysNeedAltGr",QVariant());
+});
 test("selection_digits_from_azerty_row_and_keypad",[]{
  MainWindow w(true);Document d=example();auto&p=w.addProject(d);action(w,"Marquee (M)");
  auto press=[&](int key,Qt::KeyboardModifiers modifiers,quint32 scan,const QString&text){QKeyEvent event(QEvent::KeyPress,key,modifiers,scan,0,0,text);QApplication::sendEvent(&w,&event);};

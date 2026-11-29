@@ -282,6 +282,11 @@ bool bracketKeysNeedAltGr(){
     const auto needs=[layout](wchar_t character,int modifiers){const auto key=VkKeyScanExW(character,layout);return key!=-1&&HIBYTE(key)==modifiers;};
     return needs(L'[',6)&&needs(L']',6)&&needs(L',',0)&&needs(L';',0);
 }
+int brushSizeKey(const QKeyEvent&e){
+    int key=e.key();
+    if(bracketKeysNeedAltGr()){const bool shifted=e.modifiers()==Qt::ShiftModifier;if(key==(shifted?Qt::Key_Question:Qt::Key_Comma))key=shifted?Qt::Key_BraceLeft:Qt::Key_BracketLeft;else if(key==(shifted?Qt::Key_Period:Qt::Key_Semicolon))key=shifted?Qt::Key_BraceRight:Qt::Key_BracketRight;}
+    return key==Qt::Key_BracketLeft||key==Qt::Key_BracketRight||key==Qt::Key_BraceLeft||key==Qt::Key_BraceRight?key:-1;
+}
 bool reservesTextShortcut(const QKeyEvent&e){
     const auto key=e.key();const auto mods=e.modifiers();
     if(key==Qt::Key_Delete||key==Qt::Key_Backspace||key==Qt::Key_Left||key==Qt::Key_Right||key==Qt::Key_Up||key==Qt::Key_Down||key==Qt::Key_Home||key==Qt::Key_End||key==Qt::Key_Return||key==Qt::Key_Enter)return true;
