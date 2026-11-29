@@ -38,6 +38,8 @@ namespace t = layer_panel;
 constexpr int glassPopupRadius = 18;
 constexpr int glassTooltipRadius = 10;
 constexpr int glassRowFadeMs = 220;
+constexpr int glassRowFadeOutMs = 300;
+constexpr int glassRowFrameMs = 15;
 constexpr int glassBlurReduction = 5;
 // The brightest backdrop the glass tint alone keeps dark enough for light text; the rest is veiled down to it.
 constexpr int glassBackdropLimit = 95;
@@ -476,38 +478,67 @@ LayerTree::LayerTree(QWidget* parent) : QTreeWidget(parent) {
     fade_.setEndValue(1.0);
     fade_.setDuration(glassRowFadeMs);
     fade_.setEasingCurve(QEasingCurve::OutCubic);
-    connect(&fade_, &QVariantAnimation::valueChanged, this, [this] { if (hover_) updateRow(*hover_); });
+    connect(&fade_, &QVariantAnimation::valueChanged, this, [this] { viewport()->update(); });
+    trailTimer_.setInterval(glassRowFrameMs);
+    connect(&trailTimer_, &QTimer::timeout, this, [this] {
+        trails_.removeIf([](const auto& trail) { return trail.value().remaining() <= 0; });
+        if (trails_.isEmpty()) trailTimer_.stop();
+        viewport()->update();
+    });
 }
-void LayerTree::clearHover() { setHover({}); }
-void LayerTree::updateRow(const QPoint& point) {
-    const QRect row = visualRect(indexAt(point));
-    if (!row.isEmpty()) viewport()->update(0, row.y(), viewport()->width(), row.height());
+qreal LayerTree::Trail::remaining() const {
+    return strength * std::max(0.0, 1.0 - qreal(left.elapsed()) / glassRowFadeOutMs);
+}
+void LayerTree::clearHover() {
+    if (!hover_ && hoverRow_.isEmpty() && trails_.isEmpty()) return;
+    hover_.reset();
+    hoverRow_.clear();
+    hoverIndex_ = QPersistentModelIndex();
+    trails_.clear();
+    fade_.stop();
+    trailTimer_.stop();
+    viewport()->update();
 }
 void LayerTree::setHover(std::optional<QPoint> point) {
-    if (hover_ == point) return;
-    const auto rowAt = [this](const std::optional<QPoint>& at) { return at ? indexAt(*at).siblingAtColumn(0) : QModelIndex(); };
-    const bool entered = rowAt(hover_) != rowAt(point);
-    // Only the row the pointer leaves and the one it reaches change.
-    if (hover_) updateRow(*hover_);
-    hover_ = point;
-    if (!hover_) fade_.stop();
-    else if (entered) {
+    const QModelIndex index = point ? indexAt(*point).siblingAtColumn(0) : QModelIndex();
+    const QString row = index.isValid() ? index.data(Qt::UserRole).toString() : QString();
+    if (hover_ == point && hoverRow_ == row) return;
+    if (hoverRow_ != row) {
+        if (!hoverRow_.isEmpty()) {
+            // A selected row may still be fading in: it fades out from where it got to.
+            const bool selected = hoverIndex_.isValid() && selectionModel()->isSelected(hoverIndex_);
+            Trail trail{light_, selected ? fade_.currentValue().toReal() : 1.0, {}};
+            trail.left.start();
+            trails_.insert(hoverRow_, trail);
+            trailTimer_.start();
+        }
         fade_.stop();
-        fade_.start();
+        if (!row.isEmpty()) {
+            // A row reached again before it faded away brightens from what is left of it.
+            const auto trail = trails_.constFind(row);
+            fade_.setStartValue(trail == trails_.constEnd() ? 0.0 : trail->remaining());
+            trails_.remove(row);
+            fade_.start();
+        }
+        hoverRow_ = row;
     }
-    if (hover_) updateRow(*hover_);
+    hover_ = point;
+    hoverIndex_ = index;
+    if (index.isValid()) light_ = QPointF(point->x(), point->y() - visualRect(index).y());
+    viewport()->update();
 }
 bool LayerTree::viewportEvent(QEvent* event) {
     if (event->type() == QEvent::MouseMove) setHover(static_cast<QMouseEvent*>(event)->position().toPoint());
-    else if (event->type() == QEvent::Leave) clearHover();
+    else if (event->type() == QEvent::Leave) setHover({});
     return QTreeWidget::viewportEvent(event);
 }
 void LayerTree::scrollContentsBy(int dx, int dy) {
     QTreeWidget::scrollContentsBy(dx, dy);
-    // Scrolled pixels would carry the highlight away from the pointer.
+    // Another row may now be under the pointer. Scrolled pixels would carry the highlight away from it.
+    setHover(hover_);
     viewport()->update();
 }
-void LayerTree::paintHover(QPainter& painter, const QRectF& band, qreal strength) const {
+void LayerTree::paintHover(QPainter& painter, const QRectF& band, const QPointF& light, qreal strength) const {
     painter.save();
     painter.setOpacity(strength);
     painter.fillRect(band, QColor(255, 255, 255, 14));
@@ -515,7 +546,7 @@ void LayerTree::paintHover(QPainter& painter, const QRectF& band, qreal strength
     sheen.setColorAt(0, QColor(255, 255, 255, 36));
     sheen.setColorAt(0.55, QColor(255, 255, 255, 0));
     painter.fillRect(band, sheen);
-    QRadialGradient glow(*hover_, band.height() * 1.8);
+    QRadialGradient glow(light, band.height() * 1.8);
     glow.setColorAt(0, QColor(255, 255, 255, 34));
     glow.setColorAt(1, QColor(255, 255, 255, 0));
     painter.fillRect(band, glow);
@@ -527,12 +558,24 @@ void LayerTree::paintHover(QPainter& painter, const QRectF& band, qreal strength
 void LayerTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {
     const int y = option.rect.y(), height = option.rect.height();
     const bool hovered = hover_ && isEnabled() && hover_->y() >= y && hover_->y() < y + height;
-    const bool selected = hovered && selectionModel()->isSelected(index);
+    const bool selected = selectionModel()->isSelected(index);
     const QRectF band(0, y, viewport()->width(), height);
-    if (hovered && !selected) paintHover(*painter, band, 1);
+    QPointF light;
+    qreal strength = 0;
+    if (hovered) {
+        light = *hover_;
+        strength = selected ? fade_.currentValue().toReal() : 1;
+    } else if (!trails_.isEmpty()) {
+        const auto trail = trails_.constFind(index.siblingAtColumn(0).data(Qt::UserRole).toString());
+        if (trail != trails_.constEnd()) {
+            light = QPointF(trail->light.x(), y + trail->light.y());
+            strength = trail->remaining();
+        }
+    }
+    if (strength > 0 && !selected) paintHover(*painter, band, light, strength);
     QTreeWidget::drawRow(painter, option, index);
     // A selected row's cells fill it, so its glass goes over them.
-    if (selected) paintHover(*painter, band, fade_.currentValue().toReal());
+    if (strength > 0 && selected) paintHover(*painter, band, light, strength);
 }
 
 void makeGlassMenu(QMenu* menu) {
