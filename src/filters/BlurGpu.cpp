@@ -64,18 +64,24 @@ struct Device {
     ComPtr<ID3D11ComputeShader> motion,gaussianRows,gaussianColumns;
     ComPtr<ID3D11Buffer> params;ComPtr<ID3D11Query> done;
 };
-// A device-level failure (lost device, allocation): the call falls back to the CPU kernel.
+// Out of video memory: the call falls back to the CPU kernel and the device is kept.
+struct OutOfMemory {};
+// A lost or removed device: the call falls back to the CPU kernel and the device is created again.
 struct DeviceFailure {};
-void ok(HRESULT hr){if(FAILED(hr))throw DeviceFailure{};}
+void ok(HRESULT hr){if(hr==E_OUTOFMEMORY)throw OutOfMemory{};if(FAILED(hr))throw DeviceFailure{};}
 // The immediate context is single-threaded; the mutex also guards creation.
 std::mutex mutex;
 std::unique_ptr<Device> current;
 bool unavailable=false;
 
 ComPtr<ID3D11ComputeShader> compile(ID3D11Device* device,const char* entry){
-    ComPtr<ID3DBlob> code;ComPtr<ID3D11ComputeShader> shader;
-    if(FAILED(D3DCompile(shaderSource,std::strlen(shaderSource),"BlurGpu",nullptr,nullptr,entry,"cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,nullptr))
-       ||FAILED(device->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&shader)))return nullptr;
+    ComPtr<ID3DBlob> code,errors;ComPtr<ID3D11ComputeShader> shader;
+    if(FAILED(D3DCompile(shaderSource,std::strlen(shaderSource),"BlurGpu",nullptr,nullptr,entry,"cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,&errors))){
+        // The compiler's message goes to the debugger; the GPU path then stays off for this session.
+        if(errors)OutputDebugStringA(static_cast<const char*>(errors->GetBufferPointer()));
+        return nullptr;
+    }
+    if(FAILED(device->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&shader)))return nullptr;
     return shader;
 }
 std::unique_ptr<Device> create(){
@@ -193,6 +199,7 @@ template<class Run> std::optional<std::vector<std::uint8_t>> onGpu(int width,int
     if(!lock.owns_lock()||unavailable)return std::nullopt;
     if(!current){current=create();if(!current){unavailable=true;return std::nullopt;}}
     try{return run(*current);}
+    catch(const OutOfMemory&){return std::nullopt;}
     // A lost or failed device is created again on the next call.
     catch(const DeviceFailure&){current.reset();return std::nullopt;}
 }

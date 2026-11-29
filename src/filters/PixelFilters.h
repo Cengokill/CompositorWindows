@@ -70,6 +70,9 @@ struct PixelRect {int x{},y{},width{},height{};bool operator==(const PixelRect&)
 // Layer pixel sides that sit on the canvas edge. Blurs carry those edge pixels
 // onward instead of fading into a transparent exterior.
 struct LayerSides {bool left{},right{},top{},bottom{};};
+// The cells of a Motion Blur with this Gaussian sigma along the line (in pixels) and angle (degrees). See BlurGpu.h.
+struct MotionCell;
+std::vector<MotionCell> motionCells(double sigma,double angle);
 // Selection coverage is already mapped to original source pixels. Origin permits
 // a selection to extend outside the original grid for Content-Aware Fill.
 struct SourceSelection {std::shared_ptr<const GrayRaster> coverage;int originX{},originY{};};

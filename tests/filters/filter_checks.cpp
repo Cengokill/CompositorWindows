@@ -360,14 +360,16 @@ void testMotionMatchesTapReference(){
             for(std::size_t c=0;c<4;++c)require(std::abs(g[c]-expected[c])<=1.,"motion cells differ from the per-tap reference");}
     }
 }
+// Set when a GPU comparison found no usable hardware GPU; main reports it as a skip instead of a silent pass.
+bool gpuSkipped=false;
 void testMotionGpuMatchesCpu(){
-    // The GPU rounds the same sums as the CPU kernel. Without a usable GPU it declines and the CPU kernel runs.
+    // The GPU rounds the same sums as the CPU kernel. Without a usable GPU it declines and the comparison is skipped.
     auto source=motionTestImage(203,117);const auto rgba=source->rgba();
     for(const double angle:{0.,37.})for(const LayerSides sides:{LayerSides{},LayerSides{true,false,true,false},LayerSides{true,true,true,true}}){
         Settings s;s.distance=40;s.angle=angle;const auto cpu=runPixels(Kind::MotionBlur,*source,s,1,0,nullptr,{},sides)->rgba();
         const auto cells=motionCells(40/std::sqrt(12.),angle);
         const auto gpu=motionBlurGpu(rgba,source->width,source->height,cells,{sides.left,sides.right,sides.top,sides.bottom},{});
-        if(!gpu){std::cout<<"GPU Motion Blur unavailable: CPU kernel only\n";return;}
+        if(!gpu){gpuSkipped=true;return;}
         for(std::size_t i=0;i<cpu.size();++i)require(std::abs(int(cpu[i])-int((*gpu)[i]))<=1,"GPU motion blur differs from the CPU kernel");
         fails([&]{motionBlurGpu(rgba,source->width,source->height,cells,{},[]{return true;});},"GPU motion blur ignored cancellation");
     }
@@ -402,6 +404,29 @@ void testGaussianMatchesReference(){
         }
     }
 }
+// The same definition as gaussianReference, on stored 16-bit deep samples, in double precision.
+std::vector<std::array<double,4>> gaussianDeepReference(const DeepImage& source,double sigma,LayerSides sides){
+    const auto taps=gaussianTaps(sigma);const int r=int(taps.size()/2),w=source.width,h=source.height;
+    auto at=[](int p,int n,bool low,bool high){return p<0?(low?0:-1):p>=n?(high?n-1:-1):p;};
+    std::vector<std::array<double,4>> rows(std::size_t(w)*h),out(std::size_t(w)*h);
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x)for(int k=-r;k<=r;++k){const int xx=at(x+k,w,sides.left,sides.right);if(xx<0)continue;const auto p=source.pixel(xx,y);
+        for(std::size_t c=0;c<4;++c)rows[std::size_t(y)*w+x][c]+=taps[std::size_t(k+r)]*double(p[c]);}
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x)for(int k=-r;k<=r;++k){const int yy=at(y+k,h,sides.top,sides.bottom);if(yy<0)continue;
+        for(std::size_t c=0;c<4;++c)out[std::size_t(y)*w+x][c]+=taps[std::size_t(k+r)]*rows[std::size_t(yy)*w+x][c];}
+    return out;
+}
+void testGaussianDeepMatchesReference(){
+    // The 16-bit path sums in float; its output must stay within two 16-bit levels of the double-precision definition.
+    auto deep=makeDeep(61,37,DeepImage::Format::Unorm16);
+    for(int y=0;y<37;++y)for(int x=0;x<61;++x){std::array<float,4> v{};for(int c=0;c<4;++c)v[c]=float((x*131+y*71+c*977)%65536)/65535.f;deep->setPixel(x,y,v);}
+    const LayerSides sides{true,true,true,true};
+    const auto expected=gaussianDeepReference(*deep,6,sides);
+    auto q=request(Kind::GaussianBlur,rasterFromDeep(*deep));q.deepSource=deep;q.settings.radius=6;
+    q.canvasWidth=61;q.canvasHeight=37;q.transform={0,0,61,37};
+    const auto result=apply(q);require(result.deep&&result.deep->format==DeepImage::Format::Unorm16,"deep gaussian keeps 16-bit storage");
+    for(int y=0;y<37;++y)for(int x=0;x<61;++x){const auto got=result.deep->pixel(x,y);
+        for(std::size_t c=0;c<4;++c)require(std::abs(double(got[c])*65535-expected[std::size_t(y)*61+x][c]*65535)<=2.,"deep gaussian differs from its definition");}
+}
 void testGaussianGpuMatchesCpu(){
     // The GPU rounds the same sums as the CPU kernel. Without a usable GPU it declines and the CPU kernel runs.
     auto source=motionTestImage(203,117);const auto rgba=source->rgba();
@@ -411,7 +436,7 @@ void testGaussianGpuMatchesCpu(){
         const auto cpu=runPixels(Kind::GaussianBlur,*source,s,1,0,nullptr,limits,sides)->rgba();
         const BlurRegion kept=region?BlurRegion{31,17,150,96}:BlurRegion{0,0,source->width,source->height};
         const auto gpu=gaussianBlurGpu(rgba,source->width,source->height,weights,kept,{sides.left,sides.right,sides.top,sides.bottom},{});
-        if(!gpu){std::cout<<"GPU Gaussian Blur unavailable: CPU kernel only\n";return;}
+        if(!gpu){gpuSkipped=true;return;}
         for(std::size_t i=0;i<cpu.size();++i)require(std::abs(int(cpu[i])-int((*gpu)[i]))<=1,"GPU gaussian blur differs from the CPU kernel");
         fails([&]{gaussianBlurGpu(rgba,source->width,source->height,weights,kept,{},[]{return true;});},"GPU gaussian blur ignored cancellation");
     }
@@ -731,5 +756,5 @@ int benchmarkCameraRaw() {
     return 0;
 }
 }
-int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-reduce-noise")return benchmarkReduceNoise();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testReduceNoise();testLensEffects();testDither();testMotion();testMotionMatchesTapReference();testMotionGpuMatchesCpu();testGaussianMatchesReference();testGaussianGpuMatchesCpu();testMotionCancelsInsideRows();testMotionRetainedMargin();testMotionWorkingTail();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
+int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-reduce-noise")return benchmarkReduceNoise();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testReduceNoise();testLensEffects();testDither();testMotion();testMotionMatchesTapReference();testMotionGpuMatchesCpu();testGaussianMatchesReference();testGaussianDeepMatchesReference();testGaussianGpuMatchesCpu();testMotionCancelsInsideRows();testMotionRetainedMargin();testMotionWorkingTail();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();if(gpuSkipped)std::cout<<"SKIP GPU parity: no usable hardware GPU\n";std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
 

@@ -13,8 +13,6 @@ namespace compositor::filters {
 // One term of a Motion Blur kernel: the source pixel at (x+dx, y+dy) times weight. The bilinear
 // taps along the motion line are merged into these integer offsets, which every pixel shares.
 struct MotionCell {std::int32_t dx{},dy{};float weight{},unused{};};
-// The cells of a Motion Blur with this Gaussian sigma along the line (in pixels) and angle (degrees).
-std::vector<MotionCell> motionCells(double sigma,double angle);
 std::optional<std::vector<std::uint8_t>> motionBlurGpu(const std::vector<std::uint8_t>& rgba,int width,int height,
     const std::vector<MotionCell>& cells,const std::array<bool,4>& clampSides,const std::function<bool()>& cancelled);
 // Output pixels kept by a Gaussian Blur: columns [left, right) and rows [top, bottom). Others are zero.
