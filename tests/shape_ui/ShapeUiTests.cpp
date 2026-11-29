@@ -23,6 +23,8 @@
 #include <QKeyEvent>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolTip>
+#include <QTreeWidget>
 #include <QWidgetAction>
 #include <cmath>
 #include <iostream>
@@ -630,4 +632,54 @@ void glass_darkens_bright_backdrops(){
     backdrop.fill(QColor(30,30,30));for(int y=0;y<16;++y)for(int x=0;x<16;++x)backdrop.setPixelColor(x,y,Qt::white);
     REQUIRE(ui::glassVeilOpacity(backdrop)>0.5);
 }
-int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"scrub_double_click_reset",scrub_double_click_reset},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"layer_footer_menu_buttons_follow_editability",layer_footer_menu_buttons_follow_editability},{"layer_footer_menus_match_menu_commands",layer_footer_menus_match_menu_commands},{"layer_footer_menus_open_upward",layer_footer_menus_open_upward},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}
+// The tooltip window currently on screen, which Qt creates and reuses itself.
+QWidget* visibleTip(){for(auto* widget:QApplication::topLevelWidgets())if(widget->inherits("QTipLabel")&&widget->isVisible())return widget;return nullptr;}
+// Every tooltip is a rounded Liquid Glass panel that casts no rectangular shadow, lets clicks through and opens without
+// the fade or roll, which would show an opaque snapshot. Qt moves the same window to the next tooltip.
+void tooltips_are_glass(){
+    QApplication::setEffectEnabled(Qt::UI_General,true);QApplication::setEffectEnabled(Qt::UI_AnimateTooltip,true);QApplication::setEffectEnabled(Qt::UI_FadeTooltip,true);
+    MainWindow w(true);w.addProject(fixture());w.resize(1600,900);w.show();QApplication::processEvents();
+    REQUIRE(!QApplication::isEffectEnabled(Qt::UI_AnimateTooltip)&&!QApplication::isEffectEnabled(Qt::UI_FadeTooltip));
+    auto* button=w.findChild<QToolButton*>("layerAddButton");REQUIRE(button);
+    for(const auto& [offset,text]:{std::pair{200,"Move (V)"},{420,"New blank layer (Ctrl+Shift+N)"}}){
+        QToolTip::showText(w.mapToGlobal(QPoint(offset,offset)),text,button);QApplication::processEvents();QTest::qWait(30);
+        auto* tip=visibleTip();REQUIRE(tip&&QToolTip::text()==text);
+        REQUIRE(tip->windowFlags().testFlag(Qt::NoDropShadowWindowHint)&&tip->windowFlags().testFlag(Qt::WindowTransparentForInput));
+        REQUIRE(glass(tip));
+        const QImage panel=tip->grab().toImage();const double scale=panel.devicePixelRatio();
+        const auto middle=[&](int y){return qGray(panel.pixel(int(tip->width()/2*scale),int(y*scale)));};
+        // The glass is lit from its top edge, unlike a flat panel.
+        REQUIRE(middle(2)>middle(tip->height()-3));
+        int lightest=0;
+        for(int y=0;y<panel.height();++y)for(int x=int(8*scale);x<panel.width()-int(8*scale);++x)lightest=std::max(lightest,qGray(panel.pixel(x,y)));
+        REQUIRE(lightest>180);
+    }
+    QToolTip::hideText();
+}
+// Hovering an unselected layer row lays a translucent glass capsule under its content, lit from the top. Selected rows
+// keep their own fill, and the highlight leaves with the pointer. Hovering edits nothing.
+void layer_row_hover_is_glass(){
+    MainWindow w(true);const auto original=fixture();auto& p=w.addProject(original);w.resize(1600,900);w.show();QApplication::processEvents();
+    auto* tree=w.findChild<QTreeWidget*>("layersTree");REQUIRE(tree&&tree->topLevelItemCount()==3);
+    auto* view=tree->viewport();
+    const auto row=[&](const char* id){for(int i=0;i<tree->topLevelItemCount();++i)if(auto* item=tree->topLevelItem(i);item->data(0,Qt::UserRole).toString()==id){const QRect r=tree->visualItemRect(item);return QRect(0,r.y(),view->width(),r.height());}throw std::runtime_error("layer row missing");};
+    const auto shot=[&]{QApplication::processEvents();return view->grab().toImage();};
+    const auto part=[](const QImage& image,const QRect& r){const double scale=image.devicePixelRatio();return image.copy(QRect(int(r.x()*scale),int(r.y()*scale),int(r.width()*scale),int(r.height()*scale)));};
+    const auto hover=[&](const QPoint& at){QMouseEvent event(QEvent::MouseMove,at,view->mapToGlobal(at),Qt::NoButton,Qt::NoButton,Qt::NoModifier);QApplication::sendEvent(view,&event);};
+    const auto leave=[&]{QEvent event(QEvent::Leave);QApplication::sendEvent(view,&event);};
+    leave();const QImage rest=shot();
+    const QRect bottom=row("bottom"),middle=row("middle"),selected=row(p.active.c_str());
+    REQUIRE(p.active!="bottom"&&p.active!="middle");
+    hover({30,bottom.center().y()});const QImage lit=shot();
+    REQUIRE(part(lit,bottom)!=part(rest,bottom)&&part(lit,middle)==part(rest,middle)&&part(lit,selected)==part(rest,selected));
+    // Away from the pointer's light and from any text, the top of the capsule is brighter than its bottom.
+    const double scale=lit.devicePixelRatio();const auto gray=[&](int y){return qGray(lit.pixel(int((view->width()-16)*scale),int(y*scale)));};
+    REQUIRE(gray(bottom.top()+5)>gray(bottom.bottom()-5));
+    REQUIRE(gray(bottom.top()+5)>qGray(rest.pixel(int((view->width()-16)*scale),int((bottom.top()+5)*scale))));
+    hover({30,middle.center().y()});const QImage moved=shot();
+    REQUIRE(part(moved,bottom)==part(rest,bottom)&&part(moved,middle)!=part(rest,middle));
+    hover({30,selected.center().y()});REQUIRE(shot()==rest);
+    hover({30,bottom.center().y()});leave();REQUIRE(shot()==rest);
+    REQUIRE(p.document==original&&p.history.undoCount()==0);
+}
+int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"scrub_double_click_reset",scrub_double_click_reset},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"layer_footer_menu_buttons_follow_editability",layer_footer_menu_buttons_follow_editability},{"layer_footer_menus_match_menu_commands",layer_footer_menus_match_menu_commands},{"layer_footer_menus_open_upward",layer_footer_menus_open_upward},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"tooltips_are_glass",tooltips_are_glass},{"layer_row_hover_is_glass",layer_row_hover_is_glass},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}

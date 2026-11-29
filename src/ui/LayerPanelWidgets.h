@@ -7,8 +7,10 @@
 #include <QFrame>
 #include <QLineEdit>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QWidget>
 #include <functional>
+#include <optional>
 
 class QImage;
 class QMenu;
@@ -52,8 +54,26 @@ private:
 void makeGlassPopup(QWidget* popup);
 // The same panel for a menu, whose items are drawn over it, each a capsule in the application blue under the pointer.
 void makeGlassMenu(QMenu* menu);
+// The same panel for a tooltip window, which also lets clicks through.
+void makeGlassTooltip(QWidget* tooltip);
 // How strongly the glass darkens what lies behind it so that light text stays readable: 0 over a dark backdrop.
 qreal glassVeilOpacity(const QImage& backdrop);
+
+// The layer list: the unselected row under the pointer is lit by a Liquid Glass capsule drawn under its content, like the
+// new-project button, with a sheen along its top edge and a light that follows the pointer. It has no Q_OBJECT, so that
+// accessibility keeps seeing a QTreeWidget.
+class LayerTree final : public QTreeWidget {
+public:
+    using QTreeWidget::QTreeWidget;
+    void clearHover();
+protected:
+    void drawRow(QPainter*, const QStyleOptionViewItem&, const QModelIndex&) const override;
+    bool viewportEvent(QEvent*) override;
+    void scrollContentsBy(int dx, int dy) override;
+private:
+    void setHover(std::optional<QPoint> point);
+    std::optional<QPoint> hover_;
+};
 
 // Capsule selector that preserves transient preview and dismissal callbacks.
 class CapsuleDropdown final : public QComboBox {

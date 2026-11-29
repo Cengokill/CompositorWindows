@@ -43,6 +43,7 @@ constexpr auto maskMime="application/x-compositor-mask-id";
 constexpr auto ownerMime="application/x-compositor-panel-owner";
 const Layer* findLayer(const Document& d,const std::string& id){for(const auto& l:d.layers)if(l.id==id)return &l;return nullptr;}
 std::string idOf(const QTreeWidgetItem* item){return item?item->data(0,Qt::UserRole).toString().toStdString():std::string{};}
+void clearLayerHover(QTreeWidget* tree){if(auto* layers=dynamic_cast<LayerTree*>(tree))layers->clearHover();}
 void nameLayerControls(QTreeWidgetItem& item,const Layer& layer){
     const auto name=QString::fromStdString(layer.name);
     // NativeLayerList.swift:569-586 gives each thumbnail and link its own name.
@@ -856,6 +857,8 @@ bool LayerPanelController::eventFilter(QObject* watched,QEvent* event){
         }
     }
     if(event->type()==QEvent::Resize&&drag_&&drag_->overlay)drag_->overlay->setGeometry(tree_->viewport()->rect());
+    // A drag brings its own drop cues, and the pointer's moves no longer reach the list.
+    if(event->type()==QEvent::DragEnter||event->type()==QEvent::DragMove)clearLayerHover(tree_);
     if(event->type()==QEvent::DragEnter||event->type()==QEvent::DragMove||event->type()==QEvent::Drop){
         auto* e=static_cast<QDropEvent*>(event);const auto point=e->position().toPoint();const auto* mime=e->mimeData();
         if(incomingLayerDrag(mime)){
@@ -887,7 +890,7 @@ bool LayerPanelController::eventFilter(QObject* watched,QEvent* event){
         if((pressColumn_==1||mask)&&!e->modifiers().testFlag(Qt::ShiftModifier)){if(host_.selectTarget)invokeActionControl(id,mask?LayerControlKind::Mask:LayerControlKind::Image);else invoke([&]{host_.select({{id},id},mask);});return true;}
         if(state.selection.ids.size()>1&&item->isSelected()&&!(e->modifiers()&(Qt::ControlModifier|Qt::ShiftModifier))){deferSingle_=true;return true;}
     }
-    if(event->type()==QEvent::MouseMove&&pressed_){auto* e=static_cast<QMouseEvent*>(event);if((e->buttons()&Qt::LeftButton)&&(e->position().toPoint()-press_).manhattanLength()>=QApplication::startDragDistance()){pressed_=false;if(filtering()&&hasHiddenSelection())return true;dragging_=true;const bool maskCopy=pressColumn_==3&&pressModifiers_.testFlag(Qt::AltModifier);QDrag drag(tree_);drag.setMimeData(dragMime(maskCopy));armDragGhost(drag,maskCopy);drag.exec(Qt::MoveAction|Qt::CopyAction,pressModifiers_.testFlag(Qt::AltModifier)?Qt::CopyAction:Qt::MoveAction);dragging_=false;clearDragFeedback();return true;}}
+    if(event->type()==QEvent::MouseMove&&pressed_){auto* e=static_cast<QMouseEvent*>(event);if((e->buttons()&Qt::LeftButton)&&(e->position().toPoint()-press_).manhattanLength()>=QApplication::startDragDistance()){pressed_=false;if(filtering()&&hasHiddenSelection())return true;dragging_=true;clearLayerHover(tree_);const bool maskCopy=pressColumn_==3&&pressModifiers_.testFlag(Qt::AltModifier);QDrag drag(tree_);drag.setMimeData(dragMime(maskCopy));armDragGhost(drag,maskCopy);drag.exec(Qt::MoveAction|Qt::CopyAction,pressModifiers_.testFlag(Qt::AltModifier)?Qt::CopyAction:Qt::MoveAction);dragging_=false;clearDragFeedback();return true;}}
     if(event->type()==QEvent::MouseButtonRelease&&pressed_){pressed_=false;const auto id=pressId_;if(deferSingle_||(pressColumn_==3&&pressModifiers_.testFlag(Qt::AltModifier))){invoke([&]{host_.select({{id},id},pressColumn_==3);});return true;}}
     return QObject::eventFilter(watched,event);
 }

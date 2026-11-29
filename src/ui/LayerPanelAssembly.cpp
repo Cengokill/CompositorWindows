@@ -230,7 +230,7 @@ QDockWidget* MainWindow::setupLayersDock() {
     list->setObjectName("layerListStack");
     list->setMinimumWidth(0);
     list->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    layers_ = new QTreeWidget(list);
+    layers_ = new ui::LayerTree(list);
     layers_->setObjectName("layersTree");
     layers_->setHeaderHidden(true);
     layers_->setAccessibleName("Layer list");
@@ -238,9 +238,10 @@ QDockWidget* MainWindow::setupLayersDock() {
     layers_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
     layers_->setStyleSheet(QString(
         "QTreeView#layersTree { background: %1; border: 0; }"
-        "QTreeView#layersTree::item:hover { background: %3; }"
+        // LayerTree draws the hover; without this rule the application's flat hover would cover it.
+        "QTreeView#layersTree::item:hover { background: transparent; }"
         "QTreeView#layersTree::item:selected { background: %2; }")
-        .arg(t::background, t::selectedRow, t::hoveredRow));
+        .arg(t::background, t::selectedRow));
     auto* empty = new ui::EmptyState(list);
     empty->setObjectName("layerEmptyState");
     list->addWidget(layers_);

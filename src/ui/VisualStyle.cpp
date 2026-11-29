@@ -200,6 +200,9 @@ public:
     bool eventFilter(QObject* object,QEvent* event) override {
         auto* widget=qobject_cast<QWidget*>(object);if(!widget)return false;
         if(event->type()==QEvent::Polish) {
+            if(widget->inherits("QTipLabel")&&!widget->property("studioGlassTooltip").toBool()) {
+                widget->setProperty("studioGlassTooltip",true);makeGlassTooltip(widget);
+            }
             if(qobject_cast<QColorDialog*>(widget)||dynamic_cast<PaletteDialog*>(widget))styleColorWindow(static_cast<QDialog*>(widget));
             if(auto* picker=qobject_cast<QFileDialog*>(widget)){static FileIcons icons;picker->setOption(QFileDialog::DontUseNativeDialog);picker->setIconProvider(&icons);}
             if(auto* dialog=qobject_cast<QDialog*>(widget);dialog&&dialog->isWindow()&&!dialog->property("studioChrome").toBool()) {
@@ -252,6 +255,8 @@ void installVisualStyle() {
     qApp->setProperty("studioVisualStyle",true);initializeVisualResources();
     qApp->setProperty("studioMacTitleBar",QSettings().value("appearance/macTitleBar",false).toBool());
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    // Qt fades or rolls a tooltip in from an opaque snapshot, which would replace its glass.
+    QApplication::setEffectEnabled(Qt::UI_FadeTooltip,false);QApplication::setEffectEnabled(Qt::UI_AnimateTooltip,false);
     const auto fontId=QFontDatabase::addApplicationFont(":/assets/fonts/InterVariable.ttf");
     const auto family=QFontDatabase::applicationFontFamilies(fontId).value(0,"Inter");
     qApp->setStyle(new StudioStyle);
@@ -276,7 +281,7 @@ void installVisualStyle() {
         QMenu::item { padding: 7px 24px 7px 12px; border-radius: 5px; }
         QMenu::item:disabled { color: #686b73; }
         QMenu::separator { height: 1px; background: #3d3f46; margin: 5px 8px; }
-        QToolTip { background: #34363b; border: 1px solid #4b4e56; border-radius: 5px; padding: 6px 9px; }
+        QToolTip { background: transparent; color: #f2f2f2; border: 0; padding: 6px 10px; }
         QToolBar { background: #1f1f1f; border: 0; padding: 5px 10px; spacing: 7px; }
         QToolBar::handle { width: 0; height: 0; }
         QWidget#newCanvasWelcome { background: #141414; }
