@@ -291,6 +291,7 @@ void installVisualStyle() {
         QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { background: #2b2d32; border: 1px solid #393c43; border-radius: 6px; padding: 4px 7px; min-height: 18px; }
         QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: #579cf5; background: #30333a; }
         QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { color: #656870; border-color: #303237; background: #26282c; }
+        QLineEdit QToolButton { min-width: 0; min-height: 0; padding: 0; margin: 0; border: 0; background: transparent; }
         QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { width: 14px; border: 0; background: transparent; }
         QAbstractSpinBox::up-arrow { image: url(:/assets/icons/chevron-up.png); width: 10px; height: 10px; }
         QAbstractSpinBox::down-arrow { image: url(:/assets/icons/chevron-down.png); width: 10px; height: 10px; }

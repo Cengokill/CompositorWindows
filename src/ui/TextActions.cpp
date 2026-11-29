@@ -219,6 +219,7 @@ public:
         layout->setContentsMargins(10,10,10,10);
         search_=new QLineEdit(this);
         search_->setObjectName("textFontSearch");
+        search_->setProperty("glassSearch",true);
         search_->setAccessibleName("Search fonts");
         search_->setPlaceholderText("Search fonts");
         search_->setClearButtonEnabled(true);
