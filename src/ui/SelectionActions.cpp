@@ -251,6 +251,7 @@ void MainWindow::selectionModifiersChanged(Qt::KeyboardModifiers flags){
         const auto pixel=selectionOwner_->canvas->documentPoint({selectionScrollPoint_->x,selectionScrollPoint_->y});updateSelection({pixel.x(),pixel.y()},flags,false);
     }
     refreshSelectionGesture();
+    distanceModifiers_=flags;refreshHoverDistances();
 }
 void MainWindow::updateSelectionAutoscroll(Point point){
     selectionScrollPoint_=point;if(!selectionOwner_||(!movingSelection_&&!selectionGesture_.marquee()))return;

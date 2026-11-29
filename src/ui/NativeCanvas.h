@@ -3,6 +3,7 @@
 #include "editing/SelectionGesture.h"
 #include "editing/Shapes.h"
 #include "editing/Snapping.h"
+#include "editing_transform/LayerDistances.h"
 #include "editing_transform/TransformGeometry.h"
 #include "graphics/CanvasViewport.h"
 #include "platform/DisplayProfile.h"
@@ -85,6 +86,8 @@ private:
     void drawTextOverlay(bool pixelsOnly=false,bool decorationsOnly=false);
     std::optional<editing::Rect> cropOverlay_;
     std::optional<double> snapGuideX_,snapGuideY_;
+    std::vector<editing_transform::DistanceLine> distanceLines_;
+    void drawDistanceLines();
     editing::LayoutGrid layoutGrid_;
     std::optional<editing::LassoDraft> selectionDraft_;
     struct BrushCursor {Point center;double diameter;std::optional<double> hardness;std::optional<Point> marker;std::shared_ptr<const Raster> preview;double opacity{1};};
@@ -312,6 +315,9 @@ public:
     static std::optional<int> cropResizeHandle(editing::Rect,Point viewPoint,const editing_transform::ViewMapping&);
     void setSnapGuides(std::optional<double> x={},std::optional<double> y={}){snapGuideX_=x;snapGuideY_=y;update();}
     bool hasSnapGuides() const{return snapGuideX_||snapGuideY_;}
+    // Move tool pixel gaps in document coordinates. Overlay only, with labels of one size at any zoom.
+    void setDistanceLines(std::vector<editing_transform::DistanceLine> value){if(value==distanceLines_)return;distanceLines_=std::move(value);update();}
+    const std::vector<editing_transform::DistanceLine>& distanceLines()const{return distanceLines_;}
     void setBrushCursor(std::optional<Point> logicalCenter,double logicalDiameter,std::optional<double> hardness={},std::optional<Point> marker={},std::shared_ptr<const Raster> preview={},double opacity=1){if(logicalCenter)brushCursor_=BrushCursor{*logicalCenter,logicalDiameter,hardness,marker,std::move(preview),opacity};else brushCursor_.reset();update();}
     void setSampleRing(std::optional<Point> position,Pixel original={},Pixel sampled={}){if(position)sampleRing_=SampleRing{*position,original,sampled};else sampleRing_.reset();update();}
     editing_transform::ViewMapping viewMapping()const;

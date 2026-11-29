@@ -38,12 +38,25 @@ QString rulerLabel(double value){
     const bool whole=std::abs(value-std::round(value))<1e-3;
     return QString::number(whole?std::round(value):value,'f',whole?0:1);
 }
-IDWriteTextFormat* rulerTextFormat(){
+IDWriteFactory* textFactory(){
     static ComPtr<IDWriteFactory> factory;
+    if(!factory)check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(factory.GetAddressOf())),"Canvas text factory");
+    return factory.Get();
+}
+IDWriteTextFormat* distanceTextFormat(){
     static ComPtr<IDWriteTextFormat> format;
     if(!format){
-        check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(factory.GetAddressOf())),"Ruler text factory");
-        check(factory->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,8.f,L"en-us",&format),"Ruler text format");
+        check(textFactory()->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,11.f,L"en-us",&format),"Distance text format");
+        format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    }
+    return format.Get();
+}
+IDWriteTextFormat* rulerTextFormat(){
+    static ComPtr<IDWriteTextFormat> format;
+    if(!format){
+        check(textFactory()->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,8.f,L"en-us",&format),"Ruler text format");
         format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -357,6 +370,42 @@ void NativeCanvas::drawLayoutGrid(){
     drawAxis(true,low.y,high.y);drawAxis(false,low.x,high.x);
     context_->PopAxisAlignedClip();
 }
+// A line with an end bar at each side, then its length in a label on its middle. Labels are drawn last so no line crosses one.
+void NativeCanvas::drawDistanceLines(){
+    if(!context_||distanceLines_.empty()||documentWidth_<=0||documentHeight_<=0)return;
+    ComPtr<ID2D1SolidColorBrush> color,white;
+    check(context_->CreateSolidColorBrush(themeColor(ui::layer_panel::measure),&color),"Distance line");
+    check(context_->CreateSolidColorBrush(D2D1::ColorF(1,1,1),&white),"Distance label");
+    const auto mapping=viewMapping();
+    const auto ends=[&](const editing_transform::DistanceLine& line){
+        const auto a=mapping.toView(line.horizontal?Point{line.from,line.across}:Point{line.across,line.from});
+        const auto b=mapping.toView(line.horizontal?Point{line.to,line.across}:Point{line.across,line.to});
+        return std::pair{D2D1::Point2F(float(a.x),float(a.y)),D2D1::Point2F(float(b.x),float(b.y))};
+    };
+    const auto frame=contentRect();
+    context_->PushAxisAlignedClip(D2D1::RectF(float(frame.left()),float(frame.top()),float(frame.right()),float(frame.bottom())),D2D1_ANTIALIAS_MODE_ALIASED);
+    context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    for(const auto& line:distanceLines_){
+        const auto [start,end]=ends(line);
+        const float capX=line.horizontal?0.f:4.f,capY=line.horizontal?4.f:0.f;
+        context_->DrawLine(start,end,color.Get(),1);
+        for(const auto point:{start,end})context_->DrawLine(D2D1::Point2F(point.x-capX,point.y-capY),D2D1::Point2F(point.x+capX,point.y+capY),color.Get(),1);
+    }
+    for(const auto& line:distanceLines_){
+        const auto [start,end]=ends(line);
+        const auto label=QString("%1 px").arg(std::llround(line.length())).toStdWString();
+        ComPtr<IDWriteTextLayout> layout;
+        check(textFactory()->CreateTextLayout(label.c_str(),UINT32(label.size()),distanceTextFormat(),200,20,&layout),"Distance label layout");
+        DWRITE_TEXT_METRICS metrics{};check(layout->GetMetrics(&metrics),"Distance label size");
+        const float width=std::ceil(metrics.width)+10,height=std::ceil(metrics.height)+4;
+        const float left=std::round((start.x+end.x-width)/2),top=std::round((start.y+end.y-height)/2);
+        const auto box=D2D1::RectF(left,top,left+width,top+height);
+        context_->FillRoundedRectangle(D2D1::RoundedRect(box,4,4),color.Get());
+        context_->DrawText(label.c_str(),UINT32(label.size()),distanceTextFormat(),box,white.Get());
+    }
+    context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    context_->PopAxisAlignedClip();
+}
 void NativeCanvas::drawRulers(){
     if(!context_||!showRulers||documentWidth_<=0||documentHeight_<=0)return;
     const auto frame=contentRect();
@@ -615,6 +664,7 @@ if((snapGuideX_||snapGuideY_)&&documentWidth_>0&&documentHeight_>0){
     if(snapGuideX_)context_->DrawLine(point({*snapGuideX_,0}),point({*snapGuideX_,double(documentHeight_)}),accent.Get(),1);
     if(snapGuideY_)context_->DrawLine(point({0,*snapGuideY_}),point({double(documentWidth_),*snapGuideY_}),accent.Get(),1);
 }
+drawDistanceLines();
 if(textOverlay_)drawTextOverlay(false,proofApplied_);
 drawRulers();
 drawNavigator();
@@ -701,7 +751,7 @@ void NativeCanvas::installViewport(const graphics::CanvasViewport& state){
     if(!wasVisible&&navigatorPlacement().visible&&navigatorDirty_&&!navigatorDeferred_)scheduleNavigator();
 }
 void NativeCanvas::synchronizeViewport(){auto state=viewportState();const auto frame=contentRect();std::optional<Point> document;if(documentWidth_>0&&documentHeight_>0)document=Point{double(documentWidth_),double(documentHeight_)};state.resize({frame.width(),frame.height()},devicePixelRatioF(),document);installViewport(state);}
-void NativeCanvas::setDocumentSize(int w,int h){const bool changed=documentWidth_!=w||documentHeight_!=h;documentWidth_=w;documentHeight_=h;if(w<=0||h<=0){documentWidth_=documentHeight_=0;raster_.reset();selection_.reset();selectionInputOutline_.reset();selectionOutline_.reset();selectionEdgesHeld_=false;selectionGeometry_.Reset();selectionMatrix_.reset();selectionDraft_.reset();transformOverlay_.reset();distortionOverlay_.reset();gradientLine_.reset();cameraRawGuides_.clear();shapeDraft_.reset();cropOverlay_.reset();snapGuideX_.reset();snapGuideY_.reset();sampleRing_.reset();displayTiles_.clear();image_.Reset();navigatorRaster_.reset();navigatorBitmap_.Reset();navigatorDirty_=false;movePreview_.reset();if(navigatorTimer_)navigatorTimer_->stop();}updateSelectionAnimation();if(changed){synchronizeViewport();if(documentWidth_>0)scheduleNavigator();}else update();}
+void NativeCanvas::setDocumentSize(int w,int h){const bool changed=documentWidth_!=w||documentHeight_!=h;documentWidth_=w;documentHeight_=h;if(w<=0||h<=0){documentWidth_=documentHeight_=0;raster_.reset();selection_.reset();selectionInputOutline_.reset();selectionOutline_.reset();selectionEdgesHeld_=false;selectionGeometry_.Reset();selectionMatrix_.reset();selectionDraft_.reset();transformOverlay_.reset();distortionOverlay_.reset();gradientLine_.reset();cameraRawGuides_.clear();shapeDraft_.reset();cropOverlay_.reset();snapGuideX_.reset();snapGuideY_.reset();distanceLines_.clear();sampleRing_.reset();displayTiles_.clear();image_.Reset();navigatorRaster_.reset();navigatorBitmap_.Reset();navigatorDirty_=false;movePreview_.reset();if(navigatorTimer_)navigatorTimer_->stop();}updateSelectionAnimation();if(changed){synchronizeViewport();if(documentWidth_>0)scheduleNavigator();}else update();}
 void NativeCanvas::fit(){if(documentWidth_>0&&documentHeight_>0){auto state=viewportState();state.fit({double(documentWidth_),double(documentHeight_)});installViewport(state);}}
 editing_transform::ViewMapping NativeCanvas::viewMapping()const{if(documentWidth_<=0)return {};const auto frame=contentRect();const auto state=viewportState();auto origin=state.origin({double(documentWidth_),double(documentHeight_)});origin.x+=frame.left();origin.y+=frame.top();return {state.pointsPerPixel(),origin};}
 QPointF NativeCanvas::documentPoint(QPointF p)const{if(documentWidth_<=0)return p;const auto frame=contentRect();const auto point=viewportState().documentPoint({p.x()-frame.left(),p.y()-frame.top()},{double(documentWidth_),double(documentHeight_)});return {point.x,point.y};}

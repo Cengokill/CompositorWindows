@@ -35,6 +35,7 @@ The [user guide](docs/user-guide.md) describes each workflow and its limits.
 - Move, scale, rotate and flip layers without losing source pixels, with exact values for position, size, scale and angle.
 - Free distortion, with an Apply and Cancel step.
 - Snapping to the canvas, layer edges and centers, guides and a layout grid. Rulers and draggable guides.
+- Pixel distances (**View → Distances**) to nearby layers and the canvas edges while moving a layer, and to the layer under the pointer with Ctrl held.
 - Rotate the whole canvas by 90°, change the canvas or image size, and crop with ratios and a custom ratio.
 
 ### Selections

@@ -124,6 +124,7 @@ bool MainWindow::beginTransform(Point point,Qt::KeyboardModifiers modifiers){
         state.duplicateOnDrag=intent->duplicateOnFirstDrag&&!state.persistent&&!state.pixels&&!state.maskOnly&&state.ids.size()==1&&!active()->group;
         if(state.duplicateOnDrag){p->history.cancel();p->history.begin("Duplicate Layer",state.original,state.originalActive);}
         transformDrag_=editing_transform::Drag{state.draft,point,intent->mode,state.corners};
+        if(canvas())canvas()->setDistanceLines({});
         beginPreviewGesture(p->canvas);if(canvas())canvas()->setCompositeHeld(true);refresh(false,false);
         if(selectedOnCanvas)if(auto* controller=ui::LayerPanelController::find(layers_))controller->scrollSelectionToTop();
     }catch(const std::exception& error){cancelTransformSession();statusBar()->showMessage(error.what());}
@@ -133,7 +134,7 @@ void MainWindow::updateTransform(Point point,Qt::KeyboardModifiers modifiers,boo
     auto*p=current();if(!p||!p->document||!transformDrag_||!transformSession_)return;
     if(p!=transformOwner_){cancelTransformSession();return;}
     try {
-        canvas()->setSnapGuides();
+        canvas()->setSnapGuides();canvas()->setDistanceLines({});
         auto& state=*transformSession_;
         if(state.pixelMove) {
             state.moveOffset={std::round(point.x-transformDrag_->start.x),std::round(point.y-transformDrag_->start.y)};
@@ -150,6 +151,7 @@ void MainWindow::updateTransform(Point point,Qt::KeyboardModifiers modifiers,boo
             auto preview=editing_transform::previewDrag(*transformDrag_,point,lockRatio_,{modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::AltModifier),modifiers.testFlag(Qt::ControlModifier),modifiers.testFlag(Qt::ControlModifier)},targets,canvas()->pointsPerPixel());
             if(preview.accepted){state.draft=preview.transform;state.corners=preview.distortion;if(!finish)canvas()->setSnapGuides(preview.snap.x,preview.snap.y);}
         }
+        if(!finish)showMovingDistances();
         const bool plainMove=!state.pixels&&!state.corners&&!state.maskOnly&&!state.group&&state.ids.size()==1&&transformDrag_->mode.kind==editing_transform::ModeKind::Move;
         const Layer* moving=nullptr;if(plainMove)for(const auto& layer:state.original.layers)if(layer.id==state.ids.front())moving=&layer;
         const auto preview=moving?planMovePreview(state.original,*moving):MovePreviewPlan{};

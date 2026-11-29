@@ -5,6 +5,9 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QElapsedTimer>
+#include <QKeyEvent>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -54,9 +57,86 @@ void expectShiftedPlate(const Document& document,const std::string& id,int dx,in
         if(under!=full->pixel(x,y))throw std::runtime_error("Shifted layer plate did not match the full composite at "+std::to_string(x)+","+std::to_string(y)+" units "+std::to_string(units));
     }
 }
+// The mover is the active layer. Its neighbor sits to the right, level with it.
+Document distanceExample(){Document document;document.id=newId();document.width=200;document.height=100;
+    for(const auto& [name,box]:{std::pair{"Neighbor",Transform{100,20,20,20}},std::pair{"Mover",Transform{20,20,20,20}}}){Layer layer;layer.id=newId();layer.name=name;layer.transform=box;layer.raster=Raster::filled(20,20,{255,0,0,255});document.layers.push_back(layer);}
+    return document;}
+using Lines=std::vector<editing_transform::DistanceLine>;
+// After a 10 px move to the right: gaps to the left edge, to the neighbor, and above and below to the canvas.
+const Lines movedLines{{true,0,30,30},{true,50,100,30},{false,0,20,40},{false,40,100,40}};
+// From the mover at rest to the neighbor under the pointer.
+const Lines hoveredLines{{true,40,100,30}};
+// From the mover at rest to the canvas edges.
+const Lines canvasLines{{true,0,20,30},{true,40,200,30},{false,0,20,30},{false,40,100,30}};
+void distances(MainWindow& window,bool enabled){auto* toggle=control<QAction>(window,"viewDistances");if(toggle->isChecked()!=enabled)toggle->trigger();require(toggle->isChecked()==enabled,"Distances toggle did not follow");}
+void hover(EditorProject& project,Point documentPoint,Qt::KeyboardModifiers modifiers){const auto at=project.canvas->viewMapping().toView(documentPoint);project.canvas->pointerHover({at.x,at.y},modifiers);}
+void controlKey(EditorProject& project,bool press){QKeyEvent event(press?QEvent::KeyPress:QEvent::KeyRelease,Qt::Key_Control,press?Qt::NoModifier:Qt::ControlModifier);QApplication::sendEvent(project.canvas,&event);}
 }
 int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0;
-    auto test=[&](const char* name,const std::function<void()>& run){try{run();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception& error){++failed;std::cout<<"FAIL "<<name<<": "<<error.what()<<'\n';}};
+    // The preferences these tests read and write must not be the user's.
+    QTemporaryDir preferences;if(!preferences.isValid())return 2;
+    QCoreApplication::setOrganizationName("CompositorFixture");QCoreApplication::setApplicationName("TransformUi");QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
+    auto test=[&](const char* name,const std::function<void()>& run){try{QSettings().clear();run();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception& error){++failed;std::cout<<"FAIL "<<name<<": "<<error.what()<<'\n';}};
+    test("ui_distances_are_off_by_default_and_remembered",[]{
+        {MainWindow empty(true);require(!control<QAction>(empty,"viewDistances")->isChecked(),"Distances started on");}
+        {MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);
+            require(!control<QAction>(window,"viewDistances")->isChecked(),"Distances started on");
+            down(project,{30,30});move(project,{40,30});require(project.canvas->distanceLines().empty(),"Distances showed while off");up(project,{40,30});
+            hover(project,{110,30},Qt::ControlModifier);require(project.canvas->distanceLines().empty(),"Ctrl hover showed distances while off");
+            distances(window,true);}
+        {MainWindow window(true);window.addProject(distanceExample());require(control<QAction>(window,"viewDistances")->isChecked(),"A new window did not restore Distances");distances(window,false);}
+        MainWindow window(true);require(!control<QAction>(window,"viewDistances")->isChecked(),"Turning Distances off was not remembered");
+    });
+    test("ui_distances_follow_a_move_and_clear_without_touching_history",[]{
+        MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);distances(window,true);control<QCheckBox>(window,"transformShowControls")->setChecked(false);
+        const auto before=project.document;
+        // The same document pixels at every zoom and pan.
+        for(const double zoom:{.5,4.}){
+            project.canvas->zoom=zoom;project.canvas->pan={zoom*7,-zoom*3};
+            down(project,{30,30});move(project,{40,30});require(project.canvas->distanceLines()==movedLines,"Move gaps are wrong");
+            move(project,{45,30});require(project.canvas->distanceLines().front().to==35,"Gaps did not update during the drag");
+            project.canvas->pointerCancel();require(project.canvas->distanceLines().empty(),"Cancel kept the overlay");
+            require(project.document==before&&project.history.undoCount()==0,"Cancel changed the document or history");
+        }
+        down(project,{30,30});move(project,{40,30});up(project,{40,30});
+        require(project.canvas->distanceLines().empty(),"Release kept the overlay");require(project.history.undoCount()==1,"The move was not one undo step");
+        distances(window,false);auto plain=*before;plain.layers.back().transform.x=30;require(*project.document==plain,"The overlay changed the moved document");
+    });
+    test("ui_distances_measure_the_snapped_position",[]{
+        MainWindow window(true);auto& project=window.addProject(distanceExample());showCanvas(window);distances(window,true);project.canvas->zoom=1;
+        control<QCheckBox>(window,"transformShowControls")->setChecked(false);control<QCheckBox>(window,"transformSnapping")->setChecked(true);
+        down(project,{30,30});move(project,{87,30});
+        // The pointer asks for x 77; snapping puts the right edge on the neighbor at x 100, so no gap to it is left.
+        const auto lines=project.canvas->distanceLines();
+        require(std::count_if(lines.begin(),lines.end(),[](const auto& line){return line.horizontal;})==1&&lines.front()==editing_transform::DistanceLine{true,0,80,30},"Gaps ignore the snapped position");
+        up(project,{87,30});require(project.document->layers.back().transform.x==80,"The move did not snap to the neighbor");
+        distances(window,false);
+    });
+    test("ui_distances_only_show_for_moves",[]{
+        MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);distances(window,true);
+        down(project,{40,40});move(project,{55,55});require(project.document->layers.back().transform.width>20,"The corner drag did not resize");
+        require(project.canvas->distanceLines().empty(),"A resize showed distances");project.canvas->pointerCancel();distances(window,false);
+    });
+    test("ui_distances_clear_when_a_persistent_drag_is_interrupted",[]{
+        MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);distances(window,true);control<QCheckBox>(window,"transformShowControls")->setChecked(false);
+        action(window,"freeTransform");down(project,{30,30});move(project,{40,30});require(project.canvas->distanceLines()==movedLines,"A persistent drag showed no distances");
+        project.canvas->pointerInterrupted();require(project.canvas->distanceLines().empty(),"An interrupted drag kept the overlay");
+        down(project,{30,30});move(project,{40,30});action(window,"cancelTransform");require(project.canvas->distanceLines().empty(),"Cancel Transform kept the overlay");distances(window,false);
+    });
+    test("ui_distances_ctrl_hover_shows_and_clears",[]{
+        MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);project.canvas->zoom=2;distances(window,true);
+        const auto before=project.document;auto& canvas=*project.canvas;
+        hover(project,{110,30},Qt::NoModifier);require(canvas.distanceLines().empty(),"Distances showed without Ctrl");
+        controlKey(project,true);require(canvas.distanceLines()==hoveredLines,"Pressing Ctrl did not measure to the hovered layer");
+        controlKey(project,false);require(canvas.distanceLines().empty(),"Releasing Ctrl kept the overlay");
+        hover(project,{160,80},Qt::ControlModifier);require(canvas.distanceLines()==canvasLines,"Empty canvas did not measure to the canvas edges");
+        hover(project,{110,30},Qt::ControlModifier|Qt::AltModifier);require(canvas.distanceLines().empty(),"AltGr showed distances");
+        hover(project,{110,30},Qt::ControlModifier);canvas.pointerLeave();require(canvas.distanceLines().empty(),"Leaving the canvas kept the overlay");
+        hover(project,{110,30},Qt::ControlModifier);distances(window,false);require(canvas.distanceLines().empty(),"Turning Distances off kept the overlay");
+        distances(window,true);require(canvas.distanceLines()==hoveredLines,"Turning Distances on did not restore the hover");
+        selectionTool(window);require(canvas.distanceLines().empty(),"Another tool kept the overlay");
+        require(project.document==before&&project.history.undoCount()==0,"Hover distances changed the document or history");distances(window,false);
+    });
     test("ui_persistent_transform_multiple_drags_apply_cancel",[]{
         MainWindow window(true);auto& project=window.addProject(example());setup(window,project);const auto source=originalLayer(project).raster;
         action(window,"freeTransform");drag(project,{32,24},{37,27});require(project.history.undoCount()==0&&!project.history.canUndo(),"Persistent transform committed on mouse-up");drag(project,{37,27},{40,31});require(originalLayer(project).transform.x==8&&originalLayer(project).transform.y==7,"Second gesture drifted from its draft");action(window,"applyTransform");require(project.history.undoCount()==1&&originalLayer(project).raster==source,"Transform did not close one immutable history entry");
