@@ -325,6 +325,40 @@ void testMotion(){
     // Measured impulse variance freezes the source distance/sqrt(12) interpretation.
     double mass=0,variance=0;for(int x=0;x<41;++x){double a=horizontal->pixel(x,20).a;mass+=a;variance+=a*(x-20)*(x-20);}variance/=mass;require(std::abs(std::sqrt(variance)-16/std::sqrt(12.))<.3,"motion distance conversion");
 }
+void testMotionRowsMatchReference(){
+    // Rows are computed in parallel; each output pixel must equal the serial sum over its own taps.
+    const int w=97,h=41;const double distance=9;
+    auto source=image(w,h,[](int x,int y){return Pixel{std::uint8_t(x*2+y),std::uint8_t(255-x),std::uint8_t(y*5),255};});
+    Settings s;s.distance=distance;s.angle=0;
+    auto out=runPixels(Kind::MotionBlur,*source,s,1,0);
+    const double sigma=distance/std::sqrt(12.);const int radius=int(std::ceil(sigma*3));
+    std::vector<double> weights(std::size_t(2*radius+1));double total=0;
+    for(int t=-radius;t<=radius;++t)total+=(weights[std::size_t(t+radius)]=std::exp(-double(t*t)/(2*sigma*sigma)));
+    for(auto& weight:weights)weight/=total;
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+        std::array<double,4> sum{};
+        for(int k=-radius;k<=radius;++k){const int xx=x+k;if(xx<0||xx>=w)continue;const Pixel p=source->pixel(xx,y);const std::array<double,4> v{double(p.r),double(p.g),double(p.b),double(p.a)};for(int c=0;c<4;++c)sum[c]+=v[c]*weights[std::size_t(k+radius)];}
+        const Pixel got=out->pixel(x,y);const std::array<double,4> g{double(got.r),double(got.g),double(got.b),double(got.a)};
+        for(int c=0;c<4;++c)require(std::abs(g[c]-sum[c])<=1.,"motion rows differ from the serial reference");
+    }
+}
+void testMotionCancelsInsideRows(){
+    // The cancellation check also runs inside the parallel row workers; its error must reach the caller.
+    auto source=image(97,41,[](int,int){return Pixel{255,255,255,255};});
+    Settings s;s.distance=9;s.angle=0;
+    auto calls=std::make_shared<std::atomic_int>(0);
+    Limits limits;limits.cancelled=[calls]{return calls->fetch_add(1)>=20;};
+    fails([&]{runPixels(Kind::MotionBlur,*source,s,1,0,nullptr,limits);},"motion did not stop when cancelled inside the row workers");
+}
+void testMotionPreviewReach(){
+    // A Motion Blur draft is reduced until its kernel reaches at most 512 draft pixels; a committed result is not.
+    auto source=image(120,60,[](int x,int y){return Pixel{std::uint8_t(x),std::uint8_t(y),0,255};});
+    auto q=request(Kind::MotionBlur,source);q.settings.distance=600;q.settings.angle=0;q.canvasWidth=120;q.canvasHeight=60;q.preview=true;
+    const auto draft=apply(q);
+    require(std::abs(draft.previewScale-512./600)<.01,"motion preview kernel is not capped at 512 draft pixels");
+    q.preview=false;const auto committed=apply(q);
+    require(committed.previewScale==1,"committed motion blur must keep full resolution");
+}
 void testProgressive(){
     auto stripes=image(96,96,[](int x,int){const auto v=std::uint8_t((x/2)%2?255:0);return Pixel{v,v,v,255};});
     Settings s;s.progressiveTo=5;s.progressiveStart=Point{48,16};s.progressiveEnd=Point{48,80};
@@ -624,5 +658,5 @@ int benchmarkCameraRaw() {
     return 0;
 }
 }
-int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-reduce-noise")return benchmarkReduceNoise();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testReduceNoise();testLensEffects();testDither();testMotion();testMotionWorkingTail();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
+int main(int argc,char** argv){try{if(argc==2&&std::string(argv[1])=="--source-parity")return sourceParity();if(argc==2&&std::string(argv[1])=="--benchmark")return benchmark();if(argc==2&&std::string(argv[1])=="--benchmark-rim")return benchmarkRim();if(argc==2&&std::string(argv[1])=="--benchmark-sharpen")return benchmarkSharpen();if(argc==2&&std::string(argv[1])=="--benchmark-lens")return benchmarkLens();if(argc==2&&std::string(argv[1])=="--benchmark-reduce-noise")return benchmarkReduceNoise();if(argc==2&&std::string(argv[1])=="--benchmark-camera-raw")return benchmarkCameraRaw();testRimLightKernel();testVolumetricLight();testSettings();testSharpen();testReduceNoise();testLensEffects();testDither();testMotion();testMotionRowsMatchReference();testMotionCancelsInsideRows();testMotionPreviewReach();testMotionWorkingTail();testProgressive();testDeepBlur();testRgbSplit();testNoise();testLens();testFill();testCoverageAndPlacement();testPreviewAndFailure();std::cout<<"PASS filters: volumetric light, source settings, motion geometry, RGB Split, Bloom / Glow, exact C noise/lens, fill, selection, immutable placement, preview, budgets, cancellation\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
 

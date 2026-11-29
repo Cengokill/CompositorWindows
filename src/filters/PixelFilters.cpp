@@ -142,9 +142,26 @@ template<class T> std::vector<T> progressive(const std::vector<T>& source,int w,
 template<class T> double sample(const std::vector<T>& p,int w,int h,double x,double y,int channel,LayerSides clamp){
     int ix=int(std::floor(x)),iy=int(std::floor(y));double fx=x-ix,fy=y-iy;auto get=[&](int xx,int yy){xx=along(xx,w,clamp.left,clamp.right);yy=along(yy,h,clamp.top,clamp.bottom);return xx<0||yy<0?0.:double(p[(std::size_t(yy)*w+xx)*4+channel]);};return (get(ix,iy)*(1-fx)+get(ix+1,iy)*fx)*(1-fy)+(get(ix,iy+1)*(1-fx)+get(ix+1,iy+1)*fx)*fy;
 }
+// All four channels of sample() at once: the same arithmetic per channel, with the
+// clamped neighbour indices computed once per tap instead of once per channel.
+template<class T> std::array<double,4> sampleChannels(const std::vector<T>& p,int w,int h,double x,double y,LayerSides clamp){
+    int ix=int(std::floor(x)),iy=int(std::floor(y));double fx=x-ix,fy=y-iy;
+    const int x0=along(ix,w,clamp.left,clamp.right),x1=along(ix+1,w,clamp.left,clamp.right);
+    const int y0=along(iy,h,clamp.top,clamp.bottom),y1=along(iy+1,h,clamp.top,clamp.bottom);
+    auto get=[&](int xx,int yy,int channel){return xx<0||yy<0?0.:double(p[(std::size_t(yy)*w+xx)*4+channel]);};
+    std::array<double,4> out{};
+    for(int c=0;c<4;++c)out[c]=(get(x0,y0,c)*(1-fx)+get(x1,y0,c)*fx)*(1-fy)+(get(x0,y1,c)*(1-fx)+get(x1,y1,c)*fx)*fy;
+    return out;
+}
 template<class T> std::vector<T> motion(const std::vector<T>& source,int w,int h,double sigma,double angle,const Limits& limits,LayerSides clamp={}){
     auto weights=gaussianWeights(sigma);int r=int(weights.size()/2);const double a=angle*std::numbers::pi/180,dx=std::cos(a),dy=-std::sin(a);std::vector<T> out(source.size());
-    for(int y=0;y<h;++y){cancel(limits);for(int x=0;x<w;++x){if((x&63)==0)cancel(limits);std::array<double,4> sum{};for(int k=-r;k<=r;++k)for(int c=0;c<4;++c)sum[c]+=sample(source,w,h,x+k*dx,y+k*dy,c,clamp)*weights[k+r];for(int c=0;c<4;++c)out[(std::size_t(y)*w+x)*4+c]=blurValue<T>(sum[c]);}}return out;
+    // Each row writes only its own output pixels and reads only the source, so rows run in parallel
+    // with the same per-pixel sums as a serial pass.
+    graphics::runParallelBatch(std::size_t(h),0,[&](std::size_t row){const int y=int(row);cancel(limits);
+        for(int x=0;x<w;++x){if((x&63)==0)cancel(limits);std::array<double,4> sum{};
+            for(int k=-r;k<=r;++k){const auto s=sampleChannels(source,w,h,x+k*dx,y+k*dy,clamp);for(int c=0;c<4;++c)sum[c]+=s[c]*weights[k+r];}
+            for(int c=0;c<4;++c)out[(std::size_t(y)*w+x)*4+c]=blurValue<T>(sum[c]);}});
+    return out;
 }
 struct LensTap {
     int x{},y{};
@@ -863,6 +880,12 @@ Result apply(const Request& request){
     if(request.kind==Kind::ContentAwareFill){auto selection=coverageBounds(*request.selection);int loX=std::min(0,selection.x),loY=std::min(0,selection.y);bounds={loX,loY,std::max(original.width,selection.x+selection.width)-loX,std::max(original.height,selection.y+selection.height)-loY};}
     gateSize(bounds.width,bounds.height);
     auto placed=placedGrid(request.transform,original.width,original.height,bounds);const double previewEdge=(request.kind==Kind::ProgressiveBlur||request.kind==Kind::RgbSplit||request.kind==Kind::LensEffects)&&request.previewMaxEdge>0?request.previewMaxEdge:2048.;double factor=request.preview&&request.kind!=Kind::AddNoise&&request.kind!=Kind::ContentAwareFill?std::min(1.,previewEdge/std::max(bounds.width,bounds.height)):1.;
+    // A Motion Blur draft is reduced further when its kernel would exceed this many draft pixels; the kernel
+    // is scaled with the draft. Reduction is isotropic, so the draft loses detail across the motion too. On the
+    // test photo at distance 2000, the 512-pixel reach differed from the full-size result by 3.2 of 255 on
+    // average (p99 22, max 93); distances up to 512 are unchanged.
+    constexpr double motionDraftReach=512;
+    if(request.preview&&request.kind==Kind::MotionBlur&&settings.distance>motionDraftReach)factor=std::min(factor,motionDraftReach/settings.distance);
     if(request.kind==Kind::ProgressiveBlur||request.kind==Kind::RgbSplit){
         const int w=factor<1?std::max(1,int(bounds.width*factor)):bounds.width;
         const int h=factor<1?std::max(1,int(bounds.height*factor)):bounds.height;
