@@ -121,6 +121,7 @@ int main(int argc,char**argv){
             for(int index=0;index<format->count();++index){format->setCurrentIndex(index);require(dynamic_cast<ui::ColorWell*>(control<QAbstractButton>(dialog,"exportMatte"))==matte&&matte->maximumWidth()==matte->sizeHint().width(),"The background well changed with the format");
                 require(control<QLabel>(dialog,"exportQualityValue")->isVisibleTo(dialog)==(format->currentText()=="JPEG"),"JPEG quality row visibility changed");
                 require(control<QPushButton>(dialog,"exportAnimatedPreview")->isVisibleTo(dialog)==(format->currentText()=="GIF"),"Animated preview visibility changed");}
+            auto* result=control<QLabel>(dialog,"exportEncodedSize");require(result->text()=="Updating preview…"&&!result->property("glassFigure").toBool()&&result->fontInfo().pixelSize()==13,"A status is shown as a prominent figure");
             buttons->button(QDialogButtonBox::Cancel)->click();});
         require(checked&&project.document==before&&!project.projectBusy&&project.history.undoCount()==0,"Style check changed the project");
     });
@@ -130,6 +131,7 @@ int main(int argc,char**argv){
             if(stage==0){control<QComboBox>(dialog,"exportFormat")->setCurrentIndex(1);require(matte->width()<=36&&!matte->accessibleName().isEmpty(),"JPEG background swatch is not accessible");stage=1;}
             else if(stage==1&&save->isEnabled()){
                 require(control<QLabel>(dialog,"exportEncodedSize")->text()=="< 0.01 Mb","Small prepared file size not displayed in Mb");
+                require(control<QLabel>(dialog,"exportEncodedSize")->fontInfo().pixelSize()==18&&control<QLabel>(dialog,"exportEncodedSizeCaption")->isVisibleTo(dialog),"The encoded size is not the prominent figure");
                 QTimer accept;accept.setInterval(10);QObject::connect(&accept,&QTimer::timeout,&window,[&]{for(auto* widget:QApplication::topLevelWidgets())if(auto* colors=qobject_cast<QColorDialog*>(widget)){accept.stop();colors->setCurrentColor(chosen);colors->accept();}});accept.start();matte->click();accept.stop();
                 require(matte->color()==chosen&&matte->accessibleDescription()==chosen.name()&&matte->toolTip()==chosen.name(),"Swatch did not reflect selected color");require(!save->isEnabled(),"Old JPEG remained saveable after background change");stage=2;
             }else if(stage==2&&save->isEnabled()){

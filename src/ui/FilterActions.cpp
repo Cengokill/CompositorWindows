@@ -616,7 +616,7 @@ public:
         dialog_.mayReject=[this]{return !committing_;};dialog_.setObjectName("filterPanel");dialog_.setWindowTitle(title);dialog_.setWindowFlags(Qt::Tool|Qt::WindowTitleHint|Qt::WindowCloseButtonHint);dialog_.setWindowModality(Qt::NonModal);
         layout_.addLayout(&fields_);thumbnail_.setObjectName("filterPreview");layout_.addWidget(&thumbnail_);thumbnail_.hide();
         preview_.setObjectName("filterPreviewEnabled");preview_.setChecked(true);layout_.addWidget(&preview_);
-        status_.setObjectName("filterPreviewStatus");status_.setWordWrap(true);status_.setStyleSheet("color: #989ba3; font-size: 11px;");layout_.addWidget(&status_);
+        status_.setObjectName("filterPreviewStatus");status_.setWordWrap(true);status_.setStyleSheet(QString("color: %1; font-size: 11px;").arg(cameraRaw?ui::layer_panel::secondary:"#989ba3"));layout_.addWidget(&status_);
         if(cameraRaw&&before_.selection){auto* note=new QLabel("Limited to the selection");note->setObjectName("cameraRawSelection");layout_.addWidget(note);}
         layout_.addWidget(&buttons_);apply_=buttons_.button(cameraRaw?QDialogButtonBox::Ok:QDialogButtonBox::Apply);apply_->setEnabled(cameraRaw);apply_->setDefault(true);buttons_.button(QDialogButtonBox::Cancel)->setAutoDefault(false);
         ui::markDialogPill(apply_,true);ui::markDialogPill(buttons_.button(QDialogButtonBox::Cancel));

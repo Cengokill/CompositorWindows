@@ -953,8 +953,10 @@ void MainWindow::exportImage(){
     QLabel zoomValue;zoomValue.setObjectName("exportPreviewZoomValue");auto* zoomRow=valued(previewZoom,zoomValue," %");zoomRow->insertWidget(0,ui::makeCaption("Preview zoom"));previewColumn->addLayout(zoomRow);
     QPixmap previewSource;auto showPreview=[&]{if(previewSource.isNull())return;preview.setPixmap(previewSource.scaled(previewSource.size()*previewZoom.value()/100.,Qt::KeepAspectRatio,Qt::SmoothTransformation));};
     auto* resultRow=new QHBoxLayout;resultRow->setSpacing(10);previewColumn->addLayout(resultRow);
-    QLabel bytesLabel;bytesLabel.setObjectName("exportEncodedSize");bytesLabel.setProperty("glassFigure",true);bytesLabel.setWordWrap(true);
-    resultRow->addWidget(ui::makeCaption("Encoded size"));resultRow->addWidget(&bytesLabel,1);
+    QLabel bytesLabel;bytesLabel.setObjectName("exportEncodedSize");bytesLabel.setWordWrap(true);
+    auto* sizeCaption=ui::makeCaption("Encoded size");sizeCaption->setObjectName("exportEncodedSizeCaption");resultRow->addWidget(sizeCaption);resultRow->addWidget(&bytesLabel,1);
+    // Only the encoded size is a prominent figure under its caption; progress, instructions and errors are quiet captions.
+    const auto showResult=[&](const QString& text,bool size){sizeCaption->setVisible(size);bytesLabel.setProperty("glassFigure",size);bytesLabel.setProperty("optionCaption",!size);bytesLabel.style()->unpolish(&bytesLabel);bytesLabel.style()->polish(&bytesLabel);bytesLabel.setText(text);};
     QPushButton animatedPreview("Play");animatedPreview.setObjectName("exportAnimatedPreview");animatedPreview.setAccessibleName("Animated preview");animatedPreview.setEnabled(false);ui::markDialogPill(&animatedPreview);resultRow->addWidget(&animatedPreview);
     QTimer animationTimer;animationTimer.setSingleShot(true);
     std::vector<std::pair<QImage,int>> previewFrames;size_t previewFrame=0;bool playing=false;
@@ -975,11 +977,11 @@ void MainWindow::exportImage(){
         if(!readyPath.isEmpty())QFile::remove(readyPath);
         readyPath.clear();dialog.setProperty("readyExportPath",QString());
         previewSource=QPixmap();preview.clear();
-        buttons.button(QDialogButtonBox::Save)->setEnabled(false);bytesLabel.setText("Updating preview…");debounce.start();
+        buttons.button(QDialogButtonBox::Save)->setEnabled(false);showResult("Updating preview…",false);debounce.start();
     };
     start=[&]{
         if(running||closed)return;
-        if(colorMode.currentIndex()==1&&cmykAllowed()&&!outputProfile){bytesLabel.setText("Choose a CMYK output profile");return;}
+        if(colorMode.currentIndex()==1&&cmykAllowed()&&!outputProfile){showResult("Choose a CMYK output profile",false);return;}
         running=true;runningGeneration=generation;cancel=std::make_shared<std::atomic_bool>(false);percent->store(0);
         imaging::ExportOptions options;options.format=(kind()==ExportKind::Png||kind()==ExportKind::ChannelPack)?imaging::ImageFormat::Png:kind()==ExportKind::Jpeg?imaging::ImageFormat::Jpeg:kind()==ExportKind::Tiff?imaging::ImageFormat::Tiff:kind()==ExportKind::Exr?imaging::ImageFormat::Exr:imaging::ImageFormat::Pdf;options.cmykProfile=colorMode.currentIndex()==1&&cmykAllowed()?outputProfile:nullptr;options.jpegQuality=quality.value()/100.;
         if(kind()==ExportKind::Jpeg)options.jpegMode=static_cast<imaging::JpegMode>(jpegMode.currentIndex());
@@ -1041,18 +1043,18 @@ void MainWindow::exportImage(){
         running=false;if(closed)return;auto prepared=watcher.result();
         if(runningGeneration!=generation){QFile::remove(prepared.path);if(!debounce.isActive())debounce.start(0);return;}
         if(prepared.cancelled)return;
-        if(!prepared.error.isEmpty()){bytesLabel.setText(prepared.error);return;}
+        if(!prepared.error.isEmpty()){showResult(prepared.error,false);return;}
         const auto&image=prepared.result.preview;
         QImage shown(image.pixels.data(),int(image.width),int(image.height),qsizetype(image.stride),QImage::Format_RGBA8888_Premultiplied);
-        if(shown.isNull()){bytesLabel.setText("Cannot display export preview");return;}
+        if(shown.isNull()){showResult("Cannot display export preview",false);return;}
         previewSource=QPixmap::fromImage(shown.copy());showPreview();readyPath=prepared.path;
         previewFrames=std::move(prepared.frames);previewFrame=0;animatedPreview.setEnabled(kind()==ExportKind::Gif&&previewFrames.size()>1);if(!previewFrames.empty())showFrame();
         const auto size=prepared.result.encodedBytes;
-        bytesLabel.setText(size&&size<10000?QStringLiteral("< 0.01 Mb"):QString::number(double(size)/1000000.,'f',2)+" Mb");buttons.button(QDialogButtonBox::Save)->setEnabled(true);
+        showResult(size&&size<10000?QStringLiteral("< 0.01 Mb"):QString::number(double(size)/1000000.,'f',2)+" Mb",true);buttons.button(QDialogButtonBox::Save)->setEnabled(true);
         dialog.setProperty("readyExportPath",readyPath);dialog.setProperty("readyExportGeneration",generation);
     });
     connect(&debounce,&QTimer::timeout,&dialog,start);
-    connect(&progress,&QTimer::timeout,&dialog,[&]{if(running&&runningGeneration==generation)bytesLabel.setText(QString("Encoding %1%").arg(percent->load()));});
+    connect(&progress,&QTimer::timeout,&dialog,[&]{if(running&&runningGeneration==generation)showResult(QString("Encoding %1%").arg(percent->load()),false);});
     auto applyKind=[&]{for(auto& box:channels)layout.setRowVisible(&box,kind()==ExportKind::ChannelPack);const bool matteUsed=kind()==ExportKind::Jpeg||kind()==ExportKind::Pdf||(kind()==ExportKind::Png&&!transparency.isChecked())||(kind()==ExportKind::Tiff&&colorMode.currentIndex()==1);colorMode.setEnabled(cmykAllowed());profileButton.setEnabled(cmykAllowed()&&colorMode.currentIndex()==1);quality.setEnabled(kind()==ExportKind::Jpeg);matte.setEnabled(matteUsed);layout.setRowVisible(&matte,matteUsed||kind()==ExportKind::Png);scale.setEnabled(kind()==ExportKind::Pdf);layout.setRowVisible(&qualityRow,kind()==ExportKind::Jpeg);layout.setRowVisible(&jpegMode,kind()==ExportKind::Jpeg);layout.setRowVisible(&transparency,kind()==ExportKind::Png);layout.setRowVisible(&interlaced,kind()==ExportKind::Png);layout.setRowVisible(&scale,kind()==ExportKind::Pdf);layout.setRowVisible(&pageSize,kind()==ExportKind::Pdf);animatedPreview.setVisible(kind()==ExportKind::Gif);};
     for(auto& box:channels)connect(&box,&QComboBox::currentIndexChanged,&dialog,changed);
     connect(&colorMode,&QComboBox::currentIndexChanged,&dialog,[&]{applyKind();changed();});

@@ -356,7 +356,9 @@ protected:
             painter.setBrush(QColor(layer_panel::hover));
             painter.drawRoundedRect(QRectF(rect()), 6, 6);
         }
-        painter.setPen(QPen(QColor(228, 229, 231, isChecked() ? 235 : 120), 1.3));
+        QColor outline(layer_panel::primary);
+        outline.setAlpha(isChecked() ? 235 : 120);
+        painter.setPen(QPen(outline, 1.3));
         painter.setBrush(Qt::NoBrush);
         painter.drawEllipse(QRectF(7.5, 10.2, 11, 6.4));
         painter.setPen(Qt::NoPen);
@@ -863,12 +865,16 @@ void CameraRawPanel::build() {
         swatch->setCheckable(true);
         swatch->setChecked(i == 0);
         swatch->setFixedSize(28, 28);
+        // A click takes the focus, so that Tab and the arrow keys go on from the clicked swatch.
+        swatch->setFocusPolicy(Qt::StrongFocus);
         swatch->setAccessibleName(filters::CameraRawMixerSettings::names[size_t(i)]);
         const auto swatchColor = QColor::fromHsv(int(filters::CameraRawMixerSettings::centers[size_t(i)]), 180, 210);
-        // The chosen family carries a light ring; keyboard focus rings an unchosen one in the accent blue.
-        swatch->setStyleSheet(QString("QToolButton, QToolButton:hover, QToolButton:pressed { background: %1; border: 3px solid transparent; border-radius: 14px; padding: 0; min-width: 0; min-height: 0; }"
+        // The chosen family carries a light ring. Keyboard focus rings an unchosen one in the accent blue, and adds
+        // an accent ring inside the light one on the chosen family.
+        swatch->setStyleSheet(QString("QToolButton, QToolButton:hover, QToolButton:pressed { background: %1; border: 3px solid transparent; border-radius: 14px; padding: 0; min-width: 22px; min-height: 22px; }"
                                       "QToolButton:focus { background: %1; border-color: %3; }"
-                                      "QToolButton:checked, QToolButton:checked:focus { background: %1; border-color: %2; }")
+                                      "QToolButton:checked { background: %1; border-color: %2; }"
+                                      "QToolButton:checked:focus { background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 %1, stop:0.66 %1, stop:0.68 %3, stop:1 %3); border-color: %2; }")
                                   .arg(swatchColor.name(), layer_panel::primary, layer_panel::accent));
         familyGroup->addButton(swatch, i);
         swatches->addWidget(swatch);

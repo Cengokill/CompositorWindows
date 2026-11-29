@@ -12,6 +12,7 @@
 #include <QEventLoop>
 #include <QFormLayout>
 #include <QLineEdit>
+#include <QAccessible>
 #include <QPushButton>
 #include <QProgressBar>
 #include <QSlider>
@@ -37,7 +38,7 @@ void subject_nonmodal(){Fixture f(true);panel(f,"filter.subject","Remove Backgro
 struct ShowCounter:QObject{int shows=0;bool eventFilter(QObject*,QEvent* event)override{if(event->type()==QEvent::Show)++shows;return false;}};
 void subject_modern_style(){ShowCounter counter;Fixture f(true);panel(f,"filter.subject","Remove Background",[&](QDialog& p){
     require(p.property("neutralSurface").toBool()&&!p.findChild<QProgressBar*>(),"neutral surface without a stock progress bar");
-    auto* bar=p.findChild<QWidget*>("subjectProgress");require(bar,"shared export bar");bar->installEventFilter(&counter);
+    auto* bar=p.findChild<QWidget*>("subjectProgress");require(bar,"shared export bar");auto* spoken=QAccessible::queryAccessibleInterface(bar);require(spoken&&spoken->role()==QAccessible::ProgressBar&&spoken->text(QAccessible::Name)=="Background removal progress","the bar is announced as a progress bar");bar->installEventFilter(&counter);
     wait([&]{return bar->isVisible()||apply(p)->isEnabled();},"foreground stage started");require(bar->isVisible()&&!apply(p)->isEnabled(),"bar shows while the foreground is found");
     ready(p);require(!bar->isVisible(),"bar hides once the preview is ready");
     auto* box=p.findChild<QDialogButtonBox*>();require(apply(p)->property("dialogPill").toBool()&&apply(p)->property("primary").toBool(),"Apply is the primary capsule");require(box->button(QDialogButtonBox::Cancel)->property("dialogPill").toBool()&&!box->button(QDialogButtonBox::Cancel)->property("primary").toBool(),"Cancel is a quiet capsule");
