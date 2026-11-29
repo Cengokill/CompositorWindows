@@ -4,6 +4,7 @@
 #include "PixelFilters.h"
 #include <type_traits>
 #include "CameraRaw.h"
+#include "BlurGpu.h"
 #include "graphics/ParallelBatch.h"
 #include "graphics/PixelAlgorithms.h"
 extern "C" {
@@ -14,6 +15,7 @@ extern "C" {
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <type_traits>
 #include <stdexcept>
@@ -55,6 +57,39 @@ template<class T> std::vector<T> gaussian(const std::vector<T>& source,int w,int
     const int passTop=needed?std::max(0,top-r):0,passBottom=needed?std::min(h,bottom+r):h;
     for(int y=passTop;y<passBottom;++y){cancel(limits);for(int x=left;x<right;++x){if((x&255)==0)cancel(limits);double sum[4]{};for(int k=-r;k<=r;++k){const int xx=along(x+k,w,clamp.left,clamp.right);if(xx<0)continue;const auto* p=&source[(std::size_t(y)*w+xx)*4];const double weight=weights[k+r];for(int c=0;c<4;++c)sum[c]+=p[c]*weight;}for(int c=0;c<4;++c)pass[(std::size_t(y)*w+x)*4+c]=float(sum[c]);}}
     for(int y=top;y<bottom;++y){cancel(limits);for(int x=left;x<right;++x){if((x&255)==0)cancel(limits);double sum[4]{};for(int k=-r;k<=r;++k){const int yy=along(y+k,h,clamp.top,clamp.bottom);if(yy<0)continue;const float* p=&pass[(std::size_t(yy)*w+x)*4];const double weight=weights[k+r];for(int c=0;c<4;++c)sum[c]+=p[c]*weight;}for(int c=0;c<4;++c)output[(std::size_t(y)*w+x)*4+c]=blurValue<T>(sum[c]);}}
+    return output;
+}
+// The Gaussian Blur filter: the same passes, needed region and edges as gaussian(), summed in float.
+// Each tap adds a shifted source row (horizontal pass) or a whole pass row (vertical pass): contiguous
+// runs that the compiler vectorizes. Rows run in parallel. A value can differ from gaussian() by one level.
+template<class T> std::vector<T> gaussianBlur(const std::vector<T>& source,int w,int h,double sigma,const Limits& limits,LayerSides clamp={}){
+    const auto weights=gaussianWeights(sigma);const int r=int(weights.size()/2);std::vector<float> taps(weights.size());std::transform(weights.begin(),weights.end(),taps.begin(),[](double weight){return float(weight);});
+    const auto& needed=limits.needed;
+    const int left=needed?needed->left:0,right=needed?needed->right:w,top=needed?needed->top:0,bottom=needed?needed->bottom:h;
+    const int passTop=needed?std::max(0,top-r):0,passBottom=needed?std::min(h,bottom+r):h;
+    if constexpr(std::is_same_v<T,std::uint8_t>){
+        // Large 8-bit work runs on the GPU when one is usable; it rounds the same float sums.
+        constexpr double gpuMinimumWork=1e9;
+        const double work=double(right-left)*double(passBottom-passTop+bottom-top)*double(taps.size());
+        if(work>=gpuMinimumWork)
+            if(auto result=gaussianBlurGpu(source,w,h,taps,{left,top,right,bottom},{clamp.left,clamp.right,clamp.top,clamp.bottom},limits.cancelled))return std::move(*result);
+    }
+    // below[i] is the weight of the first i taps: the taps beyond a clamped edge repeat its pixel.
+    std::vector<double> below(weights.size()+1);for(std::size_t i=0;i<weights.size();++i)below[i+1]=below[i]+weights[i];
+    std::vector<float> pass(std::size_t(w)*h*4);std::vector<T> output(source.size());
+    if(left>=right)return output;
+    graphics::runParallelBatch(std::size_t(std::max(0,passBottom-passTop)),0,[&](std::size_t index){const int y=passTop+int(index);cancel(limits);
+        float* row=&pass[std::size_t(y)*w*4];const T* line=&source[std::size_t(y)*w*4];
+        for(int k=-r;k<=r;++k){const int first=std::max(left,-k),last=std::min(right,w-k);if(first>=last)continue;
+            const T* in=line+std::ptrdiff_t(first+k)*4;float* sum=row+std::size_t(first)*4;const float weight=taps[std::size_t(k+r)];const int n=(last-first)*4;
+            for(int i=0;i<n;++i)sum[i]+=weight*float(in[i]);}
+        if(clamp.left)for(int x=left;x<std::min(right,r);++x){const float mass=float(below[std::size_t(r-x)]);for(int c=0;c<4;++c)row[std::size_t(x)*4+c]+=mass*float(line[c]);}
+        if(clamp.right)for(int x=std::max(left,w-r);x<right;++x){const float mass=float(below.back()-below[std::size_t(w-x+r)]);for(int c=0;c<4;++c)row[std::size_t(x)*4+c]+=mass*float(line[std::size_t(w-1)*4+c]);}});
+    const std::size_t span=std::size_t(right-left)*4;
+    graphics::runParallelBatch(std::size_t(std::max(0,bottom-top)),0,[&](std::size_t index){const int y=top+int(index);cancel(limits);std::vector<float> sum(span);
+        for(int k=-r;k<=r;++k){const int yy=along(y+k,h,clamp.top,clamp.bottom);if(yy<0)continue;
+            const float* in=&pass[(std::size_t(yy)*w+left)*4];const float weight=taps[std::size_t(k+r)];for(std::size_t i=0;i<span;++i)sum[i]+=weight*in[i];}
+        T* target=&output[(std::size_t(y)*w+left)*4];for(std::size_t i=0;i<span;++i)target[i]=blurValue<T>(sum[i]);});
     return output;
 }
 template<class Sum=float> void boxPass(std::vector<float>& a,std::vector<float>& b,int w,int h,bool horizontal,int radius,LayerSides clamp,const Limits& limits){
@@ -142,9 +177,40 @@ template<class T> std::vector<T> progressive(const std::vector<T>& source,int w,
 template<class T> double sample(const std::vector<T>& p,int w,int h,double x,double y,int channel,LayerSides clamp){
     int ix=int(std::floor(x)),iy=int(std::floor(y));double fx=x-ix,fy=y-iy;auto get=[&](int xx,int yy){xx=along(xx,w,clamp.left,clamp.right);yy=along(yy,h,clamp.top,clamp.bottom);return xx<0||yy<0?0.:double(p[(std::size_t(yy)*w+xx)*4+channel]);};return (get(ix,iy)*(1-fx)+get(ix+1,iy)*fx)*(1-fy)+(get(ix,iy+1)*(1-fx)+get(ix+1,iy+1)*fx)*fy;
 }
+}
+// The bilinear taps along the motion line, merged into integer offsets. Tap k reads (x+k*dx, y+k*dy);
+// for integer x and y that is the same weighted set of four neighbours for every pixel.
+std::vector<MotionCell> motionCells(double sigma,double angle){
+    const auto weights=gaussianWeights(sigma);const int r=int(weights.size()/2);
+    const double a=angle*std::numbers::pi/180,dx=std::cos(a),dy=-std::sin(a);
+    std::map<std::pair<int,int>,double> merged;
+    for(int k=-r;k<=r;++k){const double px=k*dx,py=k*dy;const int ix=int(std::floor(px)),iy=int(std::floor(py));const double fx=px-ix,fy=py-iy,weight=weights[k+r];
+        merged[{iy,ix}]+=weight*(1-fx)*(1-fy);merged[{iy,ix+1}]+=weight*fx*(1-fy);merged[{iy+1,ix}]+=weight*(1-fx)*fy;merged[{iy+1,ix+1}]+=weight*fx*fy;}
+    std::vector<MotionCell> cells;cells.reserve(merged.size());
+    for(const auto& [offset,weight]:merged)if(weight!=0)cells.push_back({offset.second,offset.first,float(weight),0});
+    return cells;
+}
+namespace {
 template<class T> std::vector<T> motion(const std::vector<T>& source,int w,int h,double sigma,double angle,const Limits& limits,LayerSides clamp={}){
-    auto weights=gaussianWeights(sigma);int r=int(weights.size()/2);const double a=angle*std::numbers::pi/180,dx=std::cos(a),dy=-std::sin(a);std::vector<T> out(source.size());
-    for(int y=0;y<h;++y){cancel(limits);for(int x=0;x<w;++x){if((x&63)==0)cancel(limits);std::array<double,4> sum{};for(int k=-r;k<=r;++k)for(int c=0;c<4;++c)sum[c]+=sample(source,w,h,x+k*dx,y+k*dy,c,clamp)*weights[k+r];for(int c=0;c<4;++c)out[(std::size_t(y)*w+x)*4+c]=blurValue<T>(sum[c]);}}return out;
+    const auto cells=motionCells(sigma,angle);
+    // Large 8-bit work runs on the GPU when one is usable. It rounds the same float sums; a value can differ by one level.
+    if constexpr(std::is_same_v<T,std::uint8_t>){
+        constexpr double gpuMinimumWork=1e9;
+        if(double(w)*h*double(cells.size())>=gpuMinimumWork)
+            if(auto result=motionBlurGpu(source,w,h,cells,{clamp.left,clamp.right,clamp.top,clamp.bottom},limits.cancelled))return std::move(*result);
+    }
+    std::vector<T> out(source.size());
+    // Each output row adds shifted source rows: contiguous runs that the compiler vectorizes. Rows run in parallel.
+    graphics::runParallelBatch(std::size_t(h),0,[&](std::size_t row){const int y=int(row);cancel(limits);std::vector<float> sum(std::size_t(w)*4);
+        for(const auto& cell:cells){const int ys=along(y+cell.dy,h,clamp.top,clamp.bottom);if(ys<0)continue;
+            const T* line=&source[std::size_t(ys)*w*4];const float weight=cell.weight;
+            const int first=std::clamp(-cell.dx,0,w),last=std::clamp(w-cell.dx,0,w);
+            if(first<last){const T* in=line+std::ptrdiff_t(first+cell.dx)*4;float* acc=&sum[std::size_t(first)*4];const int n=(last-first)*4;for(int i=0;i<n;++i)acc[i]+=weight*float(in[i]);}
+            // Outside the source: transparent, or the edge pixel on a clamped side.
+            if(clamp.left)for(int x=0;x<first;++x)for(int c=0;c<4;++c)sum[std::size_t(x)*4+c]+=weight*float(line[c]);
+            if(clamp.right)for(int x=last;x<w;++x)for(int c=0;c<4;++c)sum[std::size_t(x)*4+c]+=weight*float(line[std::size_t(w-1)*4+c]);}
+        T* target=&out[std::size_t(y)*w*4];for(int i=0;i<w*4;++i)target[i]=blurValue<T>(sum[i]);});
+    return out;
 }
 struct LensTap {
     int x{},y{};
@@ -582,7 +648,7 @@ std::shared_ptr<const Raster> runPixels(Kind kind,const Raster& source,const Set
     if(kind==Kind::ContentAwareFill&&!selection)throw std::runtime_error("Content-Aware Fill needs a selection");const auto s=raw.normalized();auto original=source.rgba();cancel(limits);const int w=source.width,h=source.height;if(finishingIdentity(kind,s))return Raster::fromRgba(w,h,original.data(),std::size_t(w)*4);auto result=original;cancel(limits);
     if(selection&&empty(*selection))return Raster::fromRgba(w,h,original.data(),std::size_t(w)*4);
     switch(kind){
-        case Kind::GaussianBlur:result=gaussian(original,w,h,s.radius*scale,limits,clamp);break;
+        case Kind::GaussianBlur:result=gaussianBlur(original,w,h,s.radius*scale,limits,clamp);break;
         case Kind::Sharpen:sharpen(result,w,h,s,scale,limits,clamp);break;
         case Kind::MotionBlur:result=motion(original,w,h,s.distance*scale/std::sqrt(12.),s.angle,limits,clamp);break;
         case Kind::ProgressiveBlur:result=progressive(original,w,h,s,scale,limits,clamp);break;
@@ -765,7 +831,7 @@ std::shared_ptr<const DeepImage> runDeepPixels(Kind kind,const DeepImage& source
         result=renderCameraRaw(source,rawSettings,cameraView,nullptr,limits.cancelled);
     }else if(kind==Kind::GaussianBlur||kind==Kind::MotionBlur||kind==Kind::ProgressiveBlur||kind==Kind::RgbSplit){
         auto input=floatsOf(source,limits);
-        auto output=kind==Kind::GaussianBlur?gaussian(input,source.width,source.height,settings.radius*scale,limits,clamp):kind==Kind::ProgressiveBlur?progressive(input,source.width,source.height,settings,scale,limits,clamp):kind==Kind::RgbSplit?rgbSplit(input,source.width,source.height,settings,scale,limits,clamp):motion(input,source.width,source.height,settings.distance*scale/std::sqrt(12.),settings.angle,limits,clamp);
+        auto output=kind==Kind::GaussianBlur?gaussianBlur(input,source.width,source.height,settings.radius*scale,limits,clamp):kind==Kind::ProgressiveBlur?progressive(input,source.width,source.height,settings,scale,limits,clamp):kind==Kind::RgbSplit?rgbSplit(input,source.width,source.height,settings,scale,limits,clamp):motion(input,source.width,source.height,settings.distance*scale/std::sqrt(12.),settings.angle,limits,clamp);
         result=deepFromFloats(source,output,limits);
     }else{
         auto pixels=floatsOf(source,limits);
@@ -825,7 +891,8 @@ static std::shared_ptr<const Raster> selectionBlend(const Raster& output,const R
 Result apply(const Request& request){
     kindCheck(request.kind);cancel(request.limits);if(!request.source||!request.transform.valid())throw std::runtime_error("Filter needs a valid image layer");const auto& original=*request.source;gateSize(original.width,original.height);
     // RGB Split's largest radial preview may be retained after switching back to Linear.
-    const auto maxRetainedMargin=request.kind==Kind::RgbSplit?blurMargin(request.kind,Settings{.rgbSplitDistance=200,.rgbSplitBlur=400,.rgbSplitRadial=true}):1002;
+    // A Motion Blur margin is distance + 2, so its largest retained value is for the maximum distance (2000).
+    const auto maxRetainedMargin=request.kind==Kind::RgbSplit?blurMargin(request.kind,Settings{.rgbSplitDistance=200,.rgbSplitBlur=400,.rgbSplitRadial=true}):request.kind==Kind::MotionBlur?blurMargin(request.kind,Settings{.distance=2000}):1002;
     if(!std::isfinite(request.retainedBlurMargin)||request.retainedBlurMargin<0||request.retainedBlurMargin>maxRetainedMargin)throw std::runtime_error("Invalid retained blur margin");
     Result result{request.source,request.transform,{0,0,original.width,original.height},1,false,{}};auto settings=request.settings.normalized();if(request.selection){if(!request.selection->coverage)throw std::runtime_error("Present selection must have coverage");checkSelection(*request.selection->coverage);if(std::abs(std::int64_t(request.selection->originX))>30000||std::abs(std::int64_t(request.selection->originY))>30000)throw std::runtime_error("Source selection origin exceeds supported extent");if(empty(*request.selection->coverage))return result;}
     if(request.kind==Kind::CameraRaw)return applyCameraRaw(request,std::move(result));
