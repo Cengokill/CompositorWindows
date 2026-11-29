@@ -21,6 +21,7 @@
 #include <QImage>
 #include <QKeyEvent>
 #include <QMimeData>
+#include <QShortcut>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QStandardItemModel>
@@ -384,17 +385,22 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
         createCanvas(Raster::fromRgba(image.width(),image.height(),image.constBits(),size_t(image.bytesPerLine())));
         return true;
     };
-    auto*keys=new NewCanvasKeyFilter([createCanvas,createFromImage](const QKeyEvent& key){
-        const auto mods=key.modifiers()&~Qt::KeypadModifier;
-        if((key.key()==Qt::Key_Return||key.key()==Qt::Key_Enter)&&mods==Qt::NoModifier){createCanvas(nullptr);return true;}
-        if(key.key()!=Qt::Key_V||mods!=Qt::ControlModifier)return false;
+    // Ctrl+V of an image with no text on the clipboard. Text stays with the focused field, so a copied image with text pastes as text.
+    const auto pasteImageAsCanvas=[createFromImage]{
         const auto* clipboard=QApplication::clipboard();const auto* mime=clipboard->mimeData();
-        // Text stays with the spin boxes, so a copied image with text is left to paste as text.
         if(!mime||mime->hasText())return false;
         auto image=clipboard->image();if(image.isNull()&&mime->hasFormat("image/png"))image=QImage::fromData(mime->data("image/png"));
         return !image.isNull()&&createFromImage(std::move(image));
+    };
+    auto*keys=new NewCanvasKeyFilter([createCanvas,pasteImageAsCanvas](const QKeyEvent& key){
+        const auto mods=key.modifiers()&~Qt::KeypadModifier;
+        if((key.key()==Qt::Key_Return||key.key()==Qt::Key_Enter)&&mods==Qt::NoModifier){createCanvas(nullptr);return true;}
+        return key.key()==Qt::Key_V&&mods==Qt::ControlModifier&&pasteImageAsCanvas();
     },raw->welcome);
     for(auto*child:panel->findChildren<QWidget*>())if(!qobject_cast<QAbstractButton*>(child))child->installEventFilter(keys);
+    // Focus outside the card, such as the tab bar, never reaches the key filter, so Ctrl+V is also a shortcut of the card's page.
+    auto*paste=new QShortcut(QKeySequence::Paste,raw->welcome);paste->setObjectName("newCanvasPasteShortcut");paste->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(paste,&QShortcut::activated,raw->welcome,[pasteImageAsCanvas]{pasteImageAsCanvas();});
     row->addWidget(panel);row->addStretch();outer->addLayout(row);outer->addStretch();raw->page->addWidget(raw->welcome);raw->page->addWidget(raw->canvas);
     projects_.push_back(std::move(project));const auto index=tabs_->addTab(raw->page,raw->defaultTitle);tabs_->setCurrentIndex(index);switchProject();width->setFocus();return *raw;
 }
