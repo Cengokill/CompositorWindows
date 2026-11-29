@@ -346,12 +346,14 @@ void MainWindow::setupLayerFooter() {
         ui::makeGlassMenu(menu);
         button->setMenu(menu);
         row->addWidget(button);
-        return menu;
+        return button;
     };
-    auto* adjustmentMenu = addMenu("circle", "layerAdjustmentButton", "New adjustment layer",
-                                   "New adjustment layer", "layerAdjustmentFooterMenu");
-    auto* filterMenu = addMenu("checker-circle", "layerFilterLayerButton", "New filter layer",
-                               "New filter layer", "layerFilterLayerFooterMenu");
+    auto* adjustmentButton = addMenu("circle", "layerAdjustmentButton", "New adjustment layer",
+                                     "New adjustment layer", "layerAdjustmentFooterMenu");
+    auto* filterButton = addMenu("checker-circle", "layerFilterLayerButton", "New filter layer",
+                                 "New filter layer", "layerFilterLayerFooterMenu");
+    auto* adjustmentMenu = adjustmentButton->menu();
+    auto* filterMenu = filterButton->menu();
     // Select the registered live-adjustment commands by ID, in their menu order, so
     // renamed menu labels cannot empty these menus.
     const QString liveAdjustment = "adjust.new.";
@@ -363,8 +365,8 @@ void MainWindow::setupLayerFooter() {
         (imageAdjustments.contains(id.mid(liveAdjustment.size())) ? adjustmentMenu : filterMenu)->addAction(action);
     }
     // The command registry decides what can run; each button is greyed when none of its entries can.
-    for (auto* menu : {adjustmentMenu, filterMenu}) {
-        auto* button = menu->parentWidget();
+    for (auto* button : {adjustmentButton, filterButton}) {
+        auto* menu = button->menu();
         const auto sync = [button, menu] {
             const auto actions = menu->actions();
             button->setEnabled(std::any_of(actions.begin(), actions.end(),
@@ -373,7 +375,7 @@ void MainWindow::setupLayerFooter() {
         for (auto* action : menu->actions()) connect(action, &QAction::enabledChanged, button, sync);
         sync();
     }
-    auto* effectsMenu = addMenu("sparkles", "layerEffectsButton", "Effects", "Add layer effect", "layerEffectsMenu");
+    auto* effectsMenu = addMenu("sparkles", "layerEffectsButton", "Effects", "Add layer effect", "layerEffectsMenu")->menu();
     const std::pair<const char*, int> effects[]{{"Stroke", 0}, {"Drop Shadow", 1}, {"Color Overlay", 2},
         {"Inner Shadow", 3}, {"Outer Glow", 4}, {"Inner Glow", 5}};
     for (const auto& effect : effects) {
