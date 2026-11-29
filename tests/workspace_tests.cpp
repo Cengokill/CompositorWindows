@@ -43,6 +43,23 @@ test("new_tab_clipboard_defaults_and_close_last",[]{
  action(w,"&New Canvas…");auto*tabs=w.findChild<QTabWidget*>();check(tabs->count()==2,"New did not create an empty tab");auto*page=tabs->currentWidget();check(control<QDoubleSpinBox>(page,"newCanvasWidth")->value()==23&&control<QDoubleSpinBox>(page,"newCanvasHeight")->value()==17&&control<QComboBox>(page,"newCanvasPreset")->currentIndex()==0,"New tab omitted clipboard dimensions");
  action(w,"Close Project");action(w,"Close Project");check(tabs->count()==1&&tabs->currentWidget()->findChild<QWidget*>("newCanvasWelcome"),"Closing final tab did not retain empty workspace");
 });
+test("new_canvas_enter_creates_canvas",[]{
+ MainWindow w(true);auto&p=w.addEmptyProject();auto*width=control<QDoubleSpinBox>(p.welcome,"newCanvasWidth");
+ width->setValue(91);control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->setValue(67);QTest::keyClick(width,Qt::Key_Return);
+ check(p.document&&p.document->width==91&&p.document->height==67&&p.document->layers.size()==1&&p.history.undoCount()==0,"Enter did not create the canvas from the card");
+});
+test("new_canvas_ctrl_v_image_creates_canvas_of_image_size",[]{
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);QApplication::clipboard()->setImage(image);
+ MainWindow w(true);auto&p=w.addEmptyProject();QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1&&p.document->layers[0].name=="Paste","Ctrl+V did not create a canvas of the image size with one Paste layer");
+ const auto bytes=p.document->layers[0].raster->rgba();check(bytes.size()>=4&&bytes[0]==0&&bytes[1]==255&&bytes[2]==0&&bytes[3]==255,"Pasted layer lost the copied pixels");
+ check(p.history.undoCount()==0&&p.history.modified(),"Ctrl+V canvas is not one New Canvas history step");
+});
+test("new_canvas_ctrl_v_without_image_creates_nothing",[]{
+ QApplication::clipboard()->clear();
+ MainWindow w(true);auto&p=w.addEmptyProject();QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(!p.document&&p.page->currentWidget()==p.welcome,"Ctrl+V without an image changed the card");
+});
 test("new_canvas_preset_leaves_on_print_change",[]{
  MainWindow w(true);auto&p=w.addEmptyProject();
  auto*preset=control<QComboBox>(p.welcome,"newCanvasPreset");auto*unit=control<QComboBox>(p.welcome,"newCanvasUnit");auto*resolution=control<QSpinBox>(p.welcome,"newCanvasResolution");auto*width=control<QDoubleSpinBox>(p.welcome,"newCanvasWidth");
