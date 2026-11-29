@@ -244,7 +244,7 @@ std::shared_ptr<const Raster> applyAdjustment(std::shared_ptr<const Raster> sour
           return lensPreview(*source,*reduced,*filtered,cancelled);
       }
   }
-  return filters::runPixels(kind,*source,filter,(s.kind>=12?1/region.unitsPerPixel:1),s.seed,selection,limits);}
+  return filters::runPixels(kind,*source,filter,1/region.unitsPerPixel,s.seed,selection,limits);}
  std::vector<std::array<float,3>> colors;if(s.kind==0)colors=cube(s);std::array<float,768> lut{};if(s.kind>=1&&s.kind<=3)lut=tables(s);std::array<uint8_t,768> gradientLut{};if(s.kind==4)gradientLut=gradient(s);
  cancel();auto result=std::make_shared<Raster>(*source);bool any=false;const int columns=(source->width+255)/256;
  for(int ty=0;ty<source->height;ty+=256)for(int tx=0;tx<source->width;tx+=256){cancel();int w=std::min(256,source->width-tx),h=std::min(256,source->height-ty);size_t index=size_t(ty/256)*columns+tx/256;auto original=source->tiles[index];
@@ -299,7 +299,7 @@ std::shared_ptr<const DeepImage> applyAdjustment(std::shared_ptr<const DeepImage
                 return lensPreview(*source,*reduced,*filtered,cancelled);
             }
         }
-        return filters::runDeepPixels(kind,*source,filter,(s.kind>=12?1/region.unitsPerPixel:1),s.seed,selection,limits);}
+        return filters::runDeepPixels(kind,*source,filter,1/region.unitsPerPixel,s.seed,selection,limits);}
     // HDR highlights stay on the normalized 8-bit operators. Unorm16 keeps the
     // retained samples and evaluates the same formulas in floating light.
     if(source->isHdr()&&s.kind!=1&&s.kind!=2&&s.kind!=3){

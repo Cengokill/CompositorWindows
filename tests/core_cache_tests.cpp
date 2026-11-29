@@ -104,6 +104,78 @@ void blank_culling(){Document d;d.width=d.height=30000;Layer l;l.id=newId();l.ra
 
 void lod_offscreen_invalidation(){auto d=document(768,64);d.width=2304;d.layers[0].transform.width=2304;CompositeCache cache;auto left=cache.renderViewport(d,0,0,512,64,2,1,3);auto right=cache.renderViewport(d,1536,0,512,64,2,1,3);std::vector<Pixel> blue(256*64,{0,0,255,255});d.layers[0].raster=d.layers[0].raster->replacing(512,0,256,64,blue.data(),256);auto leftAfter=cache.renderViewport(d,0,0,512,64,2,1,3);REQUIRE(leftAfter.raster->tiles[0]==left.raster->tiles[0]);auto rightAfter=cache.renderViewport(d,1536,0,512,64,2,1,3);REQUIRE(rightAfter.unitsPerPixel==2&&rightAfter.raster->tiles[0]!=right.raster->tiles[0]&&rightAfter.raster->pixel(0,0).b==191);}
 void blur_adjustment_tile_seam(){Document d;d.id=newId();d.width=512;d.height=32;Layer image;image.id=newId();image.opacity=1;image.raster=Raster::filled(512,32,{255,0,0,255});image.transform={0,0,512,32,0,false,false,Transform::Sampling::Nearest};Layer blur;blur.id=newId();blur.adjustmentJson=effects::defaultAdjustmentJson("Gaussian Blur");blur.transform={0,0,512,32};d.layers={image,blur};auto full=SoftwareRenderer().render(d,0,0,512,32);CompositeCache cache;auto tiled=cache.render(d);REQUIRE(tiled->pixel(255,16)==full->pixel(255,16)&&tiled->pixel(256,16)==full->pixel(256,16));REQUIRE(tiled->pixel(256,16).a>200);}
+std::string blurAdjustmentJson(const char* kind,double radius,double distance){
+    auto json=QJsonDocument::fromJson(QByteArray::fromStdString(effects::defaultAdjustmentJson(kind))).object();
+    json["filterSettings"]=QJsonObject{{"radius",radius},{"angle",0},{"distance",distance},{"amount",20},{"gaussian",false},{"monochromatic",false}};
+    return QJsonDocument(json).toJson(QJsonDocument::Compact).toStdString();
+}
+void blur_adjustment_scaled_tile_seam(){
+    // Zoomed views compose reduced pixels: the blur radius must shrink with them, or it reaches past each tile's margin.
+    constexpr int width=1400,height=1100;
+    std::vector<Pixel> pixels(size_t(width)*height);
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x)pixels[size_t(y)*width+x]={uint8_t((x/48+y/48)%2?255:0),uint8_t((x*7+y*3)%256),uint8_t((x/200)%2?255:30),255};
+    Document d;d.id=newId();d.width=width;d.height=height;
+    Layer image;image.id=newId();image.raster=Raster::fromRgba(width,height,reinterpret_cast<const uint8_t*>(pixels.data()),width*4);image.transform={0,0,double(width),double(height)};
+    Layer blur;blur.id=newId();blur.transform=image.transform;
+    struct Case {const char* kind;filters::Kind filter;double radius,distance,units;};
+    for(const auto& c:{Case{"Gaussian Blur",filters::Kind::GaussianBlur,3,16,2},Case{"Gaussian Blur",filters::Kind::GaussianBlur,20,16,2},Case{"Gaussian Blur",filters::Kind::GaussianBlur,20,16,4},
+            Case{"Gaussian Blur",filters::Kind::GaussianBlur,250,16,4},Case{"Gaussian Blur",filters::Kind::GaussianBlur,3,16,.5},Case{"Motion Blur",filters::Kind::MotionBlur,8,120,2}}){
+        blur.adjustmentJson=blurAdjustmentJson(c.kind,c.radius,c.distance);
+        auto base=d;base.layers={image};auto document=d;document.layers={image,blur};
+        // The whole picture, blurred in one pass.
+        const double extent=c.filter==filters::Kind::MotionBlur?c.distance+2:c.radius*3+2;
+        const int margin=int(std::ceil(extent/c.units))+4,columns=int(std::ceil(width/c.units)),rows=int(std::ceil(height/c.units));
+        const bool zoomedIn=c.units<1;
+        const int shownColumns=zoomedIn?700:columns,shownRows=zoomedIn?600:rows;
+        const auto input=SoftwareRenderer().renderScaled(base,-margin*c.units,-margin*c.units,shownColumns+2*margin,shownRows+2*margin,c.units);
+        filters::Settings settings;settings.radius=c.radius;settings.distance=c.distance;settings.angle=0;
+        const auto whole=filters::runPixels(c.filter,*input,settings,1/c.units,0);
+        CompositeCache cache;
+        // The second view is a pan by whole pixels of every grid used here.
+        for(const double pan:{0.,128.}){
+            const auto view=cache.renderViewport(document,pan,pan,shownColumns*c.units-pan,shownRows*c.units-pan,c.units,64,256);
+            REQUIRE(view.unitsPerPixel==c.units);
+            const int ox=int(std::lround(view.documentX/c.units)),oy=int(std::lround(view.documentY/c.units));
+            for(int y=0;y<view.raster->height;++y)for(int x=0;x<view.raster->width;++x){
+                if(ox+x<0||oy+y<0||ox+x>=shownColumns||oy+y>=shownRows||!covered(view,x,y))continue;
+                const auto actual=view.raster->pixel(x,y),expected=whole->pixel(margin+ox+x,margin+oy+y);
+                if(actual!=expected)throw std::runtime_error(std::string(c.kind)+" radius "+std::to_string(c.radius)+" units "+std::to_string(c.units)+" differs at "+std::to_string(ox+x)+","+std::to_string(oy+y)+": "+std::to_string(actual.r)+"/"+std::to_string(actual.a)+" expected "+std::to_string(expected.r)+"/"+std::to_string(expected.a));
+            }
+        }
+    }
+}
+void blur_adjustment_scaled_strength(){
+    // A reduced view must look like the export reduced by as much, in 8-bit and HDR documents.
+    constexpr int width=1024,height=64;
+    std::vector<Pixel> pixels(size_t(width)*height);
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x){const uint8_t v=x<512?0:255;pixels[size_t(y)*width+x]={v,v,v,255};}
+    Document d;d.id=newId();d.width=width;d.height=height;
+    Layer image;image.id=newId();image.raster=Raster::fromRgba(width,height,reinterpret_cast<const uint8_t*>(pixels.data()),width*4);image.transform={0,0,double(width),double(height),0,false,false,Transform::Sampling::Nearest};
+    Layer blur;blur.id=newId();blur.transform=image.transform;
+    for(const bool hdr:{false,true})for(const auto* kind:{"Gaussian Blur","Motion Blur"}){
+        blur.adjustmentJson=blurAdjustmentJson(kind,40,120);
+        auto document=d;document.layers={image,blur};
+        if(hdr)document.layers.front().deep=deepFromRaster(*image.raster);
+        const auto full=SoftwareRenderer().render(document,0,0,width,height);
+        const auto reduced=SoftwareRenderer().renderScaled(document,0,0,width/4,height/4,4);
+        // The middle row, away from the transparent canvas edges.
+        for(int x=64;x<192;++x){
+            int sum=0;for(int i=0;i<4;++i)sum+=full->pixel(x*4+i,32).r;
+            const int expected=(sum+2)/4,actual=reduced->pixel(x,8).r;
+            if(std::abs(actual-expected)>6)throw std::runtime_error(std::string(hdr?"HDR ":"")+kind+" strength differs at "+std::to_string(x)+": "+std::to_string(actual)+" expected "+std::to_string(expected));
+        }
+    }
+}
+void motion_blur_adjustment_painted_reach(){
+    // Motion Blur spreads farther than half its distance: no tile within its reach may be culled as empty.
+    Document d;d.id=newId();d.width=768;d.height=64;
+    Layer image;image.id=newId();image.raster=Raster::filled(400,64,{255,255,255,255});image.transform={0,0,400,64,0,false,false,Transform::Sampling::Nearest};
+    Layer blur;blur.id=newId();blur.adjustmentJson=blurAdjustmentJson("Motion Blur",8,200);blur.transform={0,0,768,64};
+    d.layers={image,blur};
+    const auto full=SoftwareRenderer().render(d,0,0,768,64);
+    REQUIRE(full->pixel(520,32).a>0);
+    CompositeCache cache;equal(*cache.render(d),*full);
+}
 void tonal_adjustment_tile_seam(){
     Document d;d.id=newId();d.width=512;d.height=32;std::vector<Pixel> pixels(512*32);for(int y=0;y<32;++y)for(int x=0;x<512;++x)pixels[size_t(y)*512+x]={uint8_t((x*17+y*3)%256),uint8_t((x*7+y*19)%256),uint8_t((x*13+y*11)%256),255};
     Layer image;image.id=newId();image.raster=Raster::filled(512,32,{})->replacing(0,0,512,32,pixels.data(),512);image.transform={0,0,512,32,0,false,false,Transform::Sampling::Nearest};Layer tonal;tonal.id=newId();tonal.transform={0,0,512,32};auto json=QJsonDocument::fromJson(QByteArray::fromStdString(effects::defaultAdjustmentJson("Tonal Contrast"))).object();auto group=json["filterLayerSettings"].toObject();auto settings=group["tonal"].toObject();settings["radius"]=4;settings["amount"]=100;group["tonal"]=settings;json["filterLayerSettings"]=group;tonal.adjustmentJson=QJsonDocument(json).toJson(QJsonDocument::Compact).toStdString();d.layers={image,tonal};
@@ -673,4 +745,4 @@ void reduce_noise_concurrent_compute_joins(){
     REQUIRE(foreground.size()==1&&worker.size()==1&&foreground.front().second&&foreground.front().second==worker.front().second);
     equal(*foreground.front().second,*filtered(*d.layers[0].raster));
 }
-int main(int argc,char** argv){std::map<std::string,void(*)()> tests{{"sharpen_adjustment_tile_seam",sharpen_adjustment_tile_seam},{"lens_global_cache",lens_global_cache},{"lens_large_viewport",lens_large_viewport},{"lens_large_full_render",lens_large_full_render},{"tonal_adjustment_tile_seam",tonal_adjustment_tile_seam},{"vignette_cache",vignette_cache},{"lod_offscreen_invalidation",lod_offscreen_invalidation},{"visibility_tile_paths",visibility_tile_paths},{"partial_metadata_damage",partial_metadata_damage},{"group_visibility_damage",group_visibility_damage},{"flip_full_frame_matches",flip_full_frame_matches},{"unsupported_blank_adjustment",unsupported_blank_adjustment},{"navigator_overview_isolated",navigator_overview_isolated},{"blur_adjustment_tile_seam",blur_adjustment_tile_seam},{"rgb_split_adjustment_tile_seam",rgb_split_adjustment_tile_seam},{"filter_default_points_tiles",filter_default_points_tiles},{"progressive_deep_scaled",progressive_deep_scaled},{"blank_30000",blank_30000},{"identity_fastpath",identity_fastpath},{"identity_fastpath_respects_effects",identity_fastpath_respects_effects},{"normal_equivalence",normal_equivalence},{"offscreen_invalidation",offscreen_invalidation},{"bounded_eviction",bounded_eviction},{"metadata_and_hidden_source",metadata_and_hidden_source},{"full_after_partial",full_after_partial},{"lod_large_content",lod_large_content},{"spatial_adjustments_compose_only_kept_pixels",spatial_adjustments_compose_only_kept_pixels},{"partial_edges_then_pan_and_edit",partial_edges_then_pan_and_edit},{"scaled_renderer_contract",scaled_renderer_contract},{"scaled_grain_partition",scaled_grain_partition},{"outside_and_rejections",outside_and_rejections},{"blank_culling",blank_culling},{"move_translation_damage",move_translation_damage},{"viewport_cancellation_reaches_renderer",viewport_cancellation_reaches_renderer},{"parallel_tiles_match_serial",parallel_tiles_match_serial},{"reduce_noise_matches_filter",reduce_noise_matches_filter},{"reduce_noise_scaled_views",reduce_noise_scaled_views},{"reduce_noise_edges",reduce_noise_edges},{"reduce_noise_structure",reduce_noise_structure},{"reduce_noise_deferred",reduce_noise_deferred},{"reduce_noise_cancel_budget",reduce_noise_cancel_budget},{"reduce_noise_concurrent_compute_joins",reduce_noise_concurrent_compute_joins}};try{if(argc!=2||!tests.contains(argv[1]))throw std::runtime_error("Specify cache test");tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
+int main(int argc,char** argv){std::map<std::string,void(*)()> tests{{"sharpen_adjustment_tile_seam",sharpen_adjustment_tile_seam},{"lens_global_cache",lens_global_cache},{"lens_large_viewport",lens_large_viewport},{"lens_large_full_render",lens_large_full_render},{"tonal_adjustment_tile_seam",tonal_adjustment_tile_seam},{"vignette_cache",vignette_cache},{"lod_offscreen_invalidation",lod_offscreen_invalidation},{"visibility_tile_paths",visibility_tile_paths},{"partial_metadata_damage",partial_metadata_damage},{"group_visibility_damage",group_visibility_damage},{"flip_full_frame_matches",flip_full_frame_matches},{"unsupported_blank_adjustment",unsupported_blank_adjustment},{"navigator_overview_isolated",navigator_overview_isolated},{"blur_adjustment_tile_seam",blur_adjustment_tile_seam},{"blur_adjustment_scaled_tile_seam",blur_adjustment_scaled_tile_seam},{"blur_adjustment_scaled_strength",blur_adjustment_scaled_strength},{"motion_blur_adjustment_painted_reach",motion_blur_adjustment_painted_reach},{"rgb_split_adjustment_tile_seam",rgb_split_adjustment_tile_seam},{"filter_default_points_tiles",filter_default_points_tiles},{"progressive_deep_scaled",progressive_deep_scaled},{"blank_30000",blank_30000},{"identity_fastpath",identity_fastpath},{"identity_fastpath_respects_effects",identity_fastpath_respects_effects},{"normal_equivalence",normal_equivalence},{"offscreen_invalidation",offscreen_invalidation},{"bounded_eviction",bounded_eviction},{"metadata_and_hidden_source",metadata_and_hidden_source},{"full_after_partial",full_after_partial},{"lod_large_content",lod_large_content},{"spatial_adjustments_compose_only_kept_pixels",spatial_adjustments_compose_only_kept_pixels},{"partial_edges_then_pan_and_edit",partial_edges_then_pan_and_edit},{"scaled_renderer_contract",scaled_renderer_contract},{"scaled_grain_partition",scaled_grain_partition},{"outside_and_rejections",outside_and_rejections},{"blank_culling",blank_culling},{"move_translation_damage",move_translation_damage},{"viewport_cancellation_reaches_renderer",viewport_cancellation_reaches_renderer},{"parallel_tiles_match_serial",parallel_tiles_match_serial},{"reduce_noise_matches_filter",reduce_noise_matches_filter},{"reduce_noise_scaled_views",reduce_noise_scaled_views},{"reduce_noise_edges",reduce_noise_edges},{"reduce_noise_structure",reduce_noise_structure},{"reduce_noise_deferred",reduce_noise_deferred},{"reduce_noise_cancel_budget",reduce_noise_cancel_budget},{"reduce_noise_concurrent_compute_joins",reduce_noise_concurrent_compute_joins}};try{if(argc!=2||!tests.contains(argv[1]))throw std::runtime_error("Specify cache test");tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
