@@ -22,6 +22,29 @@ bool canCheckWithoutBlocking(const QString& path){
     const wchar_t root[]{wchar_t(path[0].unicode()),L':',L'\\',L'\0'};
     return GetDriveTypeW(root)==DRIVE_FIXED;
 }
+constexpr qsizetype labelPartLimit=60;
+QString elideMiddle(const QString& text){
+    if(text.size()<=labelPartLimit)return text;
+    auto head=(labelPartLimit-1)/2;
+    auto tail=text.size()-(labelPartLimit-1-head);
+    if(text[head-1].isHighSurrogate())--head;
+    if(text[tail].isLowSurrogate())++tail;
+    return text.left(head)+QChar(0x2026)+text.mid(tail);
+}
+// Keeps the drive or network share and as many closing folders as fit.
+QString shortLocation(const QString& location){
+    if(location.size()<=labelPartLimit)return location;
+    const auto parts=location.split('\\');
+    const qsizetype rootParts=location.startsWith("\\\\")?4:1;
+    const auto root=parts.mid(0,rootParts).join('\\')+'\\';
+    QString closing;
+    for(auto index=parts.size()-1;index>=rootParts;--index){
+        const auto longer='\\'+parts[index]+closing;
+        if(root.size()+1+longer.size()>labelPartLimit)break;
+        closing=longer;
+    }
+    return closing.isEmpty()?elideMiddle(location):root+QChar(0x2026)+closing;
+}
 void store(QSettings& settings,const QStringList& paths){
     if(paths.isEmpty())settings.remove(recentProjectsKey);else settings.setValue(recentProjectsKey,paths);
     settings.sync();
@@ -57,13 +80,19 @@ QStringList pruneRecentProjects(QSettings& settings){
 }
 void clearRecentProjects(QSettings& settings){store(settings,{});}
 QStringList recentProjectLabels(const QStringList& paths){
-    QStringList labels;
+    const auto separator=QString::fromUtf8(" \u2014 ");
+    QStringList shortened,full;
     for(const auto& path:paths){
         const QFileInfo info(path);
+        const auto location=QDir::toNativeSeparators(info.absolutePath());
+        shortened.push_back(elideMiddle(info.fileName())+separator+shortLocation(location));
+        full.push_back(info.fileName()+separator+location);
+    }
+    QStringList labels;
+    for(qsizetype index=0;index<paths.size();++index){
         int matches=0;
-        for(const auto& other:paths)if(QFileInfo(other).fileName().compare(info.fileName(),Qt::CaseInsensitive)==0)++matches;
-        auto label=info.fileName();
-        if(matches>1)label+=QString::fromUtf8(" \u2014 ")+QDir::toNativeSeparators(info.absolutePath());
+        for(const auto& other:shortened)if(other.compare(shortened[index],Qt::CaseInsensitive)==0)++matches;
+        auto label=matches>1?full[index]:shortened[index];
         labels.push_back(label.replace('&',"&&"));
     }
     return labels;

@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 #include "ui/WhatsNew.h"
+#include "ui/AutomationSettings.h"
 #include "AppLogging.h"
 #include "persistence/ProjectStore.h"
 #include "imaging/wic_codec.h"
@@ -45,6 +46,10 @@ int main(int argc,char**argv){
             compositor::exportDocumentAtomic(d,std::filesystem::path(args[output+1].toStdWString()),options,limits);return 0;
         }catch(const std::exception&e){QTextStream(stderr)<<e.what()<<Qt::endl;return 2;}
     }
+    // Declared before the window, which can still write settings while it is destroyed.
+    std::unique_ptr<QTemporaryDir> automationSettings;
+    try{automationSettings=compositor::ui::isolateAutomationSettings(args);}
+    catch(const std::exception&e){QTextStream(stderr)<<e.what()<<Qt::endl;return 2;}
     compositor::MainWindow window(args.contains("--warp"));window.show();
     if(args.contains("--feasibility")||args.contains("--ui-test"))window.addFeasibilityDocument();
     if(args.contains("--ui-test")){
