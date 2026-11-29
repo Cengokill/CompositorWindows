@@ -21,7 +21,6 @@
 #include <QImage>
 #include <QKeyEvent>
 #include <QMimeData>
-#include <QShortcut>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QStandardItemModel>
@@ -79,6 +78,7 @@ constexpr uint64_t solidCanvasPixelBudget=100000000;
 class NewCanvasKeyFilter final : public QObject {
 public:
     NewCanvasKeyFilter(std::function<bool(const QKeyEvent&)> handle,QObject* parent):QObject(parent),handle_(std::move(handle)){}
+    ~NewCanvasKeyFilter() override{if(qApp)qApp->removeEventFilter(this);}
 protected:
     bool eventFilter(QObject* object,QEvent* event) override{
         if(event->type()==QEvent::KeyPress&&handle_(*static_cast<QKeyEvent*>(event)))return true;
@@ -398,9 +398,13 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
         return key.key()==Qt::Key_V&&mods==Qt::ControlModifier&&pasteImageAsCanvas();
     },raw->welcome);
     for(auto*child:panel->findChildren<QWidget*>())if(!qobject_cast<QAbstractButton*>(child))child->installEventFilter(keys);
-    // Focus outside the card, such as the tab bar, never reaches the key filter, so Ctrl+V is also a shortcut of the card's page.
-    auto*paste=new QShortcut(QKeySequence::Paste,raw->welcome);paste->setObjectName("newCanvasPasteShortcut");paste->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(paste,&QShortcut::activated,raw->welcome,[pasteImageAsCanvas]{pasteImageAsCanvas();});
+    // Ctrl+V must work whatever has focus in the window, such as the tab bar, so it is taken application-wide while this card is the visible page of the active window.
+    auto*paste=new NewCanvasKeyFilter([this,raw,pasteImageAsCanvas](const QKeyEvent& key){
+        if(key.key()!=Qt::Key_V||key.modifiers()!=Qt::ControlModifier)return false;
+        if(raw!=current()||raw->page->currentWidget()!=raw->welcome||QApplication::activeWindow()!=this)return false;
+        return pasteImageAsCanvas();
+    },raw->welcome);
+    qApp->installEventFilter(paste);
     row->addWidget(panel);row->addStretch();outer->addLayout(row);outer->addStretch();raw->page->addWidget(raw->welcome);raw->page->addWidget(raw->canvas);
     projects_.push_back(std::move(project));const auto index=tabs_->addTab(raw->page,raw->defaultTitle);tabs_->setCurrentIndex(index);switchProject();width->setFocus();return *raw;
 }

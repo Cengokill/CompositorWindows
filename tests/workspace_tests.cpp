@@ -2,7 +2,6 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QPushButton>
-#include <QShortcut>
 #include <QInputDialog>
 #include <QTimer>
 #include "ui/LayerPanel.h"
@@ -56,13 +55,12 @@ test("new_canvas_ctrl_v_image_creates_canvas_of_image_size",[]{
  const auto bytes=p.document->layers[0].raster->rgba();check(bytes.size()>=4&&bytes[0]==0&&bytes[1]==255&&bytes[2]==0&&bytes[3]==255,"Pasted layer lost the copied pixels");
  check(p.history.undoCount()==0&&p.history.modified(),"Ctrl+V canvas is not one New Canvas history step");
 });
-test("new_canvas_paste_shortcut_creates_canvas_of_image_size",[]{
- // Offscreen QTest key events do not reach window shortcuts, so this activates the card's Paste shortcut itself.
+test("new_canvas_ctrl_v_from_tab_bar_creates_canvas_of_image_size",[]{
+ // Window key events take the same path as a real Ctrl+V, with focus on the tab bar outside the card.
  QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);QApplication::clipboard()->setImage(image);
- MainWindow w(true);auto&p=w.addEmptyProject();auto*paste=control<QShortcut>(p.welcome,"newCanvasPasteShortcut");
- check(paste->context()==Qt::WidgetWithChildrenShortcut&&paste->key()==QKeySequence::Paste,"Paste shortcut is not scoped to the card");
- emit paste->activated();
- check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1&&p.document->layers[0].name=="Paste","Paste shortcut did not create a canvas of the image size");
+ MainWindow w(true);w.show();QTest::qWaitForWindowExposed(&w);auto&p=w.addEmptyProject();auto*tabs=w.findChild<QTabWidget*>();tabs->tabBar()->setFocus();
+ QTest::keyClick(w.windowHandle(),Qt::Key_V,Qt::ControlModifier);QTest::qWait(50);
+ check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1&&p.document->layers[0].name=="Paste","Ctrl+V from the tab bar did not create a canvas of the image size");
 });
 test("new_canvas_ctrl_v_without_image_creates_nothing",[]{
  QApplication::clipboard()->clear();
