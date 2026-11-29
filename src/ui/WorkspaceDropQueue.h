@@ -14,6 +14,8 @@ struct WorkspaceDropRequest {
     bool hasDestination{};
     std::optional<Point> point;
     std::shared_ptr<void> lifetime;
+    // Opaque layer placed under an image that creates the destination's canvas.
+    std::optional<Pixel> background;
     // Runs once after this request settles; owner destruction discards it.
     // Individual provider errors can be reported after readable images import.
     std::function<void(bool cancelled)> completed;
@@ -45,6 +47,7 @@ public:
     void imageFinished(QObject*,bool cancelled);
     void cancel(QObject* destination=nullptr);
     bool idle()const;
+    std::optional<Pixel> background()const;
     bool waitingFor(QObject*)const;
     static WorkspaceDropQueue* find(QObject* parent);
 private:

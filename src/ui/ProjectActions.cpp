@@ -388,15 +388,20 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
     };
     // Ctrl+V of one copied file imports it into this tab, as a drop does. Otherwise, only an image with no text is taken:
     // text stays with the focused field, so a copied image with text pastes as text.
-    const auto pasteImageAsCanvas=[this,raw,createFromImage]{
+    const auto pasteImageAsCanvas=[this,raw,background,createFromImage]{
         const auto* clipboard=QApplication::clipboard();const auto* mime=clipboard->mimeData();
         if(!mime)return false;
         // A file copied in the file explorer has no pixels, and Qt reports its URL as text.
         if(const auto urls=mime->urls();urls.size()==1&&urls.front().isLocalFile()&&QFileInfo(urls.front().toLocalFile()).isFile()){
-            if(ensureWorkspaceDropQueue()->idle())receiveDropPaths({urls.front().toLocalFile()},raw->canvas);
+            if(auto*queue=ensureWorkspaceDropQueue();queue->idle()){
+                ui::WorkspaceDropRequest request;request.paths={urls.front().toLocalFile()};request.destination=raw->canvas;request.hasDestination=true;
+                if(const QColor color=background->currentData().value<QColor>();color.alpha()>0)request.background=Pixel{uint8_t(color.red()),uint8_t(color.green()),uint8_t(color.blue()),255};
+                queue->enqueue(std::move(request));
+            }
             return true;
         }
-        if(mime->hasText())return false;
+        // Not hasText(): it also counts the web address that a browser's "Copy image" adds.
+        if(mime->hasFormat("text/plain"))return false;
         auto image=clipboard->image();if(image.isNull()&&mime->hasFormat("image/png"))image=QImage::fromData(mime->data("image/png"));
         return !image.isNull()&&createFromImage(std::move(image));
     };

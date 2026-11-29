@@ -75,6 +75,26 @@ test("new_canvas_ctrl_v_copied_image_file_opens_it_in_this_tab",[]{
  check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1,"Ctrl+V of a copied image file did not create a canvas of its size");
  check(w.findChild<QTabWidget*>()->count()==1,"Ctrl+V of a copied image file opened another tab");
 });
+test("new_canvas_ctrl_v_copied_image_file_keeps_white_background",[]{
+ QTemporaryDir dir;check(dir.isValid(),"temporary directory");const auto path=dir.filePath("Copied.png");
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);check(image.save(path),"Could not write the source image");
+ auto*mime=new QMimeData;mime->setUrls({QUrl::fromLocalFile(path)});QApplication::clipboard()->setMimeData(mime);
+ MainWindow w(true);w.show();QTest::qWaitForWindowExposed(&w);auto&p=w.addEmptyProject();
+ control<QComboBox>(p.welcome,"newCanvasBackground")->setCurrentIndex(1);
+ QTest::keyClick(w.windowHandle(),Qt::Key_V,Qt::ControlModifier);
+ for(int i=0;i<100&&!p.document;++i)QTest::qWait(50);
+ check(p.document&&p.document->layers.size()==2&&p.document->layers[0].name=="Background"&&p.document->layers[1].name=="Copied"&&p.active==p.document->layers[1].id,"A pasted file ignored the White background");
+ const auto bytes=p.document->layers[0].raster->rgba();check(p.document->layers[0].raster->width==23&&bytes[0]==255&&bytes[1]==255&&bytes[2]==255&&bytes[3]==255,"Background is not opaque white at the image size");
+ check(p.history.undoCount()==0&&w.findChild<QTabWidget*>()->tabText(0).contains("Copied"),"Pasted file with a background changed history or the tab name");
+});
+test("new_canvas_ctrl_v_web_image_copy_creates_canvas",[]{
+ // A browser's "Copy image" adds the image's web address, which Qt reports as text.
+ auto*mime=new QMimeData;QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);mime->setImageData(image);
+ mime->setUrls({QUrl("https://example.test/picture.png")});QApplication::clipboard()->setMimeData(mime);
+ MainWindow w(true);auto&p=w.addEmptyProject();control<QComboBox>(p.welcome,"newCanvasBackground")->setCurrentIndex(1);
+ QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(p.document&&p.document->width==23&&p.document->layers.size()==2&&p.document->layers[0].name=="Background"&&p.document->layers[1].name=="Paste","A web image copy did not create Background and Paste layers");
+});
 test("new_canvas_ctrl_v_large_image_shows_over_white_background",[]{
  QImage image(3072,4096,QImage::Format_ARGB32);image.fill(Qt::green);QApplication::clipboard()->setImage(image);
  MainWindow w(true);auto&p=w.addEmptyProject();control<QComboBox>(p.welcome,"newCanvasBackground")->setCurrentIndex(1);
