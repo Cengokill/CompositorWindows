@@ -193,14 +193,31 @@ ui::ViewportCompositeJob::Request MainWindow::viewportSnapshot(EditorProject& pr
     }
     return request;
 }
+void MainWindow::requestReduceNoise(EditorProject& project,const Document& document){
+    // Dragging a layer moves it on every event; the render after the drop asks again.
+    if(reduceNoiseJob_&&!(transformDrag_&&transformOwner_==&project))reduceNoiseJob_->request(&project,document);
+}
+void MainWindow::applyReduceNoise(const void* owner,ui::ReduceNoiseJob::State state,const QString& error){
+    const auto message=QStringLiteral("Reducing noise…");
+    if(state==ui::ReduceNoiseJob::State::Started){statusBar()->showMessage(message);return;}
+    if(statusBar()->currentMessage()==message)statusBar()->clearMessage();
+    if(state==ui::ReduceNoiseJob::State::Failed){statusBar()->showMessage(error);return;}
+    if(state!=ui::ReduceNoiseJob::State::Finished)return;
+    for(const auto& project:projects_)if(project.get()==owner&&project->canvas){
+        project->canvas->invalidateComposite();project->canvas->update();project->canvas->scheduleNavigator();
+    }
+}
 CompositeViewport MainWindow::brushViewport(EditorProject& project,double x,double y,double width,double height,double units){
     if(!project.document)return {};
     auto request=viewportSnapshot(project,{x,y,width,height,units,true});
+    // A live stroke or preview changes on every event; its result is smoothed once it is committed.
+    if(!request.preview)requestReduceNoise(project,request.document);
     if(request.crop){
         auto* cache=request.document==*project.document?&project.cropViewportCache:nullptr;
-        return ui::renderCropViewport(request.document,*request.crop,x,y,width,height,units,std::move(request.preview),cache);
+        return ui::renderCropViewport(request.document,*request.crop,x,y,width,height,units,std::move(request.preview),cache,{},true);
     }
     project.cropViewportCache={};
+    project.composite.setDeferReduceNoise(true);
     return project.composite.renderViewport(request.document,x,y,width,height,units,64,256,std::move(request.preview));
 }
 bool MainWindow::updateBrush(Point point,bool finish,double pressure){

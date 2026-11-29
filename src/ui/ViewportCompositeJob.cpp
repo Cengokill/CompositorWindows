@@ -27,9 +27,10 @@ ViewportCompositeJob::Result renderSnapshot(const ViewportCompositeJob::Request&
         // This cache belongs to a single worker. Published patches keep only
         // immutable tile owners while the next request updates cache metadata.
         cache.setLensPreviewMaxEdge(request.lensPreviewMaxEdge);
+        cache.setDeferReduceNoise(true);
         if(request.crop)
             result.view=renderCropViewport(request.document,*request.crop,request.x,request.y,
-                request.width,request.height,request.units,request.preview,nullptr,abandoned);
+                request.width,request.height,request.units,request.preview,nullptr,abandoned,true);
         else
             result.view=cache.renderViewport(request.document,request.x,request.y,request.width,
                 request.height,request.units,64,request.retainViewportCache?64:256,request.preview,abandoned);
@@ -99,9 +100,14 @@ MovePreviewJob::Result renderPreview(const MovePreviewJob::Request& request,uint
     const auto abandoned=[&]{return !liveEpoch||liveEpoch->load()!=epoch;};
     if(abandoned()){result.stale=true;return result;}
     try{
-        result.base=SoftwareRenderer().renderScaled(request.back,request.viewX,request.viewY,request.pixelsWide,request.pixelsHigh,request.units);
-        if(request.wantFront&&!abandoned())result.front=SoftwareRenderer().renderScaled(request.front,request.viewX,request.viewY,request.pixelsWide,request.pixelsHigh,request.units);
-        if(request.wantPlate&&!abandoned())result.plate=SoftwareRenderer().renderScaled(request.plate,request.plateX,request.plateY,request.platePixelsWide,request.platePixelsHigh,request.units);
+        // A drag never waits for Reduce Noise: these split documents have no pictures of their own.
+        const auto render=[&](const Document& document,double x,double y,int width,int height){
+            SoftwareRenderer renderer;renderer.deferReduceNoise();
+            return renderer.renderScaled(document,x,y,width,height,request.units);
+        };
+        result.base=render(request.back,request.viewX,request.viewY,request.pixelsWide,request.pixelsHigh);
+        if(request.wantFront&&!abandoned())result.front=render(request.front,request.viewX,request.viewY,request.pixelsWide,request.pixelsHigh);
+        if(request.wantPlate&&!abandoned())result.plate=render(request.plate,request.plateX,request.plateY,request.platePixelsWide,request.platePixelsHigh);
     }catch(const std::exception& error){result.error=QString::fromUtf8(error.what());}
     if(abandoned())result.stale=true;
     return result;

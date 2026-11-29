@@ -25,7 +25,7 @@ The [user guide](docs/user-guide.md) describes each workflow and its limits.
 ### Layers
 
 - Layers and folders, with opacity and blend modes. A folder's opacity dims everything inside it.
-- Layer masks, clipping stacks, and adjustment layers that stay editable, including Vignette, Tonal Contrast, Lens Effects, Sharpen, Progressive Blur, Bloom / Glow and RGB Split.
+- Layer masks, clipping stacks, and adjustment layers that stay editable, including Vignette, Tonal Contrast, Lens Effects, Sharpen, Reduce Noise, Progressive Blur, Bloom / Glow and RGB Split.
 - Layer effects: Drop Shadow, Inner Shadow, Outer Glow, Inner Glow, Stroke and Color Overlay.
 - Duplicate, rename, reorder and nest layers by drag and drop, with a drop indicator that shows where the layer lands. Search the list or show only the selected layers.
 - Merge, group, ungroup and duplicate layers, with Align and Distribute.

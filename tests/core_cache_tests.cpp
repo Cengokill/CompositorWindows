@@ -1,6 +1,8 @@
 #include "core/Document.h"
 #include "core/DocumentExport.h"
 #include "effects/Adjustments.h"
+#include "filters/PixelFilters.h"
+#include "render/ReduceNoiseFrames.h"
 #include "imaging/wic_codec.h"
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -436,4 +438,225 @@ void parallel_tiles_match_serial(){
         doc.layers[2].visible=false;view=cache.renderViewport(doc,0,0,doc.width,doc.height,units,64,256);sameAsSerial(doc,units,view);
     }
 }
-int main(int argc,char** argv){std::map<std::string,void(*)()> tests{{"sharpen_adjustment_tile_seam",sharpen_adjustment_tile_seam},{"lens_global_cache",lens_global_cache},{"lens_large_viewport",lens_large_viewport},{"lens_large_full_render",lens_large_full_render},{"tonal_adjustment_tile_seam",tonal_adjustment_tile_seam},{"vignette_cache",vignette_cache},{"lod_offscreen_invalidation",lod_offscreen_invalidation},{"visibility_tile_paths",visibility_tile_paths},{"partial_metadata_damage",partial_metadata_damage},{"group_visibility_damage",group_visibility_damage},{"flip_full_frame_matches",flip_full_frame_matches},{"unsupported_blank_adjustment",unsupported_blank_adjustment},{"navigator_overview_isolated",navigator_overview_isolated},{"blur_adjustment_tile_seam",blur_adjustment_tile_seam},{"rgb_split_adjustment_tile_seam",rgb_split_adjustment_tile_seam},{"filter_default_points_tiles",filter_default_points_tiles},{"progressive_deep_scaled",progressive_deep_scaled},{"blank_30000",blank_30000},{"identity_fastpath",identity_fastpath},{"identity_fastpath_respects_effects",identity_fastpath_respects_effects},{"normal_equivalence",normal_equivalence},{"offscreen_invalidation",offscreen_invalidation},{"bounded_eviction",bounded_eviction},{"metadata_and_hidden_source",metadata_and_hidden_source},{"full_after_partial",full_after_partial},{"lod_large_content",lod_large_content},{"spatial_adjustments_compose_only_kept_pixels",spatial_adjustments_compose_only_kept_pixels},{"partial_edges_then_pan_and_edit",partial_edges_then_pan_and_edit},{"scaled_renderer_contract",scaled_renderer_contract},{"scaled_grain_partition",scaled_grain_partition},{"outside_and_rejections",outside_and_rejections},{"blank_culling",blank_culling},{"move_translation_damage",move_translation_damage},{"viewport_cancellation_reaches_renderer",viewport_cancellation_reaches_renderer},{"parallel_tiles_match_serial",parallel_tiles_match_serial}};try{if(argc!=2||!tests.contains(argv[1]))throw std::runtime_error("Specify cache test");tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
+// Deterministic grain over flat patches with hard edges.
+std::vector<Pixel> noisyPixels(int width,int height,uint32_t seed=1){
+    std::vector<Pixel> pixels(size_t(width)*height);
+    uint32_t state=seed*2654435761u+1;
+    const auto next=[&]{state^=state<<13;state^=state>>17;state^=state<<5;return int(state%41)-20;};
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+        const bool left=x<width/2,top=y<height/2;
+        const int base[3]={left?60:180,top?90:150,left==top?70:200};
+        const int grain=next();
+        const auto channel=[&](int value){return uint8_t(std::clamp(value+grain+next()/2,0,255));};
+        pixels[size_t(y)*width+x]={channel(base[0]),channel(base[1]),channel(base[2]),255};
+    }
+    return pixels;
+}
+std::shared_ptr<const Raster> rasterOf(const std::vector<Pixel>& pixels,int width,int height){return Raster::fromRgba(width,height,reinterpret_cast<const uint8_t*>(pixels.data()),size_t(width)*4);}
+std::string noiseJson(double strength=70,double details=30,double color=60){
+    auto object=QJsonDocument::fromJson(QByteArray::fromStdString(effects::defaultAdjustmentJson("Reduce Noise"))).object();
+    auto group=object["filterLayerSettings"].toObject();
+    group["reduceNoise"]=QJsonObject{{"strength",strength},{"details",details},{"color",color}};
+    object["filterLayerSettings"]=group;
+    return QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString();
+}
+Layer noiseLayer(const Document& d,const std::string& json=noiseJson()){Layer layer;layer.id=newId();layer.name="Reduce Noise";layer.adjustmentJson=json;layer.transform={0,0,double(d.width),double(d.height)};return layer;}
+Document noisyDocument(int width,int height){
+    noise::clear();
+    auto d=document(width,height);d.layers[0].opacity=1;d.layers[0].raster=rasterOf(noisyPixels(width,height),width,height);
+    d.layers[0].transform.sampling=Transform::Sampling::Nearest;
+    return d;
+}
+// The standalone filter on the same picture is the reference.
+std::shared_ptr<const Raster> filtered(const Raster& source,double strength=70,double details=30,double color=60){
+    filters::Settings settings;settings.reduceNoiseStrength=strength;settings.reduceNoiseDetail=details;settings.reduceNoiseColor=color;
+    return filters::runPixels(filters::Kind::ReduceNoise,source,settings,1,0);
+}
+bool rejects(const std::function<void()>& action,const std::string& text={}){
+    try{action();}catch(const std::exception& error){return std::string(error.what()).find(text)!=std::string::npos;}
+    return false;
+}
+void reduce_noise_matches_filter(){
+    auto d=noisyDocument(700,540);const auto source=d.layers[0].raster;d.layers.push_back(noiseLayer(d));
+    const auto expected=filtered(*source);
+    REQUIRE(expected->pixel(100,100)!=source->pixel(100,100)||expected->pixel(101,100)!=source->pixel(101,100));
+    const auto before=noise::computations();
+    CompositeCache cache;equal(*cache.render(d),*expected);
+    // Tiles, partial regions and a viewport cut the same picture: no tile has its own noise estimate.
+    SoftwareRenderer renderer;
+    for(const auto& [x,y]:{std::pair{0,0},{250,250},{511,255},{600,500}}){
+        const auto part=renderer.render(d,x,y,64,32);
+        for(int row=0;row<32;++row)for(int column=0;column<64;++column)REQUIRE(part->pixel(column,row)==expected->pixel(x+column,y+row));
+    }
+    CompositeCache viewport;const auto view=viewport.renderViewport(d,0,0,700,540);
+    for(int y=0;y<540;++y)for(int x=0;x<700;++x)REQUIRE(view.raster->pixel(x-int(view.documentX),y-int(view.documentY))==expected->pixel(x,y));
+    REQUIRE(noise::computations()==before+1);
+    // Outside the canvas there is no picture.
+    const auto outside=renderer.render(d,-8,-8,16,16);
+    REQUIRE(outside->pixel(0,0).a==0&&outside->pixel(12,12)==expected->pixel(4,4));
+}
+void reduce_noise_scaled_views(){
+    auto d=noisyDocument(640,384);const auto expected=filtered(*d.layers[0].raster);d.layers.push_back(noiseLayer(d));
+    const auto before=noise::computations();
+    CompositeCache cache;
+    for(const double units:{2.,4.,.5,1.}){
+        const auto view=cache.renderViewport(d,0,0,640,384,units);
+        const int width=int(640/units),height=int(384/units);
+        for(int y=0;y<height;y+=3)for(int x=0;x<width;x+=3){
+            if(!covered(view,x,y))continue;
+            Pixel want;
+            if(units<=1)want=expected->pixel(int((x+.5)*units),int((y+.5)*units));
+            else{
+                const int side=int(units);unsigned sum[4]{};
+                for(int row=0;row<side;++row)for(int column=0;column<side;++column){const auto p=expected->pixel(x*side+column,y*side+row);sum[0]+=p.r;sum[1]+=p.g;sum[2]+=p.b;sum[3]+=p.a;}
+                const unsigned count=unsigned(side*side);
+                want={uint8_t((sum[0]+count/2)/count),uint8_t((sum[1]+count/2)/count),uint8_t((sum[2]+count/2)/count),uint8_t((sum[3]+count/2)/count)};
+            }
+            REQUIRE(view.raster->pixel(x,y)==want);
+        }
+    }
+    // Panning, zooming, the layer's own appearance and layers above it reuse the picture.
+    cache.renderViewport(d,200,100,300,200,1);
+    auto changed=d;changed.layers[1].opacity=.4;changed.layers[1].blend=Blend::Screen;cache.render(changed);
+    Layer above=changed.layers[0];above.id=newId();above.opacity=.5;above.raster=Raster::filled(640,384,{0,40,0,80});changed.layers.push_back(above);cache.render(changed);
+    changed.layers[1].name="Renamed";cache.render(changed);
+    REQUIRE(noise::computations()==before+1);
+    // Content underneath and the settings make a new one; undoing either reuses the first.
+    auto edited=d;edited.layers[0].opacity=.5;cache.render(edited);REQUIRE(noise::computations()==before+2);
+    auto settings=d;settings.layers[1].adjustmentJson=noiseJson(20,80,10);
+    equal(*cache.render(settings),*filtered(*d.layers[0].raster,20,80,10));REQUIRE(noise::computations()==before+3);
+    equal(*cache.render(d),*expected);REQUIRE(noise::computations()==before+3);
+    auto off=d;off.layers[1].adjustmentJson=noiseJson(0,40,0);
+    equal(*cache.render(off),*d.layers[0].raster);REQUIRE(noise::keys(off).empty()&&noise::computations()==before+3);
+}
+void reduce_noise_edges(){
+    // An irregular transparent outline, and saturated colors beside black and white.
+    constexpr int width=320,height=240;
+    auto opaque=noisyPixels(width,height,7);
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+        auto& p=opaque[size_t(y)*width+x];
+        if(x<40)p=y<80?Pixel{255,0,0,255}:y<160?Pixel{0,255,0,255}:Pixel{0,0,255,255};
+        else if(x<60)p={0,0,0,255};
+        else if(x<80)p={255,255,255,255};
+    }
+    auto cut=opaque;
+    const auto inside=[](int x,int y){return y>12+((x/5)%7)*3&&y<height-12-((x/9)%5)*4&&x<width-10-((y/6)%4)*5;};
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x)if(!inside(x,y))cut[size_t(y)*width+x]={};
+    const auto render=[&](const std::vector<Pixel>& pixels){
+        auto d=noisyDocument(width,height);d.layers[0].raster=rasterOf(pixels,width,height);d.layers.push_back(noiseLayer(d,noiseJson(80,20,80)));
+        CompositeCache cache;return cache.render(d);
+    };
+    const auto whole=render(opaque),ragged=render(cut);
+    equal(*ragged,*filtered(*rasterOf(cut,width,height),80,20,80));
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+        const auto p=ragged->pixel(x,y);
+        REQUIRE(p.a==cut[size_t(y)*width+x].a&&p.r<=p.a&&p.g<=p.a&&p.b<=p.a);
+    }
+    int largest=0;
+    for(int y=50;y<height-50;++y)for(int x=90;x<width-50;++x){
+        const auto a=whole->pixel(x,y),b=ragged->pixel(x,y);
+        largest=std::max({largest,std::abs(int(a.r)-b.r),std::abs(int(a.g)-b.g),std::abs(int(a.b)-b.b)});
+    }
+    std::cout<<"largest interior difference "<<largest<<"\n";
+    REQUIRE(largest<=3);
+    // Black, white and the saturated bands keep their color away from the borders between them.
+    const auto black=whole->pixel(50,120),white=whole->pixel(70,120),green=whole->pixel(20,120);
+    REQUIRE(black.r<=2&&black.g<=2&&black.b<=2&&white.r>=253&&white.g>=253&&white.b>=253);
+    REQUIRE(green.g>=250&&green.r<=5&&green.b<=5);
+}
+void reduce_noise_structure(){
+    constexpr int width=400,height=300;
+    auto d=noisyDocument(width,height);const auto source=d.layers[0].raster;const auto expected=filtered(*source);
+    // A mask limits the layer to the left half.
+    auto masked=d;masked.layers.push_back(noiseLayer(masked));
+    auto mask=std::make_shared<GrayRaster>();mask->width=width;mask->height=height;mask->pixels.assign(size_t(width)*height,0);
+    for(int y=0;y<height;++y)std::fill_n(mask->pixels.begin()+size_t(y)*width,width/2,uint8_t(255));
+    masked.layers[1].mask=Mask{mask,true,true,{}};
+    auto result=SoftwareRenderer().render(masked,0,0,width,height);
+    for(int y=0;y<height;y+=7){
+        REQUIRE(result->pixel(30,y)==expected->pixel(30,y));
+        REQUIRE(result->pixel(width-30,y)==source->pixel(width-30,y));
+    }
+    // Opacity mixes the picture with what is below; a folder passes both its opacity and its layer on.
+    for(const bool folder:{false,true}){
+        auto faded=d;auto layer=noiseLayer(faded);
+        if(folder){Layer group;group.id=newId();group.group=true;group.opacity=.5;layer.parentId=group.id;faded.layers.push_back(group);}
+        else layer.opacity=.5;
+        faded.layers.push_back(layer);
+        result=SoftwareRenderer().render(faded,0,0,width,height);
+        for(int y=0;y<height;y+=11)for(int x=0;x<width;x+=11)
+            REQUIRE(std::abs(2*int(result->pixel(x,y).r)-int(expected->pixel(x,y).r)-int(source->pixel(x,y).r))<=2);
+    }
+    // Hidden layers and hidden folders compute nothing.
+    auto hidden=d;hidden.layers.push_back(noiseLayer(hidden));hidden.layers[1].visible=false;REQUIRE(noise::keys(hidden).empty());
+    // Two layers stack, each over the picture below it.
+    noise::clear();
+    auto stacked=d;stacked.layers.push_back(noiseLayer(stacked));stacked.layers.push_back(noiseLayer(stacked,noiseJson(40,90,20)));
+    auto before=noise::computations();
+    CompositeCache cache;equal(*cache.render(stacked),*filtered(*expected,40,90,20));
+    REQUIRE(noise::computations()==before+2);
+    // Other adjustments below feed it and those above receive its picture.
+    auto between=d;Layer invert=noiseLayer(between,effects::defaultAdjustmentJson("Invert"));
+    between.layers.push_back(invert);between.layers.push_back(noiseLayer(between));invert.id=newId();between.layers.push_back(invert);
+    const auto inverted=[](const Raster& input){return effects::applyAdjustment(std::make_shared<const Raster>(input),effects::defaultAdjustmentJson("Invert"));};
+    equal(*SoftwareRenderer().render(between,0,0,width,height),*inverted(*filtered(*inverted(*source))));
+    // Clipped to a layer, it reads that layer alone.
+    auto clipped=d;
+    std::vector<Pixel> small(size_t(width)*height);const auto grain=noisyPixels(width,height,3);
+    for(int y=60;y<220;++y)for(int x=80;x<300;++x)small[size_t(y)*width+x]=grain[size_t(y)*width+x];
+    Layer top=clipped.layers[0];top.id=newId();top.raster=rasterOf(small,width,height);clipped.layers.push_back(top);
+    auto reducer=noiseLayer(clipped);reducer.maskSourceId=top.id;clipped.layers.push_back(reducer);
+    result=SoftwareRenderer().render(clipped,0,0,width,height);
+    // The clipping group is handed to adjustments opaque, black outside its base.
+    auto group=small;for(auto& p:group)p.a=255;
+    const auto alone=filtered(*rasterOf(group,width,height));
+    REQUIRE(result->pixel(10,10)==source->pixel(10,10));
+    for(int y=60;y<220;y+=5)for(int x=80;x<300;x+=5)REQUIRE(result->pixel(x,y)==alone->pixel(x,y));
+}
+void reduce_noise_deferred(){
+    auto d=noisyDocument(600,300);const auto source=d.layers[0].raster;d.layers.push_back(noiseLayer(d));
+    const auto expected=filtered(*source);const auto before=noise::computations();
+    CompositeCache cache;cache.setDeferReduceNoise(true);
+    const auto shown=[&](const Document& document,const Raster& want){
+        const auto view=cache.renderViewport(document,0,0,600,300);
+        for(int y=0;y<300;y+=3)for(int x=0;x<600;x+=3)REQUIRE(view.raster->pixel(x-int(view.documentX),y-int(view.documentY))==want.pixel(x,y));
+    };
+    shown(d,*source);
+    REQUIRE(noise::computations()==before&&noise::missing(d).size()==1);
+    noise::compute(d);
+    // The retained tiles are redrawn once the picture exists.
+    shown(d,*expected);REQUIRE(noise::missing(d).empty());
+    // New settings keep the previous picture on screen until theirs is made.
+    auto settings=d;settings.layers[1].adjustmentJson=noiseJson(20,80,10);
+    shown(settings,*expected);REQUIRE(noise::missing(settings).size()==1);
+    // New content underneath shows through unfiltered.
+    auto painted=d;painted.layers[0].raster=rasterOf(noisyPixels(600,300,9),600,300);
+    shown(painted,*painted.layers[0].raster);
+    REQUIRE(noise::computations()==before+1);
+    // A live preview of a layer underneath is never covered by an old picture.
+    auto preview=std::make_shared<LayerRenderPreview>();preview->layer=d.layers[0];preview->identity=std::make_shared<int>(0);
+    SoftwareRenderer gesture(preview);gesture.deferReduceNoise();
+    const auto frames=gesture.reduceNoiseFrames(d);
+    REQUIRE(frames.size()==1&&!frames.front().second);
+    noise::forget(d.id);REQUIRE(noise::missing(d).size()==1);
+}
+void reduce_noise_cancel_budget(){
+    auto d=noisyDocument(1200,900);d.layers.push_back(noiseLayer(d));
+    const auto before=noise::computations();
+    REQUIRE(rejects([&]{noise::compute(d,[]{return true;});}));
+    int polls=0;
+    REQUIRE(rejects([&]{noise::compute(d,[&]{return ++polls>40;});}));
+    REQUIRE(noise::computations()==before&&noise::missing(d).size()==1);
+    CompositeCache cache;
+    REQUIRE(rejects([&]{cache.renderViewport(d,0,0,256,256,1,64,256,{},[]{return true;});}));
+    equal(*cache.render(d),*filtered(*d.layers[0].raster));
+    // Past the filter's working budget the screen passes through and an exact render explains why.
+    Document large;large.id=newId();large.width=10000;large.height=9000;
+    Layer dot;dot.id=newId();dot.raster=Raster::filled(1,1,{255,0,0,255});dot.transform={0,0,10000,9000};large.layers={dot};large.layers.push_back(noiseLayer(large));
+    CompositeCache screen;screen.setDeferReduceNoise(true);
+    REQUIRE(screen.renderViewport(large,0,0,256,256).raster->pixel(10,10)==Pixel{255,0,0,255});
+    REQUIRE(rejects([&]{SoftwareRenderer().render(large,0,0,16,16);},"83 megapixels"));
+    // Deep rendering refuses rather than dropping to 8 bits.
+    REQUIRE(rejects([&]{SoftwareRenderer().renderDeep(d,0,0,32,32);},"8-bit only"));
+}
+int main(int argc,char** argv){std::map<std::string,void(*)()> tests{{"sharpen_adjustment_tile_seam",sharpen_adjustment_tile_seam},{"lens_global_cache",lens_global_cache},{"lens_large_viewport",lens_large_viewport},{"lens_large_full_render",lens_large_full_render},{"tonal_adjustment_tile_seam",tonal_adjustment_tile_seam},{"vignette_cache",vignette_cache},{"lod_offscreen_invalidation",lod_offscreen_invalidation},{"visibility_tile_paths",visibility_tile_paths},{"partial_metadata_damage",partial_metadata_damage},{"group_visibility_damage",group_visibility_damage},{"flip_full_frame_matches",flip_full_frame_matches},{"unsupported_blank_adjustment",unsupported_blank_adjustment},{"navigator_overview_isolated",navigator_overview_isolated},{"blur_adjustment_tile_seam",blur_adjustment_tile_seam},{"rgb_split_adjustment_tile_seam",rgb_split_adjustment_tile_seam},{"filter_default_points_tiles",filter_default_points_tiles},{"progressive_deep_scaled",progressive_deep_scaled},{"blank_30000",blank_30000},{"identity_fastpath",identity_fastpath},{"identity_fastpath_respects_effects",identity_fastpath_respects_effects},{"normal_equivalence",normal_equivalence},{"offscreen_invalidation",offscreen_invalidation},{"bounded_eviction",bounded_eviction},{"metadata_and_hidden_source",metadata_and_hidden_source},{"full_after_partial",full_after_partial},{"lod_large_content",lod_large_content},{"spatial_adjustments_compose_only_kept_pixels",spatial_adjustments_compose_only_kept_pixels},{"partial_edges_then_pan_and_edit",partial_edges_then_pan_and_edit},{"scaled_renderer_contract",scaled_renderer_contract},{"scaled_grain_partition",scaled_grain_partition},{"outside_and_rejections",outside_and_rejections},{"blank_culling",blank_culling},{"move_translation_damage",move_translation_damage},{"viewport_cancellation_reaches_renderer",viewport_cancellation_reaches_renderer},{"parallel_tiles_match_serial",parallel_tiles_match_serial},{"reduce_noise_matches_filter",reduce_noise_matches_filter},{"reduce_noise_scaled_views",reduce_noise_scaled_views},{"reduce_noise_edges",reduce_noise_edges},{"reduce_noise_structure",reduce_noise_structure},{"reduce_noise_deferred",reduce_noise_deferred},{"reduce_noise_cancel_budget",reduce_noise_cancel_budget}};try{if(argc!=2||!tests.contains(argv[1]))throw std::runtime_error("Specify cache test");tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}

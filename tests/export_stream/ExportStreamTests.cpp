@@ -291,6 +291,21 @@ void sharpen_partition(){
     for(uint32_t rows:{1U,7U,53U}){StreamExportLimits limits;limits.stripeRows=rows;auto target=path(temp,("sharpen-"+std::to_string(rows)+".png").c_str());exportDocumentAtomic(d,target,{},limits);auto decoded=WicCodec::decode(target).image;REQUIRE(decoded.pixels==expected&&d==before);}
 }
 
+void reduce_noise_partition(){
+    QTemporaryDir temp;constexpr int width=1100,height=300;auto d=blank(width,height);Layer photo;photo.id=newId();photo.name="Photo";photo.transform={0,0,double(width),double(height)};
+    std::vector<uint8_t> pixels(size_t(width)*height*4);for(int y=0;y<height;++y)for(int x=0;x<width;++x){auto i=(size_t(y)*width+x)*4;pixels[i]=pixels[i+1]=pixels[i+2]=uint8_t(90+(x*37+y*101+x*y*13)%61);pixels[i+3]=255;}
+    photo.raster=Raster::fromRgba(width,height,pixels.data(),size_t(width)*4);d.layers.push_back(photo);
+    Layer v;v.id=newId();v.name="Reduce Noise";v.transform=photo.transform;v.adjustmentJson=effects::defaultAdjustmentJson("Reduce Noise");d.layers.push_back(v);
+    const auto before=d;const auto expected=SoftwareRenderer().render(d,0,0,width,height)->rgba();REQUIRE(expected!=pixels);
+    // Rows and the 1024-pixel export columns all come from one picture.
+    for(uint32_t rows:{7U,53U}){StreamExportLimits limits;limits.stripeRows=rows;auto target=path(temp,("noise-"+std::to_string(rows)+".png").c_str());exportDocumentAtomic(d,target,{},limits);REQUIRE(WicCodec::decode(target).image.pixels==expected&&d==before);}
+    // Cancelling while the picture is made keeps the destination and leaves nothing behind.
+    auto changed=d;changed.layers[0].opacity=.5;
+    auto target=path(temp,"keep.png");original(target);const auto kept=bytes(target);int polls=0;ExportOptions options;options.cancelled=[&]{return ++polls>20;};
+    bool cancelled=false;try{exportDocumentAtomic(changed,target,options);}catch(const ExportCancelled&){cancelled=true;}
+    REQUIRE(cancelled&&bytes(target)==kept);only(temp,3);
+}
+
 void vignette_partition(){
     QTemporaryDir temp;
     for(auto size:{std::pair{513,73},std::pair{73,513}}){
@@ -419,4 +434,4 @@ void layer_png_cancel_deep(){
     only(temp,2);
 }
 
-int main(int argc,char**argv){QCoreApplication app(argc,argv);const auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);try{REQUIRE(SUCCEEDED(hr));std::map<std::string,void(*)()> tests{{"layer_png_isolation",layer_png_isolation},{"layer_png_trim_deep",layer_png_trim_deep},{"layer_png_cancel_atomic",layer_png_cancel_atomic},{"layer_png_cancel_deep",layer_png_cancel_deep},{"sharpen_partition",sharpen_partition},{"lens_inactive_large",lens_inactive_large},{"lens_partition",lens_partition},{"tonal_partition",tonal_partition},{"vignette_partition",vignette_partition},{"channel_pack",channel_pack},{"extent_guard",extent_guard},{"row_png",row_png},{"png_options",png_options},{"large_png_interlaced",large_png_interlaced},{"deep_png_interlaced",deep_png_interlaced},{"canonical_partition",canonical_partition},{"jpeg_matte_preview",jpeg_matte_preview},{"jpeg_modes",jpeg_modes},{"jpeg_large_standard",[]{large_jpeg_mode(JpegMode::Standard);}},{"jpeg_large_optimized",[]{large_jpeg_mode(JpegMode::Optimized);}},{"jpeg_large_progressive",[]{large_jpeg_mode(JpegMode::Progressive);}},{"cancel_atomic",cancel_atomic},{"row_failure_atomic",row_failure_atomic},{"copy_atomic",copy_atomic},{"pdf_page_size",pdf_page_size},{"pdf_scale_background",pdf_scale_background},{"pdf_scale_stripes",pdf_scale_stripes},{"pdf_cancel_atomic",pdf_cancel_atomic},{"large_pdf",large_pdf},{"large_blank",[]{large(false);}},{"large_narrow",[]{large(true);}}};REQUIRE(argc==2&&tests.contains(argv[1]));tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";CoUninitialize();return 0;}catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<"\n";if(SUCCEEDED(hr))CoUninitialize();return 1;}}
+int main(int argc,char**argv){QCoreApplication app(argc,argv);const auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);try{REQUIRE(SUCCEEDED(hr));std::map<std::string,void(*)()> tests{{"reduce_noise_partition",reduce_noise_partition},{"layer_png_isolation",layer_png_isolation},{"layer_png_trim_deep",layer_png_trim_deep},{"layer_png_cancel_atomic",layer_png_cancel_atomic},{"layer_png_cancel_deep",layer_png_cancel_deep},{"sharpen_partition",sharpen_partition},{"lens_inactive_large",lens_inactive_large},{"lens_partition",lens_partition},{"tonal_partition",tonal_partition},{"vignette_partition",vignette_partition},{"channel_pack",channel_pack},{"extent_guard",extent_guard},{"row_png",row_png},{"png_options",png_options},{"large_png_interlaced",large_png_interlaced},{"deep_png_interlaced",deep_png_interlaced},{"canonical_partition",canonical_partition},{"jpeg_matte_preview",jpeg_matte_preview},{"jpeg_modes",jpeg_modes},{"jpeg_large_standard",[]{large_jpeg_mode(JpegMode::Standard);}},{"jpeg_large_optimized",[]{large_jpeg_mode(JpegMode::Optimized);}},{"jpeg_large_progressive",[]{large_jpeg_mode(JpegMode::Progressive);}},{"cancel_atomic",cancel_atomic},{"row_failure_atomic",row_failure_atomic},{"copy_atomic",copy_atomic},{"pdf_page_size",pdf_page_size},{"pdf_scale_background",pdf_scale_background},{"pdf_scale_stripes",pdf_scale_stripes},{"pdf_cancel_atomic",pdf_cancel_atomic},{"large_pdf",large_pdf},{"large_blank",[]{large(false);}},{"large_narrow",[]{large(true);}}};REQUIRE(argc==2&&tests.contains(argv[1]));tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";CoUninitialize();return 0;}catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<"\n";if(SUCCEEDED(hr))CoUninitialize();return 1;}}

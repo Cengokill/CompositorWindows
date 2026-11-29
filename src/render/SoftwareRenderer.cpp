@@ -1,6 +1,7 @@
 #include "core/Document.h"
 #include "graphics/StackRenderer.h"
 #include "effects/Adjustments.h"
+#include "ReduceNoiseFrames.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -15,13 +16,21 @@ constexpr uint64_t lensFullSdrPixelBudget=8000000;
 bool lensFrameFits(int width,int height,uint64_t budget=lensViewportPixelBudget){
     return width<=30000&&height<=30000&&uint64_t(width)*height<=budget;
 }
+// A Reduce Noise layer shows its prepared picture of the whole document: evaluating it on a tile would seam.
+std::shared_ptr<const Raster> adjusted(const Layer& layer,std::shared_ptr<const Raster> current,graphics::RenderRegion region,const ReduceNoiseFrames& noise,const effects::AdjustmentRegion& adjustment,const std::function<bool()>& cancelled){
+    if(effects::reduceNoiseAdjustment(layer.adjustmentJson)){
+        const auto frame=std::find_if(noise.begin(),noise.end(),[&](const auto& value){return value.first==layer.id;});
+        return frame!=noise.end()&&frame->second?noise::place(*frame->second,std::move(current),region):current;
+    }
+    return effects::applyAdjustment(std::move(current),layer.adjustmentJson,nullptr,adjustment,cancelled);
+}
 // tileMargin is the padding, in pixels, that the caller crops from every side of each render.
 // The highest spatial adjustment then needs only the pixels inside it.
-graphics::StackRenderer stack(const Document& document,const std::shared_ptr<const LayerRenderPreview>& preview,int lensPreviewMaxEdge,const std::function<bool()>& cancelled={},int tileMargin=0){
-    return graphics::StackRenderer([&document,lensPreviewMaxEdge,cancelled,tileMargin](const Layer& layer,std::shared_ptr<const Raster> current,graphics::RenderRegion region){
+graphics::StackRenderer stack(const Document& document,const std::shared_ptr<const LayerRenderPreview>& preview,const ReduceNoiseFrames& noise,int lensPreviewMaxEdge,const std::function<bool()>& cancelled={},int tileMargin=0){
+    return graphics::StackRenderer([&document,&noise,lensPreviewMaxEdge,cancelled,tileMargin](const Layer& layer,std::shared_ptr<const Raster> current,graphics::RenderRegion region){
         effects::AdjustmentRegion adjustment{region.x,region.y,region.unitsPerPixel,double(document.width),double(document.height),lensPreviewMaxEdge};
         if(tileMargin>0&&effects::adjustmentPaddingAbove(document,layer.id)==0){adjustment.neededLeft=adjustment.neededTop=tileMargin;adjustment.neededRight=region.width-tileMargin;adjustment.neededBottom=region.height-tileMargin;}
-        return effects::applyAdjustment(std::move(current),layer.adjustmentJson,nullptr,adjustment,cancelled);
+        return adjusted(layer,std::move(current),region,noise,adjustment,cancelled);
     },preview,[&document,cancelled,lensPreviewMaxEdge](const Layer& layer,std::shared_ptr<const DeepImage> current,graphics::RenderRegion region){return effects::applyAdjustment(std::move(current),layer.adjustmentJson,nullptr,{region.x,region.y,region.unitsPerPixel,double(document.width),double(document.height),lensPreviewMaxEdge},cancelled);});
 }
 std::shared_ptr<const Raster> cropRaster(const Raster& source,int ox,int oy,int width,int height){
@@ -35,6 +44,16 @@ std::shared_ptr<const Raster> cropRaster(const Raster& source,int ox,int oy,int 
     for(int y=0;y<height;++y)for(int x=0;x<width;++x)pixels[std::size_t(y)*width+x]=source.pixel(ox+x,oy+y);
     return Raster::fromRgba(width,height,reinterpret_cast<const uint8_t*>(pixels.data()),std::size_t(width)*4);
 }
+}
+
+const ReduceNoiseFrames& SoftwareRenderer::reduceNoiseFrames(const Document& document,const std::function<bool()>& cancelled)const {
+    static const ReduceNoiseFrames none;
+    if(std::none_of(document.layers.begin(),document.layers.end(),[](const Layer& layer){return layer.adjustmentJson.find("Reduce Noise")!=std::string::npos;}))return none;
+    if(noiseDocument_&&*noiseDocument_==document)return noiseFrames_;
+    const std::string* previewLayer=preview_?&preview_->layer.id:nullptr;
+    auto frames=deferReduceNoise_?noise::cached(document,previewLayer):noise::compute(document,cancelled,previewLayer);
+    noiseFrames_=std::move(frames);noiseDocument_=document;
+    return noiseFrames_;
 }
 
 bool SoftwareRenderer::lensViewportFits(const Document& document,int pixelWidth,int pixelHeight,double unitsPerPixel){
@@ -74,13 +93,13 @@ std::shared_ptr<const Raster> SoftwareRenderer::render(const Document& document,
         const int left=std::min(-margin,x),top=std::min(-margin,y),right=std::max(document.width+margin,x+width),bottom=std::max(document.height+margin,y+height);
         if(!lensFrameFits(right-left,bottom-top,lensFullSdrPixelBudget))throw std::runtime_error("Lens Effects full-image render exceeds working memory budget");
         if(!lensFrame_||!lensDocument_||*lensDocument_!=document||lensX_!=left||lensY_!=top||lensUnits_!=1||lensFrame_->width!=right-left||lensFrame_->height!=bottom-top){
-            lensFrame_=stack(document,preview_,lensPreviewMaxEdge_).render(document,left,top,right-left,bottom-top);
+            lensFrame_=stack(document,preview_,reduceNoiseFrames(document),lensPreviewMaxEdge_).render(document,left,top,right-left,bottom-top);
             lensDocument_=document;lensX_=left;lensY_=top;lensUnits_=1;
         }
         return cropRaster(*lensFrame_,x-left,y-top,width,height);
     }
     const int margin=effects::adjustmentStackPadding(document);
-    auto rendered=stack(document,preview_,lensPreviewMaxEdge_).render(document,x-margin,y-margin,width+2*margin,height+2*margin);
+    auto rendered=stack(document,preview_,reduceNoiseFrames(document),lensPreviewMaxEdge_).render(document,x-margin,y-margin,width+2*margin,height+2*margin);
     return margin?cropRaster(*rendered,margin,margin,width,height):rendered;
 }
 std::shared_ptr<const Raster> SoftwareRenderer::renderScaled(const Document& document,double x,double y,int width,int height,double unitsPerPixel,const std::function<bool()>& cancelled)const {
@@ -100,13 +119,13 @@ std::shared_ptr<const Raster> SoftwareRenderer::renderScaled(const Document& doc
         const int fullHeight=std::max(oy+height,int(std::ceil((document.height-top)/unitsPerPixel))+margin);
         if(ox<0||oy<0||!lensFrameFits(fullWidth,fullHeight))throw std::runtime_error("Lens Effects full-image preview exceeds working memory budget");
         if(!lensFrame_||!lensDocument_||*lensDocument_!=document||std::abs(lensX_-left)>tolerance||std::abs(lensY_-top)>tolerance||lensUnits_!=unitsPerPixel||lensFrame_->width!=fullWidth||lensFrame_->height!=fullHeight){
-            lensFrame_=stack(document,preview_,lensPreviewMaxEdge_,cancelled).renderScaled(document,left,top,fullWidth,fullHeight,unitsPerPixel,cancelled);
+            lensFrame_=stack(document,preview_,reduceNoiseFrames(document,cancelled),lensPreviewMaxEdge_,cancelled).renderScaled(document,left,top,fullWidth,fullHeight,unitsPerPixel,cancelled);
             lensDocument_=document;lensX_=left;lensY_=top;lensUnits_=unitsPerPixel;
         }
         return cropRaster(*lensFrame_,ox,oy,width,height);
     }
     const int margin=int(std::ceil(effects::adjustmentStackPadding(document)/unitsPerPixel));
-    auto rendered=stack(document,preview_,lensPreviewMaxEdge_,cancelled,margin).renderScaled(document,x-margin*unitsPerPixel,y-margin*unitsPerPixel,width+2*margin,height+2*margin,unitsPerPixel,cancelled);
+    auto rendered=stack(document,preview_,reduceNoiseFrames(document,cancelled),lensPreviewMaxEdge_,cancelled,margin).renderScaled(document,x-margin*unitsPerPixel,y-margin*unitsPerPixel,width+2*margin,height+2*margin,unitsPerPixel,cancelled);
     return margin?cropRaster(*rendered,margin,margin,width,height):rendered;
 }
 std::vector<std::shared_ptr<const Raster>> SoftwareRenderer::renderScaledTiles(const Document& document,const std::vector<ScaledTile>& tiles,double unitsPerPixel,const std::function<bool()>& cancelled)const {
@@ -124,13 +143,14 @@ std::vector<std::shared_ptr<const Raster>> SoftwareRenderer::renderScaledTiles(c
     const int margin=adjusted?int(std::ceil(effects::adjustmentStackPadding(document)/unitsPerPixel)):0;
     std::vector<ScaledTile> padded;padded.reserve(tiles.size());
     for(const auto& tile:tiles)padded.push_back(margin?ScaledTile{tile.x-margin*unitsPerPixel,tile.y-margin*unitsPerPixel,tile.width+2*margin,tile.height+2*margin}:tile);
-    auto result=stack(document,preview_,lensPreviewMaxEdge_,{},margin).renderScaledTiles(document,padded,unitsPerPixel,cancelled);
+    auto result=stack(document,preview_,reduceNoiseFrames(document,cancelled),lensPreviewMaxEdge_,{},margin).renderScaledTiles(document,padded,unitsPerPixel,cancelled);
     if(margin)for(size_t i=0;i<result.size();++i)result[i]=cropRaster(*result[i],margin,margin,tiles[i].width,tiles[i].height);
     return result;
 }
 std::shared_ptr<const Raster> SoftwareRenderer::renderCursorRegion(const Document& document,double x,double y,int width,int height,double unitsPerPixel)const {
-    return graphics::StackRenderer([&document](const Layer& layer,std::shared_ptr<const Raster> current,graphics::RenderRegion region){
-        return effects::applyAdjustment(std::move(current),layer.adjustmentJson,nullptr,{region.x,region.y,region.unitsPerPixel,double(document.width),double(document.height)});
+    const auto& noise=reduceNoiseFrames(document);
+    return graphics::StackRenderer([&document,&noise](const Layer& layer,std::shared_ptr<const Raster> current,graphics::RenderRegion region){
+        return adjusted(layer,std::move(current),region,noise,{region.x,region.y,region.unitsPerPixel,double(document.width),double(document.height)},{});
     },preview_,[&document](const Layer& layer,std::shared_ptr<const DeepImage> current,graphics::RenderRegion region){return effects::applyAdjustment(std::move(current),layer.adjustmentJson,nullptr,{region.x,region.y,region.unitsPerPixel,double(document.width),double(document.height)});}).renderCursorRegion(document,x,y,width,height,unitsPerPixel);
 }
 }

@@ -27,6 +27,7 @@
 #include "CommandPalette.h"
 #include "CommandRegistry.h"
 #include "ViewportCompositeJob.h"
+#include "ReduceNoiseJob.h"
 #include "text/TextRaster.h"
 #include <QStackedWidget>
 #include <QPointer>
@@ -266,6 +267,7 @@ private:
     std::unique_ptr<editing_transform::TransformSessionState> transformSession_;
     ui::ViewportCompositeJob* viewportComposite_{};
     ui::MovePreviewJob* movePreviewJob_{};
+    ui::ReduceNoiseJob* reduceNoiseJob_{};
     uint64_t previewGesture_{1};
     bool previewSealed_{};
     Transform previewDraft_{};
@@ -410,6 +412,9 @@ private:
     void publishBrush(std::shared_ptr<const graphics::GrowingBrushSnapshot>,bool finish=false);
     CompositeViewport brushViewport(EditorProject&,double,double,double,double,double);
     ui::ViewportCompositeJob::Request viewportSnapshot(EditorProject&,NativeCanvas::ViewportBounds);
+    // Starts the Reduce Noise work an interactive render of this document is missing.
+    void requestReduceNoise(EditorProject&,const Document&);
+    void applyReduceNoise(const void* owner,ui::ReduceNoiseJob::State,const QString& error);
     CompositeViewport navigatorComposite(EditorProject&,int maxEdge);
     void setupAdjustmentActions();
     ui::EditPanelHost makeEditPanelHost(EditorProject&,const Document&,std::string action);
