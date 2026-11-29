@@ -1058,13 +1058,14 @@ void live_panel_without_preview(){
     const Pixel plain{80,100,120,255};
     panel(f.window,"adjust.edit","Exposure",[&](QDialog& p){field(p,"Exposure")->setValue(1);ready(p);clickApply(p);});
     const auto applied=f.project.document;require(applied!=f.before&&f.project.history.undoCount()==1,"first edit of the existing layer applied");
-    panel(f.window,"adjust.edit","Exposure",[&](QDialog& p){require(!preview(p)->isVisible(),"existing adjustment layer panel shows no Preview");field(p,"Exposure")->setValue(-1);ready(p);require(f.visible()==exposurePixel(f.before,-1),"existing adjustment previews the edited value");
+    auto* tree=f.window.findChild<QTreeWidget*>("layersTree");auto* layers=tree?ui::LayerPanelController::find(tree):nullptr;require(layers,"Layers panel controller");
+    panel(f.window,"adjust.edit","Exposure",[&](QDialog& p){require(!preview(p)->isVisible(),"existing adjustment layer panel shows no Preview");const auto eye=layers->visibilityControl(adjustment.id);require(eye&&!eye->enabled,"the eye is unavailable while the panel is open");field(p,"Exposure")->setValue(-1);ready(p);require(f.visible()==exposurePixel(f.before,-1),"existing adjustment previews the edited value");
         auto* session=editSession(f.window,p);require(session->updateAdjustmentSettings(session->adjustmentSettings(),false),"complete settings accepted");require(!preview(p)->isVisible(),"Preview stays hidden");ready(p);require(f.visible()==exposurePixel(f.before,-1),"live preview cannot be switched off without a checkbox");});
     require(f.project.document==applied&&!f.project.effectPreview&&f.project.history.undoCount()==1,"Cancel restores the document and history from before the edit");
     panel(f.window,"adjust.edit","Exposure",[&](QDialog& p){field(p,"Exposure")->setValue(-1);ready(p);clickApply(p);});
     const auto second=f.project.document;require(second!=applied&&f.project.history.undoCount()==2,"second edit applied");
     trigger(f.window,"edit.undo");require(f.project.document==applied,"Undo restores the previous settings");trigger(f.window,"edit.redo");require(f.project.document==second,"Redo restores the new settings");
-    auto* tree=f.window.findChild<QTreeWidget*>("layersTree");auto* layers=tree?ui::LayerPanelController::find(tree):nullptr;require(layers,"Layers panel controller");
+    require(layers->visibilityControl(adjustment.id)&&layers->visibilityControl(adjustment.id)->enabled,"the eye is available after the panel closes");
     layers->toggleVisibilityControl(adjustment.id);QApplication::processEvents();require(!f.project.document->layers.back().visible&&f.visible()==plain,"the closed adjustment's eye shows the picture without it");
 
     for(const auto& [command,title,control_,value]:{std::tuple{"adjust.new.levels","Levels","levelsValue0",40.},std::tuple{"adjust.new.hue_saturation","Hue/Saturation","hueValue0",90.}}){
@@ -1081,7 +1082,7 @@ void levels_reset_beside_channel(){
     const auto defaults=effects_tools::levelsFromAdjustmentJson(effects::defaultAdjustmentJson("Levels"));
     for(const auto& [command,live]:{std::pair{"adjust.levels",false},std::pair{"adjust.new.levels",true}}){
         Fixture f;
-        panel(f.window,command,"Levels",[&](QDialog& p){ready(p);const auto others=f.project.document->layers.front();
+        panel(f.window,command,"Levels",[&](QDialog& p){ready(p);const auto before=f.project.document;
             auto* reset=control<QPushButton>(p,"levelsReset");auto* channel=control<QComboBox>(p,"levelsChannel");auto* histogram=control<QWidget>(p,"levelsAdvancedControls");
             const auto bounds=[&](QWidget* widget){return QRect(widget->mapTo(&p,QPoint(0,0)),widget->size());};
             require(reset->text()=="Reset"&&reset->accessibleName()=="Reset Levels"&&channel->accessibleName()=="Channel","Reset and Channel names");
@@ -1092,7 +1093,7 @@ void levels_reset_beside_channel(){
             auto* session=editSession(f.window,p);require(!(effects_tools::levelsFromAdjustmentJson(session->adjustmentSettings())==defaults),"two channels edited");
             reset->click();ready(p);require(effects_tools::levelsFromAdjustmentJson(session->adjustmentSettings())==defaults,"Reset restores every Levels default");
             require(channel->currentIndex()==0&&control<QDoubleSpinBox>(p,"levelsValue0")->value()==0&&control<QDoubleSpinBox>(p,"levelsValue2")->value()==255,"controls show the defaults");
-            require(f.project.document->layers.front()==others,"Reset leaves the other layers unchanged");});
+            require(f.project.document==before,"Levels edits and Reset stay in the draft until Apply");});
         require(f.project.document->layers.front()==f.before.layers.front()&&f.project.history.undoCount()==(live?1u:0u),"closing the panel keeps the pixels");
     }
 }
