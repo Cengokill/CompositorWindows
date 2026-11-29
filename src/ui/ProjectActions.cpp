@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <string_view>
 #include "ImportActions.h"
@@ -13,10 +14,15 @@
 #include "EditorIcons.h"
 #include "LayerPanelTokens.h"
 #include <QApplication>
+#include <QAbstractButton>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QImage>
+#include <QKeyEvent>
+#include <QMimeData>
 #include <QDoubleSpinBox>
+#include <QFileInfo>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QFormLayout>
@@ -69,6 +75,19 @@ constexpr NewCanvasPreset newCanvasPresets[]{
 struct NewCanvasDraft { int width{1920},height{1080}; editing::PrintUnit unit{editing::PrintUnit::Pixels}; double dpi{72}; int preset{-1}; };
 // Raster::filled enforces this budget for an opaque background; a transparent canvas allocates no pixels.
 constexpr uint64_t solidCanvasPixelBudget=100000000;
+// Takes the keys that a card control would otherwise consume: Enter creates the canvas, and Ctrl+V of an image creates one of its size.
+class NewCanvasKeyFilter final : public QObject {
+public:
+    NewCanvasKeyFilter(std::function<bool(const QKeyEvent&)> handle,QObject* parent):QObject(parent),handle_(std::move(handle)){}
+    ~NewCanvasKeyFilter() override{if(qApp)qApp->removeEventFilter(this);}
+protected:
+    bool eventFilter(QObject* object,QEvent* event) override{
+        if(event->type()==QEvent::KeyPress&&handle_(*static_cast<QKeyEvent*>(event)))return true;
+        return QObject::eventFilter(object,event);
+    }
+private:
+    std::function<bool(const QKeyEvent&)> handle_;
+};
 // The new-project button: a glass disc whose highlight follows the pointer, with the plus drawn on the exact center.
 class GlassPlusButton final : public QToolButton {
 public:
@@ -346,16 +365,60 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
     connect(width,&QDoubleSpinBox::valueChanged,[draft,preset,syncNewCanvas](double value){if(auto pixels=editing::creationPixels(value,draft->unit,draft->dpi)){draft->width=*pixels;draft->preset=-1;preset->setCurrentIndex(0);}syncNewCanvas(false);});
     connect(height,&QDoubleSpinBox::valueChanged,[draft,preset,syncNewCanvas](double value){if(auto pixels=editing::creationPixels(value,draft->unit,draft->dpi)){draft->height=*pixels;draft->preset=-1;preset->setCurrentIndex(0);}syncNewCanvas(false);});
     connect(background,&QComboBox::currentIndexChanged,[syncNewCanvas](int){syncNewCanvas(false);});
-    connect(create,&QPushButton::clicked,this,[this,raw,draft,background]{
+    // A pasted image sets the canvas size and becomes its own layer, so the whole gesture is one New Canvas history step.
+    auto createCanvas=[this,raw,draft,background](std::shared_ptr<const Raster> pasted){
         if(raw!=current()||raw->document||raw->importing||raw->projectBusy)return;
+        if(pasted){draft->width=pasted->width;draft->height=pasted->height;}
         const QColor color=background->currentData().value<QColor>();const bool solid=color.alpha()>0;
         if(solid&&uint64_t(draft->width)*uint64_t(draft->height)>solidCanvasPixelBudget)return;
         Document document;document.id=newId();document.width=draft->width;document.height=draft->height;document.resolution=draft->dpi;
         Layer layer;layer.id=newId();layer.name=solid?"Background":"Layer 1";layer.transform={0,0,double(document.width),double(document.height)};
         if(solid)layer.raster=Raster::filled(document.width,document.height,Pixel{uint8_t(color.red()),uint8_t(color.green()),uint8_t(color.blue()),255});
+        if(pasted&&!solid){layer.name="Paste";layer.raster=pasted;}
         document.layers.push_back(layer);
+        if(pasted&&solid){layer=Layer{};layer.id=newId();layer.name="Paste";layer.transform={0,0,double(pasted->width),double(pasted->height)};layer.raster=pasted;document.layers.push_back(layer);}
         raw->history.begin("New Canvas",std::nullopt,{});raw->document=std::move(document);raw->active=layer.id;raw->selected={layer.id};raw->history.end(raw->document,raw->active);refresh();raw->canvas->fit();raw->canvas->setFocus();
-    });
+    };
+    connect(create,&QPushButton::clicked,this,[createCanvas]{createCanvas(nullptr);});
+    const auto createFromImage=[createCanvas](QImage image){
+        // Refused before the copy: Raster::fromRgba would throw past the event loop for an image over the pixel budget.
+        if(image.width()>30000||image.height()>30000||uint64_t(image.width())*uint64_t(image.height())>maxRasterPixels)return false;
+        image=image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        createCanvas(Raster::fromRgba(image.width(),image.height(),image.constBits(),size_t(image.bytesPerLine())));
+        return true;
+    };
+    // Ctrl+V of one copied file imports it into this tab, as a drop does. Otherwise, only an image with no text is taken:
+    // text stays with the focused field, so a copied image with text pastes as text.
+    const auto pasteImageAsCanvas=[this,raw,background,createFromImage]{
+        const auto* clipboard=QApplication::clipboard();const auto* mime=clipboard->mimeData();
+        if(!mime)return false;
+        // A file copied in the file explorer has no pixels, and Qt reports its URL as text.
+        if(const auto urls=mime->urls();urls.size()==1&&urls.front().isLocalFile()&&QFileInfo(urls.front().toLocalFile()).isFile()){
+            if(auto*queue=ensureWorkspaceDropQueue();queue->idle()){
+                ui::WorkspaceDropRequest request;request.paths={urls.front().toLocalFile()};request.destination=raw->canvas;request.hasDestination=true;
+                if(const QColor color=background->currentData().value<QColor>();color.alpha()>0)request.background=Pixel{uint8_t(color.red()),uint8_t(color.green()),uint8_t(color.blue()),255};
+                queue->enqueue(std::move(request));
+            }else statusBar()->showMessage("A file import is already running",5000);
+            return true;
+        }
+        // Not hasText(): it also counts the web address that a browser's "Copy image" adds.
+        if(mime->hasFormat("text/plain"))return false;
+        auto image=clipboard->image();if(image.isNull()&&mime->hasFormat("image/png"))image=QImage::fromData(mime->data("image/png"));
+        return !image.isNull()&&createFromImage(std::move(image));
+    };
+    auto*keys=new NewCanvasKeyFilter([createCanvas,pasteImageAsCanvas](const QKeyEvent& key){
+        const auto mods=key.modifiers()&~Qt::KeypadModifier;
+        if((key.key()==Qt::Key_Return||key.key()==Qt::Key_Enter)&&mods==Qt::NoModifier){createCanvas(nullptr);return true;}
+        return key.key()==Qt::Key_V&&mods==Qt::ControlModifier&&pasteImageAsCanvas();
+    },raw->welcome);
+    for(auto*child:panel->findChildren<QWidget*>())if(!qobject_cast<QAbstractButton*>(child))child->installEventFilter(keys);
+    // Ctrl+V must work whatever has focus in the window, such as the tab bar, so it is taken application-wide while this card is the visible page of the active window.
+    auto*paste=new NewCanvasKeyFilter([this,raw,pasteImageAsCanvas](const QKeyEvent& key){
+        if(key.key()!=Qt::Key_V||key.modifiers()!=Qt::ControlModifier)return false;
+        if(raw!=current()||raw->page->currentWidget()!=raw->welcome||QApplication::activeWindow()!=this)return false;
+        return pasteImageAsCanvas();
+    },raw->welcome);
+    qApp->installEventFilter(paste);
     row->addWidget(panel);row->addStretch();outer->addLayout(row);outer->addStretch();raw->page->addWidget(raw->welcome);raw->page->addWidget(raw->canvas);
     projects_.push_back(std::move(project));const auto index=tabs_->addTab(raw->page,raw->defaultTitle);tabs_->setCurrentIndex(index);switchProject();width->setFocus();return *raw;
 }

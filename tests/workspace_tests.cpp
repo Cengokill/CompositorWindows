@@ -10,6 +10,8 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QImage>
+#include <QMimeData>
+#include <QUrl>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTemporaryDir>
@@ -42,6 +44,78 @@ test("new_tab_clipboard_defaults_and_close_last",[]{
  MainWindow w(true);auto&first=w.addEmptyProject();check(control<QDoubleSpinBox>(first.welcome,"newCanvasWidth")->value()==1920,"Initial tab used clipboard suggestion");
  action(w,"&New Canvas…");auto*tabs=w.findChild<QTabWidget*>();check(tabs->count()==2,"New did not create an empty tab");auto*page=tabs->currentWidget();check(control<QDoubleSpinBox>(page,"newCanvasWidth")->value()==23&&control<QDoubleSpinBox>(page,"newCanvasHeight")->value()==17&&control<QComboBox>(page,"newCanvasPreset")->currentIndex()==0,"New tab omitted clipboard dimensions");
  action(w,"Close Project");action(w,"Close Project");check(tabs->count()==1&&tabs->currentWidget()->findChild<QWidget*>("newCanvasWelcome"),"Closing final tab did not retain empty workspace");
+});
+test("new_canvas_enter_creates_canvas",[]{
+ MainWindow w(true);auto&p=w.addEmptyProject();auto*width=control<QDoubleSpinBox>(p.welcome,"newCanvasWidth");
+ width->setValue(91);control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->setValue(67);QTest::keyClick(width,Qt::Key_Return);
+ check(p.document&&p.document->width==91&&p.document->height==67&&p.document->layers.size()==1&&p.history.undoCount()==0,"Enter did not create the canvas from the card");
+});
+test("new_canvas_ctrl_v_image_creates_canvas_of_image_size",[]{
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);QApplication::clipboard()->setImage(image);
+ MainWindow w(true);auto&p=w.addEmptyProject();QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1&&p.document->layers[0].name=="Paste","Ctrl+V did not create a canvas of the image size with one Paste layer");
+ const auto bytes=p.document->layers[0].raster->rgba();check(bytes.size()>=4&&bytes[0]==0&&bytes[1]==255&&bytes[2]==0&&bytes[3]==255,"Pasted layer lost the copied pixels");
+ check(p.history.undoCount()==0&&p.history.modified(),"Ctrl+V canvas is not one New Canvas history step");
+});
+test("new_canvas_ctrl_v_from_tab_bar_creates_canvas_of_image_size",[]{
+ // Window key events take the same path as a real Ctrl+V, with focus on the tab bar outside the card.
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);QApplication::clipboard()->setImage(image);
+ MainWindow w(true);w.show();check(QTest::qWaitForWindowExposed(&w),"Window not exposed");auto&p=w.addEmptyProject();auto*tabs=w.findChild<QTabWidget*>();tabs->tabBar()->setFocus();
+ QTest::keyClick(w.windowHandle(),Qt::Key_V,Qt::ControlModifier);QTest::qWait(50);
+ check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1&&p.document->layers[0].name=="Paste","Ctrl+V from the tab bar did not create a canvas of the image size");
+});
+test("new_canvas_ctrl_v_copied_image_file_opens_it_in_this_tab",[]{
+ // Copying a file in the file explorer puts only its URL on the clipboard, which Qt also reports as text.
+ QTemporaryDir dir;check(dir.isValid(),"temporary directory");const auto path=dir.filePath("Copied.png");
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);check(image.save(path),"Could not write the source image");
+ auto*mime=new QMimeData;mime->setUrls({QUrl::fromLocalFile(path)});QApplication::clipboard()->setMimeData(mime);
+ MainWindow w(true);w.show();check(QTest::qWaitForWindowExposed(&w),"Window not exposed");auto&p=w.addEmptyProject();
+ QTest::keyClick(w.windowHandle(),Qt::Key_V,Qt::ControlModifier);
+ for(int i=0;i<100&&!p.document;++i)QTest::qWait(50);
+ check(p.document&&p.document->width==23&&p.document->height==17&&p.document->layers.size()==1,"Ctrl+V of a copied image file did not create a canvas of its size");
+ check(w.findChild<QTabWidget*>()->count()==1,"Ctrl+V of a copied image file opened another tab");
+});
+test("new_canvas_ctrl_v_copied_image_file_keeps_white_background",[]{
+ QTemporaryDir dir;check(dir.isValid(),"temporary directory");const auto path=dir.filePath("Copied.png");
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);check(image.save(path),"Could not write the source image");
+ auto*mime=new QMimeData;mime->setUrls({QUrl::fromLocalFile(path)});QApplication::clipboard()->setMimeData(mime);
+ MainWindow w(true);w.show();check(QTest::qWaitForWindowExposed(&w),"Window not exposed");auto&p=w.addEmptyProject();
+ control<QComboBox>(p.welcome,"newCanvasBackground")->setCurrentIndex(1);
+ QTest::keyClick(w.windowHandle(),Qt::Key_V,Qt::ControlModifier);
+ for(int i=0;i<100&&!p.document;++i)QTest::qWait(50);
+ check(p.document&&p.document->layers.size()==2&&p.document->layers[0].name=="Background"&&p.document->layers[1].name=="Copied"&&p.active==p.document->layers[1].id,"A pasted file ignored the White background");
+ const auto bytes=p.document->layers[0].raster->rgba();check(p.document->layers[0].raster->width==23&&bytes[0]==255&&bytes[1]==255&&bytes[2]==255&&bytes[3]==255,"Background is not opaque white at the image size");
+ check(p.history.undoCount()==0&&w.findChild<QTabWidget*>()->tabText(0).contains("Copied"),"Pasted file with a background changed history or the tab name");
+});
+test("new_canvas_ctrl_v_web_image_copy_creates_canvas",[]{
+ // A browser's "Copy image" adds the image's web address, which Qt reports as text.
+ auto*mime=new QMimeData;QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);mime->setImageData(image);
+ mime->setUrls({QUrl("https://example.test/picture.png")});QApplication::clipboard()->setMimeData(mime);
+ MainWindow w(true);auto&p=w.addEmptyProject();control<QComboBox>(p.welcome,"newCanvasBackground")->setCurrentIndex(1);
+ QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(p.document&&p.document->width==23&&p.document->layers.size()==2&&p.document->layers[0].name=="Background"&&p.document->layers[1].name=="Paste","A web image copy did not create Background and Paste layers");
+});
+test("new_canvas_ctrl_v_large_image_shows_over_white_background",[]{
+ QImage image(3072,4096,QImage::Format_ARGB32);image.fill(Qt::green);QApplication::clipboard()->setImage(image);
+ MainWindow w(true);auto&p=w.addEmptyProject();control<QComboBox>(p.welcome,"newCanvasBackground")->setCurrentIndex(1);
+ QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(p.document&&p.document->layers.size()==2,"Ctrl+V did not create two layers");
+ // Zoomed out, the canvas composes reduced copies: equally sized layers must each keep their own pixels.
+ for(const double units:{1.,7.}){
+  compositor::CompositeCache cache;const auto view=cache.renderViewport(*p.document,0,0,3072,4096,units);const auto pixel=view.raster->pixel(100,100);
+  check(pixel.r==0&&pixel.g==255&&pixel.b==0,"The pasted image is hidden under the White background");
+ }
+});
+test("new_canvas_ctrl_v_image_over_pixel_budget_creates_nothing",[]{
+ // A 1-bit image keeps the clipboard copy small; the budget refusal must come before any pixel conversion.
+ QImage image(10001,10001,QImage::Format_Mono);image.fill(0);QApplication::clipboard()->setImage(image);
+ MainWindow w(true);auto&p=w.addEmptyProject();QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(!p.document&&p.page->currentWidget()==p.welcome,"Ctrl+V of an image over the pixel budget changed the card");
+});
+test("new_canvas_ctrl_v_without_image_creates_nothing",[]{
+ QApplication::clipboard()->clear();
+ MainWindow w(true);auto&p=w.addEmptyProject();QTest::keyClick(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(!p.document&&p.page->currentWidget()==p.welcome,"Ctrl+V without an image changed the card");
 });
 test("new_canvas_preset_leaves_on_print_change",[]{
  MainWindow w(true);auto&p=w.addEmptyProject();

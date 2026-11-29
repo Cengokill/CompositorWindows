@@ -329,7 +329,14 @@ ImportResult prepareImportBatch(ImportState state,const ImportBatch& batch,const
                 }
                 animation=std::move(frames);
             }
-            if(!result.after.document){Document document;document.cmykProfile=decoded.metadata.cmykProfile;document.id=newId();document.width=raster->width;document.height=raster->height;result.after.document=std::move(document);}
+            if(!result.after.document){
+                Document document;document.cmykProfile=decoded.metadata.cmykProfile;document.id=newId();document.width=raster->width;document.height=raster->height;
+                if(batch.background){
+                    Layer under;under.id=newId();under.name="Background";under.raster=Raster::filled(document.width,document.height,*batch.background);under.transform={0,0,double(document.width),double(document.height)};
+                    document.layers.push_back(std::move(under));result.addedBackground=true;
+                }
+                result.after.document=std::move(document);
+            }
             auto& document=*result.after.document;
             const Point center=point.value_or(Point{document.width/2.,document.height/2.});
             Layer layer;layer.id=newId();layer.name=QFileInfo(QString::fromStdWString(path.wstring())).completeBaseName().toUtf8().toStdString();layer.raster=std::move(raster);layer.animation=std::move(animation);

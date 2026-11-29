@@ -223,6 +223,17 @@ int main(){
             require(candidate->rgba()==reference->rgba(),"Skipping layers outside the region changed the composite");
         }
     });
+    test("equal-geometry-layers-keep-their-own-reduced-pixels",[]{
+        // Two opaque layers with one transform share coordinates when zoomed out; each must read its own copy.
+        constexpr int side=512;
+        Document document;document.width=document.height=side;
+        for(const auto& [id,color]:{std::pair{"below",Pixel{255,0,0,255}},std::pair{"above",Pixel{0,255,0,255}}}){
+            auto l=layer(id,color,side,side);l.transform={0,0,side,side,0,false,false,Transform::Sampling::Smooth};
+            document.layers.push_back(std::move(l));
+        }
+        const auto view=StackRenderer().renderScaled(document,0,0,64,64,8);
+        require(view->pixel(32,32)==Pixel{0,255,0,255},"Upper layer drew the lower layer's reduced pixels");
+    });
     test("opacity-fixed-point-matches-lround-for-every-byte",[]{
         size_t found=0;
         std::vector<double> opacities{.9,.5,.37,1./3,.99,.01,.25,.75,0.,1.};

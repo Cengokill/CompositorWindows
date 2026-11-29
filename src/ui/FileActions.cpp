@@ -331,7 +331,7 @@ ui::ImportQueue* MainWindow::ensureImportQueue(){
         // Like Photoshop, a project still carrying its default name takes the name of the first image imported into it.
         static const QRegularExpression untitled("^Untitled( \\d+)?$");
         if(p->path.isEmpty()&&p->document&&untitled.match(p->defaultTitle).hasMatch()){
-            const size_t prior=result.before.document?result.before.document->layers.size():0;
+            const size_t prior=result.before.document?result.before.document->layers.size():size_t(result.addedBackground);
             if(p->document->layers.size()>prior&&!p->document->layers[prior].name.empty())p->defaultTitle=QString::fromStdString(p->document->layers[prior].name);
         }
         p->composite.reset();refresh();if(first&&p->document){p->canvas->setDocumentSize(p->document->width,p->document->height);p->canvas->fit();}
@@ -389,7 +389,7 @@ ui::WorkspaceDropQueue* MainWindow::ensureWorkspaceDropQueue(){
     };
     host.image=[this,project,hdrPrepared,pdfsPrepared](QObject* canvas,const QString& path,std::optional<Point> point,std::shared_ptr<void> lifetime,const ui::RawSettings& settings){
         auto* target=project(canvas);if(!target)throw std::runtime_error("The drop destination was closed");
-        ui::ImportBatch batch;batch.files={nativePath(path)};batch.point=point;batch.lifetime=std::move(lifetime);batch.rawAdjustments=settings;batch.cmykProfiles=settings.cmykProfiles;batch.prepared=std::move(*hdrPrepared);batch.openCameraRaw=settings.openCameraRaw;
+        ui::ImportBatch batch;batch.files={nativePath(path)};batch.point=point;batch.lifetime=std::move(lifetime);batch.rawAdjustments=settings;batch.cmykProfiles=settings.cmykProfiles;batch.prepared=std::move(*hdrPrepared);batch.openCameraRaw=settings.openCameraRaw;batch.background=workspaceDrops_->background();
         batch.pdfs = std::move(*pdfsPrepared);
         finishOpacityEdit();cropDraft_.reset();cropDrag_.reset();if(transformSession_)applyTransformSession();
         ensureImportQueue()->enqueue(target->canvas,std::move(batch));

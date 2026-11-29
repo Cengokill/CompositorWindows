@@ -358,7 +358,9 @@ public:
                 for(auto& slot:lines[k])if(slot.y==y&&slot.left==left&&slot.span==span)return slot;
                 auto& slot=&lines[k][0]==keep?lines[k][1]:lines[k][0];
                 slot.y=y;slot.left=left;slot.span=span;slot.packed.resize(size_t(span));
-                readClampedRow(layers[size_t(stack[k])].layer,geometry.reduced,geometry.width,y,left,span,reinterpret_cast<Pixel*>(slot.packed.data()));
+                const auto& info=layers[size_t(stack[k])];
+                // A shared geometry maps coordinates only: each layer reads its own pixels.
+                readClampedRow(info.layer,info.reducedImage.get(),geometry.width,y,left,span,reinterpret_cast<Pixel*>(slot.packed.data()));
                 // Zoomed out, a sample reads few of a row's pixels and the next output row
                 // rarely reuses them, so the AVX sampler converts the four it reads instead.
                 slot.widened=wide&&size_t(span)*4<=width*5;

@@ -52,6 +52,8 @@ struct ImportBatch {
     PreparedImages prepared;
     std::optional<std::filesystem::path> openCameraRaw;
     PreparedPdfs pdfs;
+    // Used only when a decoded image creates the canvas; PDF pages ignore it.
+    std::optional<Pixel> background;
 };
 struct ImportResult {
     ImportState before, after;
@@ -62,6 +64,7 @@ struct ImportResult {
     std::string cameraRawLayer;
     bool importedDeepRaw{};
     bool importedPdf{};
+    bool addedBackground{};
     bool changed() const { return !cancelled && imported != 0; }
 };
 using ImportDecoder=std::function<imaging::DecodedImage(const std::filesystem::path&,const imaging::ImportOptions&)>;
