@@ -15,6 +15,7 @@
 #include <QMenu>
 #include <QSettings>
 #include "ui/RecentProjects.h"
+#include "ui/AutomationSettings.h"
 
 namespace {
 void batch_empty(){Fixture f;auto* initial=f.tabs()->currentWidget();require(!f.window.openProjectPaths({}),"empty selection returns false");require(f.tabs()->count()==1&&f.tabs()->currentWidget()==initial&&command(f.window,"file.open")->isEnabled(),"empty selection preserves welcome and releases command eligibility");}
@@ -66,6 +67,28 @@ void resetRecent(){QSettings settings;ui::clearRecentProjects(settings);}
 QMenu* recentMenu(MainWindow& window){auto* menu=window.findChild<QMenu*>("openRecentMenu");require(menu,"File > Open Recent submenu");return menu;}
 QList<QAction*> recentEntries(QMenu* menu){QList<QAction*> entries;for(auto* action:menu->actions())if(action->objectName()=="recentProject")entries.push_back(action);return entries;}
 void waitForSave(EditorProject& project){QElapsedTimer timer;timer.start();while(!project.saveJob.isNull()&&timer.elapsed()<10000)QTest::qWait(10);require(project.saveJob.isNull(),"save job finished");}
+void recent_labels(){
+    const auto dash=QString::fromUtf8(" \u2014 "),dots=QString(QChar(0x2026));
+    const auto label=[](const QString& path){return ui::recentProjectLabels({path}).front();};
+    require(label("C:/Work/Art.comp")=="Art.comp"+dash+"C:\\Work","name and location with Windows separators");
+    require(label("C:/Art.comp")=="Art.comp"+dash+"C:\\","drive root location");
+    require(label("C:/R&D/Logo & Co.comp")=="Logo && Co.comp"+dash+"C:\\R&&D","ampersands escaped in name and location");
+    const auto deep=QStringLiteral("C:/Users/someone/Documents/Clients/Northwind Traders/2026 Campaign/Final deliverables/Art.comp");
+    require(label(deep)=="Art.comp"+dash+"C:\\"+dots+"\\Northwind Traders\\2026 Campaign\\Final deliverables","long location keeps the drive and the closing folders");
+    require(label("//studio-server/projects/Clients/Northwind Traders/2026 Campaign/Final/Art.comp")=="Art.comp"+dash+"\\\\studio-server\\projects\\"+dots+"\\2026 Campaign\\Final","long network location keeps the share");
+    const auto folder=QString(80,'f');const auto crowded=label("C:/"+folder+"/Art.comp").mid(QString("Art.comp"+dash).size());
+    require(crowded.size()==60&&crowded.startsWith("C:\\f")&&crowded.endsWith("f")&&crowded.contains(dots),"single long folder shortened in the middle");
+    const auto longName=label("C:/Work/"+QString(90,'n')+".comp").section(dash,0,0);
+    require(longName.size()==60&&longName.startsWith("nnn")&&longName.endsWith("nnn.comp")&&longName.contains(dots),"long name shortened in the middle and keeps its extension");
+    // The emoji pairs straddle both cut points; neither half may be left alone.
+    const auto emoji=QString::fromUtf8("\xF0\x9F\x8E\xA8");const auto cut=label("C:/Work/"+QString(28,'a')+emoji+QString(40,'b')+emoji+QString(24,'c')+".comp").section(dash,0,0);
+    for(qsizetype i=0;i<cut.size();++i){if(cut[i].isHighSurrogate()){require(i+1<cut.size()&&cut[i+1].isLowSurrogate(),"no unpaired high surrogate");++i;}else require(!cut[i].isLowSurrogate(),"no unpaired low surrogate");}
+    const auto tail=QStringLiteral("/Northwind Traders/2026 Campaign/Final deliverables/Art.comp");
+    const auto twins=ui::recentProjectLabels({"C:/Clients archive from the previous studio/Alpha"+tail,"C:/Clients archive from the previous studio/Bravo"+tail});
+    require(twins[0].contains("Alpha")&&twins[1].contains("Bravo")&&!twins[0].contains(dots)&&!twins[1].contains(dots),"entries that would read the same show full locations");
+    const auto nested=ui::recentProjectLabels({"C:/Work/Art.comp","C:/Work/Art.comp archive/Art.comp"});
+    require(nested[0]=="Art.comp"+dash+"C:\\Work"&&nested[1]=="Art.comp"+dash+"C:\\Work\\Art.comp archive","one label contained in another is not a collision");
+}
 void recent_store(){
     resetRecent();QTemporaryDir root;require(root.isValid(),"recent root");QSettings settings;
     const auto a=root.filePath("One/Art.comp"),b=root.filePath("Two/Art.comp"),c=root.filePath("Logo & Co.comp");
@@ -76,7 +99,7 @@ void recent_store(){
     settings.setValue(ui::recentProjectsKey,QStringList{"",QStringLiteral("rel/x.comp"),a,a.toLower(),b});require(samePaths(ui::recentProjects(settings),{a,b}),"stored values validated and deduplicated on read");
     settings.setValue(ui::recentProjectsKey,a);require(samePaths(ui::recentProjects(settings),{a}),"single string value accepted");
     settings.setValue(ui::recentProjectsKey,42);require(ui::recentProjects(settings).isEmpty(),"non-list value ignored");
-    const auto labels=ui::recentProjectLabels({a,b,c});require(labels.size()==3&&labels[0].startsWith("Art.comp ")&&labels[0].contains("One")&&labels[1].contains("Two")&&labels[2]=="Logo && Co.comp","duplicate names gain parent context and ampersands are escaped");
+    recent_labels();
     require(QDir().mkpath(a),"existing recent folder");settings.setValue(ui::recentProjectsKey,QStringList{b,a});require(samePaths(ui::pruneRecentProjects(settings),{a})&&samePaths(settings.value(ui::recentProjectsKey).toStringList(),{a}),"missing folders pruned from settings");
     ui::clearRecentProjects(settings);require(!settings.contains(ui::recentProjectsKey)&&ui::recentProjects(settings).isEmpty(),"clear removes stored list");
 }
@@ -93,7 +116,7 @@ void recent_menu(){
     resetRecent();Fixture f;{QSettings settings;ui::recordRecentProject(settings,f.b);ui::recordRecentProject(settings,f.directory.filePath("Gone.comp"));ui::recordRecentProject(settings,f.a);}
     auto* menu=recentMenu(f.window);auto* clear=command(f.window,"file.clear_recent");require(clear->text()=="Clear Menu"&&menu->title().remove('&')=="Open Recent","upstream labels");
     emit menu->aboutToShow();auto entries=recentEntries(menu);
-    require(entries.size()==2&&entries[0]->text()=="A.comp"&&entries[1]->text()=="B.comp"&&entries.back()!=menu->actions().back()&&menu->actions().back()==clear&&clear->isEnabled(),"menu lists existing projects in order above an enabled Clear Menu");
+    require(entries.size()==2&&entries[0]->text()==ui::recentProjectLabels({f.a}).front()&&entries[1]->text()==ui::recentProjectLabels({f.b}).front()&&entries[0]->text().startsWith(QString::fromUtf8("A.comp \u2014 "))&&entries.back()!=menu->actions().back()&&menu->actions().back()==clear&&clear->isEnabled(),"menu lists existing projects in order above an enabled Clear Menu");
     require(samePaths(storedRecent(),{f.a,f.b}),"missing folder pruned from settings when the menu is shown");
     entries[1]->trigger();require(f.tabs()->count()==1&&f.tabs()->tabText(0).contains("B.comp")&&samePaths(storedRecent(),{f.b,f.a}),"entry opens through the normal route and moves to the top");
     emit menu->aboutToShow();require(recentEntries(menu).size()==2,"rebuild replaces entries instead of appending");
@@ -113,5 +136,26 @@ void recent_offline_kept(){
     require(storedRecent().isEmpty(),"failed save adds nothing");
     f.window.setProjectSaveBeforeWriteForTesting({});const auto saved=f.directory.filePath("Saved.comp");f.window.setProperty("testNativeSavePath",saved);command(f.window,"file.save_as")->trigger();waitForSave(project);
     require(QDir(saved).exists()&&samePaths(storedRecent(),{saved}),"successful Save As recorded");
+}
+// The INI folder set up by main() stands in for the user's settings.
+void recent_automation_isolated(){
+    const auto userFile=QSettings().fileName();const auto userRoot=QFileInfo(QFileInfo(userFile).path()).path();
+    const auto systemFile=QSettings(QSettings::IniFormat,QSettings::SystemScope,QCoreApplication::organizationName(),QCoreApplication::applicationName()).fileName();const auto systemRoot=QFileInfo(QFileInfo(systemFile).path()).path();
+    const auto mine=QDir::tempPath()+"/Mine.comp";
+    {QSettings settings;ui::clearRecentProjects(settings);ui::recordRecentProject(settings,mine);settings.setValue("appearance/macTitleBar",true);settings.sync();}
+    const auto bytes=[&userFile]{QFile file(userFile);require(file.open(QIODevice::ReadOnly),"user settings file");return file.readAll();};
+    const auto before=bytes();
+    require(!ui::isolateAutomationSettings({"Compositor.exe","--warp",mine})&&QSettings().fileName()==userFile,"a normal launch keeps the user's settings");
+    {
+        const auto isolated=ui::isolateAutomationSettings({"Compositor.exe","--warp","--ui-test"});
+        require(isolated&&QSettings().fileName().startsWith(isolated->path(),Qt::CaseInsensitive),"--ui-test moves the settings to its own folder");
+        require(storedRecent().isEmpty()&&!QSettings().contains("appearance/macTitleBar"),"--ui-test does not read the user's list or preferences");
+        // The two routes of the automated check: a save, then opening the demo project.
+        Fixture f;auto& project=f.window.addProject(sample(32),"Evidence");const auto saved=f.directory.filePath("Evidence.comp");
+        f.window.setProperty("testNativeSavePath",saved);command(f.window,"file.save_as")->trigger();waitForSave(project);f.window.openPath(f.a);
+        require(samePaths(storedRecent(),{f.a,saved}),"save and open recorded in the isolated list only");
+    }
+    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,userRoot);QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,systemRoot);
+    require(QSettings().fileName()==userFile&&bytes()==before&&samePaths(storedRecent(),{mine}),"the user's settings file is unchanged");
 }}
-int main(int argc,char** argv){QApplication app(argc,argv);QApplication::setOrganizationName("CompositorTests");QApplication::setApplicationName("ProjectOpenBatchTests");QTemporaryDir settingsRoot;QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settingsRoot.path());std::cout<<std::unitbuf;QDir().mkpath(QFileInfo(QString::fromUtf8(__FILE__)).dir().filePath("fixtures"));const std::map<std::string,void(*)()> cases{{"drop_order",drop_order},{"drop_mixed_failure",drop_mixed_failure},{"drop_existing",drop_existing},{"drop_pending_guard",drop_pending_guard},{"batch_empty",batch_empty},{"batch_order",batch_order},{"batch_existing",batch_existing},{"batch_mixed_failure",batch_mixed_failure},{"batch_all_fail",batch_all_fail},{"batch_pending_guard",batch_pending_guard},{"batch_busy_guard",batch_busy_guard},{"batch_error_reentrancy",batch_error_reentrancy},{"welcome_fresh_session",welcome_fresh_session},{"welcome_failure_preserves_session",welcome_failure_preserves_session},{"welcome_project_then_image_skipped",welcome_project_then_image_skipped},{"package_policy",package_policy},{"native_options",native_options},{"native_dialog_cancel",native_dialog_cancel},{"native_dialog_reject_ordinary_folder",native_dialog_reject_ordinary_folder},{"native_dialog_multi_selection",native_dialog_multi_selection},{"recent_store",recent_store},{"recent_open_record",recent_open_record},{"recent_menu",recent_menu},{"recent_save_record",recent_save_record},{"recent_offline_kept",recent_offline_kept}};try{require(argc==2&&cases.contains(argv[1]),"provide named batch case");std::cout<<"START "<<argv[1]<<'\n';cases.at(argv[1])();std::cout<<"PASS "<<argv[1]<<'\n';return 0;}catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}
+int main(int argc,char** argv){QApplication app(argc,argv);QApplication::setOrganizationName("CompositorTests");QApplication::setApplicationName("ProjectOpenBatchTests");QTemporaryDir settingsRoot;QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settingsRoot.path());std::cout<<std::unitbuf;QDir().mkpath(QFileInfo(QString::fromUtf8(__FILE__)).dir().filePath("fixtures"));const std::map<std::string,void(*)()> cases{{"drop_order",drop_order},{"drop_mixed_failure",drop_mixed_failure},{"drop_existing",drop_existing},{"drop_pending_guard",drop_pending_guard},{"batch_empty",batch_empty},{"batch_order",batch_order},{"batch_existing",batch_existing},{"batch_mixed_failure",batch_mixed_failure},{"batch_all_fail",batch_all_fail},{"batch_pending_guard",batch_pending_guard},{"batch_busy_guard",batch_busy_guard},{"batch_error_reentrancy",batch_error_reentrancy},{"welcome_fresh_session",welcome_fresh_session},{"welcome_failure_preserves_session",welcome_failure_preserves_session},{"welcome_project_then_image_skipped",welcome_project_then_image_skipped},{"package_policy",package_policy},{"native_options",native_options},{"native_dialog_cancel",native_dialog_cancel},{"native_dialog_reject_ordinary_folder",native_dialog_reject_ordinary_folder},{"native_dialog_multi_selection",native_dialog_multi_selection},{"recent_store",recent_store},{"recent_open_record",recent_open_record},{"recent_menu",recent_menu},{"recent_save_record",recent_save_record},{"recent_offline_kept",recent_offline_kept},{"recent_automation_isolated",recent_automation_isolated}};try{require(argc==2&&cases.contains(argv[1]),"provide named batch case");std::cout<<"START "<<argv[1]<<'\n';cases.at(argv[1])();std::cout<<"PASS "<<argv[1]<<'\n';return 0;}catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}
