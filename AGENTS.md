@@ -110,6 +110,7 @@ The project uses C++20, Qt Widgets, and Direct3D 11. `docs/architecture.md` iden
   ```
 
 - Choose checks relevant to the change. Use the normal CTest suite, Qt tests, native interaction checks, or the ASAN preset when they address a concrete risk. Do not add a new test framework for a one-off change.
+- Test changes to pixel kernels with irregular transparent edges, comparing interior pixels with an opaque equivalent, and with saturated colors beside black and white when color changes.
 - Classify a failing test before changing code or expectations: determine whether production regressed, the expected behavior changed, the fixture is stale, or the environment is missing an input.
 - `KNOWN-ISSUES.md` records existing full-suite discrepancies and an intermittent ASAN shutdown issue. A new run must report its own results; historical failures are neither automatic exemptions for new regressions nor passing tests.
 - Some optional tests require external corpora or Mac reference fixtures. Mark those checks unrun or blocked when the inputs are absent. Never report prepared tooling, compilation, a static inspection, and observed runtime behavior as equivalent evidence.
