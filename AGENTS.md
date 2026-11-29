@@ -116,6 +116,8 @@ The project uses C++20, Qt Widgets, and Direct3D 11. `docs/architecture.md` iden
 - Some optional tests require external corpora or Mac reference fixtures. Mark those checks unrun or blocked when the inputs are absent. Never report prepared tooling, compilation, a static inspection, and observed runtime behavior as equivalent evidence.
 - For an interactive or hardware-dependent change, record the actual Windows version, architecture, GPU or display configuration when relevant, test commands, inputs, results, and unverified paths. A fresh Windows machine or Mac fixture is not a prerequisite for every preview change.
 - Test through production paths. A persistence regression should save and reopen a project; a preview regression should exercise Apply, Cancel, undo, and late-result behavior.
+- When a paste or drag-and-drop passes its tests but fails in the application, first record the formats the application actually receives. Cover a file copied in the file explorer, an image copied from a browser, and a bitmap image.
+- When a change creates or composes layers, also check a large image zoomed out with at least two layers of equal geometry. In tests, also compose at a reduced scale (for example 7 document units per pixel), not only at 100%.
 
 ## 7. Documentation and pull requests
 
