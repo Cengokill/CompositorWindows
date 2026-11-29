@@ -208,6 +208,8 @@ class AdjustmentPanel final:public ui::EditPanelSession {
     void writeVignette(Object value){auto layer=filterLayer();layer["vignette"]=value;writeFilterLayer(layer);}
     Object tonalSettings(){auto layer=filterLayer();if(layer["tonal"].isNull()||layer["tonal"].isUndefined()){layer["tonal"]=QJsonDocument::fromJson(QByteArray::fromStdString(effects::defaultAdjustmentJson("Tonal Contrast"))).object()["filterLayerSettings"].toObject()["tonal"];writeFilterLayer(layer);}return layer["tonal"].toObject();}
     void writeTonal(Object value){auto layer=filterLayer();layer["tonal"]=value;writeFilterLayer(layer);}
+    Object noiseSettings(){return filterLayer()["reduceNoise"].toObject();}
+    void writeNoise(Object value){auto layer=filterLayer();layer["reduceNoise"]=value;writeFilterLayer(layer);}
     Object sharpenSettings(){return filterLayer()["sharpen"].toObject();}
     void writeSharpen(Object value){auto layer=filterLayer();layer["sharpen"]=value;writeFilterLayer(layer);}
     Object lensSettings(){return filterLayer()["lens"].toObject();}
@@ -263,7 +265,8 @@ class AdjustmentPanel final:public ui::EditPanelSession {
         const int stepDecimals=kind=="Grain"?(label=="Size"?1:0):kind=="Hue/Saturation"?0:kind=="Levels"&&label!="Gamma"?0:decimals;
         auto*spin=new ui::PropertyNumber;ui::styleAsPanelNumberField(spin);spin->setSingleStep(std::pow(10.,-stepDecimals));spin->setRange(lo,hi);spin->setDecimals(decimals);spin->setValue(value);spin->setAccessibleName(label);
         if(kind=="Sharpen")spin->setSuffix(label=="Amount"?" %":" px");
-        const bool filterLike=kind=="Sharpen"||kind=="Lens Effects"||kind=="Tonal Contrast"||kind=="Vignette"||kind=="Progressive Blur"||kind=="Bloom / Glow"||kind=="RGB Split";
+        else if(kind=="Reduce Noise")spin->setSuffix(" %");
+        const bool filterLike=kind=="Sharpen"||kind=="Reduce Noise"||kind=="Lens Effects"||kind=="Tonal Contrast"||kind=="Vignette"||kind=="Progressive Blur"||kind=="Bloom / Glow"||kind=="RGB Split";
         if(kind!="Levels"){
             auto* row=new QWidget;auto* rowLayout=new QHBoxLayout(row);rowLayout->setContentsMargins(0,0,0,0);auto* slider=new ui::OptionSlider(Qt::Horizontal);slider->setRange(0,10000);slider->setAccessibleName(label+" slider");
             // The blur and noise ranges start at zero, so their logarithmic scale is shifted by one.
@@ -313,6 +316,12 @@ class AdjustmentPanel final:public ui::EditPanelSession {
             const QString key=item.first,label=item.second;const bool radius=key=="radius";const double fallback=radius?1:100;
             auto* spin=number(label,sharpenSettings()[key].toDouble(fallback),radius?.1:0,radius?20:300,radius?1:0,fallback,[this,key](double value){auto v=sharpenSettings();v[key]=value;writeSharpen(v);});
             reloadControls.push_back([this,spin,key,fallback]{spin->setValue(sharpenSettings()[key].toDouble(fallback));});
+        }
+    }else if(kind=="Reduce Noise"){
+        for(const auto& item:std::array<std::pair<const char*,const char*>,3>{{{"strength","Strength"},{"details","Preserve Details"},{"color","Color Noise"}}}){
+            const QString key=item.first,label=item.second;
+            auto* spin=number(label,noiseSettings()[key].toDouble(50),0,100,0,50,[this,key](double value){auto v=noiseSettings();v[key]=value;writeNoise(v);});
+            reloadControls.push_back([this,spin,key]{spin->setValue(noiseSettings()[key].toDouble(50));});
         }
     }else if(kind=="Tonal Contrast"){
         const auto values=tonalSettings();
@@ -459,7 +468,7 @@ class AdjustmentPanel final:public ui::EditPanelSession {
     }
     for(auto* button:fields.findChildren<QPushButton*>())ui::markDialogPill(button);
     ui::markDialogPill(apply,true);ui::markDialogPill(buttons.button(QDialogButtonBox::Cancel));
-    start=[this]{if(closing)return;if(watcher.isRunning()){pending=true;previewCancelled->store(true);return;}pending=false;previewCancelled=std::make_shared<std::atomic_bool>(false);runningRevision=revision;const auto json=encoded(settings);const bool showPreview=previewEnabled.isChecked(),full=committing_,thumbnail=kind!="Lens Effects"||modal;status.setText(full?"Applying adjustment…":"Updating preview…");watcher.setFuture(QtConcurrent::run([original=original,active=active,json,live=live,existing=existing,insertedId=insertedId,showPreview,full,thumbnail,previewCancelled=previewCancelled]{return makePreview(original,active,json,live,existing,insertedId,showPreview,full,thumbnail,[previewCancelled]{return previewCancelled->load();});}));};
+    start=[this]{if(closing)return;if(watcher.isRunning()){pending=true;previewCancelled->store(true);return;}pending=false;previewCancelled=std::make_shared<std::atomic_bool>(false);runningRevision=revision;const auto json=encoded(settings);const bool showPreview=previewEnabled.isChecked(),full=committing_,thumbnail=(kind!="Lens Effects"&&kind!="Reduce Noise")||modal;status.setText(full?"Applying adjustment…":"Updating preview…");watcher.setFuture(QtConcurrent::run([original=original,active=active,json,live=live,existing=existing,insertedId=insertedId,showPreview,full,thumbnail,previewCancelled=previewCancelled]{return makePreview(original,active,json,live,existing,insertedId,showPreview,full,thumbnail,[previewCancelled]{return previewCancelled->load();});}));};
     QObject::connect(&debounce,&QTimer::timeout,&dialog,start);
     QObject::connect(&watcher,&QFutureWatcher<PreviewResult>::finished,&dialog,[&]{if(closing){retire();return;}auto result=watcher.result();if(pending||runningRevision!=revision){start();return;}if(!result.error.isEmpty()){status.setText(result.error);apply->setEnabled(false);if(result.full){if(host_.error)host_.error(result.error);committing_=false;dialog.reject();}return;}completed=std::move(result.value);if(host_.valid&&!host_.valid()){committing_=false;cancel();return;}if(result.full){dialog.accept();return;}if(host_.preview)host_.preview(previewEnabled.isChecked()?std::make_shared<const Document>(completed->document):nullptr);preview.setPixmap(QPixmap::fromImage(result.image));status.setText(previewEnabled.isChecked()?"":"Original image");apply->setEnabled(true);});
     QObject::connect(apply,&QPushButton::clicked,&dialog,[&]{

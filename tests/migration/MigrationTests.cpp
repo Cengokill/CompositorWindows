@@ -79,6 +79,52 @@ static void sharpen_contract(){
     QFile file(QString::fromStdWString((package/L"manifest.json").wstring()));check(file.open(QIODevice::ReadOnly),"manifest read");auto manifest=QJsonDocument::fromJson(file.readAll()).object();file.close();auto reject=[&](QJsonObject value){check(file.open(QIODevice::WriteOnly|QIODevice::Truncate),"manifest write");file.write(QJsonDocument(value).toJson());file.close();bool rejected=false;try{store.load(package);}catch(const std::exception&){rejected=true;}check(rejected,"invalid sharpen project accepted");};auto old=manifest;old["version"]=22;reject(old);for(const char* key:{"amount","radius"}){auto bad=manifest;auto layers=bad["layers"].toArray();auto layer=layers[1].toObject();auto adjustment=layer["adjustment"].toObject();auto f=adjustment["filterLayerSettings"].toObject();auto value=f["sharpen"].toObject();value[key]=1000;f["sharpen"]=value;adjustment["filterLayerSettings"]=f;layer["adjustment"]=adjustment;layers[1]=layer;bad["layers"]=layers;reject(bad);}
 }
 
+static void reduce_noise_contract(){
+    QTemporaryDir dir;check(dir.isValid(),"reduce noise temporary directory");ProjectStore store(makeWicProjectCodec());
+    Document d=base();d.width=40;d.height=20;auto photo=pixelLayer();photo.transform={0,0,40,20};
+    std::vector<uint8_t> pixels(40*20*4);for(int y=0;y<20;++y)for(int x=0;x<40;++x){auto i=size_t(y*40+x)*4;pixels[i]=pixels[i+1]=pixels[i+2]=uint8_t(100+(x*37+y*101+x*y*13)%41);pixels[i+3]=255;}
+    photo.raster=Raster::fromRgba(40,20,pixels.data(),40*4);d.layers={photo};
+    const auto parsed=QJsonDocument::fromJson(QByteArray::fromStdString(effects::defaultAdjustmentJson("Reduce Noise"))).object();
+    const auto defaults=parsed["filterLayerSettings"].toObject()["reduceNoise"].toObject();
+    check(defaults["strength"].toDouble()==50&&defaults["details"].toDouble()==50&&defaults["color"].toDouble()==50,"reduce noise defaults");
+    Layer v;v.id=newId();v.name="Reduce Noise";v.transform=photo.transform;v.opacity=.8;
+    auto json=parsed;auto group=json["filterLayerSettings"].toObject();group["reduceNoise"]=QJsonObject{{"strength",90},{"details",20},{"color",70}};json["filterLayerSettings"]=group;
+    v.adjustmentJson=QJsonDocument(json).toJson(QJsonDocument::Compact).toStdString();
+    auto mask=std::make_shared<GrayRaster>();mask->width=40;mask->height=20;mask->pixels.assign(800,200);v.mask=Mask{mask,true,true,{}};d.layers.push_back(v);
+    const auto expected=SoftwareRenderer().render(d,0,0,40,20)->rgba();check(expected!=pixels,"reduce noise changes composite");
+    const auto package=std::filesystem::path(dir.filePath("noise.comp").toStdWString());store.save(package,d,v.id);auto loaded=store.load(package);
+    check(loaded.readVersion==24&&versionOf(package)==24,"reduce noise requires v24");
+    check(loaded.document.layers[1].adjustmentJson==v.adjustmentJson&&loaded.document.layers[1].mask->raster->pixels==mask->pixels,"reduce noise settings and mask round trip");
+    check(SoftwareRenderer().render(loaded.document,0,0,40,20)->rgba()==expected,"reduce noise reopened composite");
+    const auto png=std::filesystem::path(dir.filePath("noise.png").toStdWString());exportDocumentAtomic(loaded.document,png);
+    check(imaging::WicCodec::decode(png).image.pixels==expected,"reduce noise reopened PNG export");
+    // A project without the layer keeps its earlier version.
+    auto without=d;without.layers.pop_back();const auto plain=std::filesystem::path(dir.filePath("plain.comp").toStdWString());store.save(plain,without,photo.id);
+    check(versionOf(plain)<23,"projects without the layer keep their version");
+    QFile file(QString::fromStdWString((package/L"manifest.json").wstring()));check(file.open(QIODevice::ReadOnly),"reduce noise manifest read");
+    const auto manifest=QJsonDocument::fromJson(file.readAll()).object();file.close();
+    auto reject=[&](const QJsonObject& value){
+        check(file.open(QIODevice::WriteOnly|QIODevice::Truncate),"reduce noise manifest write");file.write(QJsonDocument(value).toJson());file.close();
+        bool rejected=false;try{store.load(package);}catch(const std::exception&){rejected=true;}check(rejected,"invalid reduce noise project accepted");
+    };
+    auto old=manifest;old["version"]=23;reject(old);
+    auto future=manifest;future["version"]=25;reject(future);
+    const auto edited=[&](const std::function<void(QJsonObject&)>& change){
+        auto bad=manifest;auto layers=bad["layers"].toArray();auto layer=layers[1].toObject();auto adjustment=layer["adjustment"].toObject();
+        auto settings=adjustment["filterLayerSettings"].toObject();change(settings);
+        adjustment["filterLayerSettings"]=settings;layer["adjustment"]=adjustment;layers[1]=layer;bad["layers"]=layers;return bad;
+    };
+    reject(edited([](QJsonObject& settings){settings.remove("reduceNoise");}));
+    reject(edited([](QJsonObject& settings){settings["reduceNoise"]=3;}));
+    for(const char* key:{"strength","details","color"}){
+        for(const QJsonValue& value:{QJsonValue(101),QJsonValue(-1),QJsonValue("50")})
+            reject(edited([&](QJsonObject& settings){auto group=settings["reduceNoise"].toObject();group[key]=value;settings["reduceNoise"]=group;}));
+        reject(edited([&](QJsonObject& settings){auto group=settings["reduceNoise"].toObject();group.remove(key);settings["reduceNoise"]=group;}));
+    }
+    auto refused=[](const std::string& text){try{effects::validateAdjustmentJson(text);}catch(const std::exception&){return true;}return false;};
+    check(refused("{\"kind\":\"Reduce Noise\"}"),"reduce noise settings are required");
+}
+
 static void vignette_contract(){
     QTemporaryDir dir;check(dir.isValid(),"vignette temporary directory");ProjectStore store(makeWicProjectCodec());
     Document d=base();d.width=513;d.height=73;auto photo=pixelLayer();photo.transform={0,0,513,73};photo.raster=Raster::filled(513,73,{80,60,40,128});d.layers={photo};
@@ -808,6 +854,6 @@ int main(int argc, char** argv) {
         const auto dir = argc > 2 ? std::filesystem::path(argv[2]) : std::filesystem::path("psd-test");
         return psd_folder(dir);
     }
-    try { if(argc>1&&std::string(argv[1])=="--sharpen"){sharpen_contract();return 0;} if(argc>1&&std::string(argv[1])=="--lens"){lens_contract();return 0;} if(argc>1&&std::string(argv[1])=="--tonal"){tonal_contract();return 0;} if(argc>1&&std::string(argv[1])=="--vignette"){vignette_contract();std::cout<<"PASS migration.vignette\n";return 0;} if(argc>1&&std::string(argv[1])=="--line-export"){line_export_contract();return 0;} if(argc==3&&std::string(argv[1])=="cmyk"){cmykContract(argv[2]);std::cout<<"PASS cmyk."<<argv[2]<<"\n";return 0;} if(argc>1&&std::string(argv[1])=="--hdr"){hdrNumericContracts();hdrStorageContracts();return 0;} format_contract(); behavior_contract(); psd_contract(); deep_contract(); instagram_layers(); raw_development_contract(); std::cout << "PASS migration.contract\n"; return 0; }
+    try { if(argc>1&&std::string(argv[1])=="--reduce-noise"){reduce_noise_contract();return 0;} if(argc>1&&std::string(argv[1])=="--sharpen"){sharpen_contract();return 0;} if(argc>1&&std::string(argv[1])=="--lens"){lens_contract();return 0;} if(argc>1&&std::string(argv[1])=="--tonal"){tonal_contract();return 0;} if(argc>1&&std::string(argv[1])=="--vignette"){vignette_contract();std::cout<<"PASS migration.vignette\n";return 0;} if(argc>1&&std::string(argv[1])=="--line-export"){line_export_contract();return 0;} if(argc==3&&std::string(argv[1])=="cmyk"){cmykContract(argv[2]);std::cout<<"PASS cmyk."<<argv[2]<<"\n";return 0;} if(argc>1&&std::string(argv[1])=="--hdr"){hdrNumericContracts();hdrStorageContracts();return 0;} format_contract(); behavior_contract(); psd_contract(); deep_contract(); instagram_layers(); raw_development_contract(); std::cout << "PASS migration.contract\n"; return 0; }
     catch (const std::exception& error) { std::cerr << "FAIL migration.contract: " << error.what() << '\n'; return 1; }
 }

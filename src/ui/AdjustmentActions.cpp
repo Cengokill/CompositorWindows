@@ -74,6 +74,7 @@ void MainWindow::setupAdjustmentActions(){
     action(live,"Tonal Contrast…",{},[this]{adjust("Tonal Contrast",true);});
     action(live,"Lens Effects…",{},[this]{adjust("Lens Effects",true);});
     action(live,"Sharpen…",{},[this]{adjust("Sharpen",true);});
+    action(live,"Reduce Noise…",{},[this]{adjust("Reduce Noise",true);});
     action(menu,"Edit Adjustment Layer…",{},[this]{if(active()&&!active()->adjustmentJson.empty())adjust({},true,true);});
     auto*filters=menuBar()->addMenu("&Filters");
     lastFilterAction_=action(filters,"Last Filter",{},[this]{repeatLastFilter();});
@@ -91,6 +92,8 @@ void MainWindow::adjust(const QString&kind,bool live,bool existing){
     auto*p=current();auto*l=active();
     if(!p||!p->document||(!live&&(!l||!l->raster||l->group||!l->adjustmentJson.empty())))return;
     if(!live&&l->deep&&l->deep->isHdr()&&(kind=="Bloom / Glow"||kind=="RGB Split"))throw std::runtime_error("Use Layer > Convert HDR to 16-Bit before this spatial filter");
+    if(live&&kind=="Reduce Noise"&&std::any_of(p->document->layers.begin(),p->document->layers.end(),[](const Layer&layer){return layer.deep&&layer.deep->isHdr();}))
+        throw std::runtime_error("Reduce Noise adjustment layers are 8-bit only. Use Layer > Convert HDR to 16-Bit first");
     if(editPanel_)return;
     if(live&&!existing){
         if(p->document->layers.size()>=10000)return;

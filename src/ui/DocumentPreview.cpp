@@ -25,6 +25,8 @@ effects_tools::LevelsHistogram documentLevelsHistogram(const Document& document,
     auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("Histogram cancelled");};check();validateDocument(document);
     const int columns=(document.width+255)/256,rows=(document.height+255)/256;
     SoftwareRenderer renderer;
+    // Made here so that cancelling the histogram also stops this work.
+    renderer.reduceNoiseFrames(document,cancelled);
     // Validate effects through their ordinary visibility/clip routing, including
     // empty stacks. Supported adjustments preserve alpha. Hidden metadata must
     // retain the renderer's existing behavior rather than becoming a new error.
@@ -66,6 +68,8 @@ effects_tools::LevelsHistogram documentLevelsPreviewHistogram(const Document& do
     const int width=std::max(1,int(document.width*factor)),height=std::max(1,int(document.height*factor));
     if(stats){stats->width=width;stats->height=height;stats->logicalPreviewPixels=uint64_t(width)*height;}
     SoftwareRenderer renderer;
+    // Made here so that cancelling the histogram also stops this work.
+    renderer.reduceNoiseFrames(document,cancelled);
     // Preserve the canonical renderer's invalid/hidden-adjustment rules even
     // when all input pixels are transparent. Supported adjustments retain alpha.
     (void)renderer.render(document,0,0,1,1);check();

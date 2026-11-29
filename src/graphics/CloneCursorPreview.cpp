@@ -21,7 +21,8 @@ std::shared_ptr<const Raster> CloneCursorPreview::render(const Document& input,c
         source.layers={std::move(raw)};source.selection.reset();
     }
     const int side=int(std::clamp(std::ceil(diameter*zoom),1.,1024.));
-    auto image=SoftwareRenderer(all?preview:nullptr).renderCursorRegion(source,center.x-diameter/2,center.y-diameter/2,side,side,diameter/side);
+    SoftwareRenderer renderer(all?preview:nullptr);renderer.deferReduceNoise();
+    auto image=renderer.renderCursorRegion(source,center.x-diameter/2,center.y-diameter/2,side,side,diameter/side);
     if(!tip_||tipDiameter_!=diameter||tipHardness_!=hardness){
         const int tipSide=std::max(1,int(std::ceil(diameter)));
         BrushSessionSettings settings;settings.radius=diameter/2;settings.hardness=hardness;settings.color={255,255,255};

@@ -96,6 +96,11 @@ imaging::RgbaImage deepPreview(const DeepImage& image, std::uint32_t maxWidth, s
     }
     return preview;
 }
+// Makes the Reduce Noise pictures before the rows are rendered, so that cancelling reaches that work.
+void prepareReduceNoise(const SoftwareRenderer& renderer, const Document& document, const std::function<bool()>& cancelled) {
+    try { renderer.reduceNoiseFrames(document, cancelled); }
+    catch (...) { if (cancelled && cancelled()) throw imaging::ExportCancelled(); throw; }
+}
 // Renders canvas rows into premultiplied RGBA8 through SoftwareRenderer. The region may start at (originX, originY)
 // in document coordinates, so a trimmed export keeps the canvas pixels, grain and masks of a full render.
 struct StackRowRenderer {
@@ -116,6 +121,7 @@ struct StackRowRenderer {
           emptyStack(std::none_of(source.layers.begin(), source.layers.end(), [](const Layer& layer){ return layer.raster || !layer.adjustmentJson.empty(); })) {}
     void fill(int originX, int originY, int regionWidth, std::uint32_t top, std::uint32_t rows, std::span<std::uint8_t> output, std::size_t stride) {
         if(emptyStack){for(std::uint32_t y=0;y<rows;++y)std::fill_n(output.data()+std::size_t(y)*stride,std::size_t(regionWidth)*4,uint8_t(0));return;}
+        prepareReduceNoise(renderer, document, options.cancelled);
         for (int left = 0; left < regionWidth; left += chunkWidth) {
             if (options.cancelled && options.cancelled()) throw imaging::ExportCancelled();
             const int width = std::min(chunkWidth, regionWidth - left);
@@ -347,6 +353,7 @@ imaging::StreamingExportResult exportChannelPackAtomic(const Document& document,
                 continue;
             }
             const auto& source = isolated[c]; const int margin = effects::adjustmentStackPadding(source);
+            prepareReduceNoise(renderer, source, options.cancelled);
             for (int left = 0; left < document.width; left += 1024) {
                 if (options.cancelled && options.cancelled()) throw imaging::ExportCancelled();
                 const int width = std::min(1024, document.width-left);

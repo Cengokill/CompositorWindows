@@ -56,9 +56,9 @@ Live graph validation (`LiveLayerMask.swift:3–21`) follows every node's `maskS
 
 The save routine validates the full snapshot, encodes all assets, then asks Foundation to replace a staged directory package atomically. Windows cannot claim the same atomic-directory guarantee from two renames. A recoverable staged write with an explicit journal and interruption tests is required; power-loss durability and macOS exchange remain separate verification items.
 
-## Windows reader through version 23
+## Windows reader through version 24
 
-The dependency pin stays at the 1.0.4 contract above. The Windows reader also accepts versions 8–23 and writes the lowest version that can represent the document. A plain document still saves as version 7. Versions 1–7 decode with the same gates as before.
+The dependency pin stays at the 1.0.4 contract above. The Windows reader also accepts versions 8–24 and writes the lowest version that can represent the document. A plain document still saves as version 7. Versions 1–7 decode with the same gates as before.
 
 | Version | Additional content |
 |---|---|
@@ -78,6 +78,7 @@ The dependency pin stays at the 1.0.4 contract above. The Windows reader also ac
 | 21 | Editable Tonal Contrast adjustment layers and their nested settings, described below. |
 | 22 | Editable Lens Effects adjustment layers and their nested settings, described below. |
 | 23 | Editable Sharpen adjustment layers and their nested settings, described below. |
+| 24 | Editable Reduce Noise adjustment layers and their nested settings, described below. |
 
 A version 7 file that carries folder opacity other than 1, guides, or a blur/noise adjustment is rejected. Invert, Black & White, and Color Balance adjustments stay valid at version 7.
 
@@ -99,7 +100,7 @@ Bloom / Glow uses amount and radius. The destructive **Filters > Bloom** command
 
 ## Windows CMYK profile extension (version 15)
 
-A document with a CMYK proof/output profile writes version 15. Documents without one continue to write the lowest version needed by their existing features. The reader accepts versions 1–23. `colorSpace` remains `sRGB`; layer and mask assets retain their existing formats and meaning.
+A document with a CMYK proof/output profile writes version 15. Documents without one continue to write the lowest version needed by their existing features. The reader accepts versions 1–24. `colorSpace` remains `sRGB`; layer and mask assets retain their existing formats and meaning.
 
 The optional top-level `cmykProfile` object contains `file` (exactly `cmyk.icc`), `name` (nonempty, at most 1024 characters), and `sha256` (64 lowercase hexadecimal digits). The ICC bytes live in that regular file at the package root, are limited to 16 MiB, and must match the digest. The profile must describe a CMYK output device with XYZ or Lab PCS and support both RGB conversion directions. Invalid, missing, oversized, mismatched or reparse-point assets fail loading before image decoding. A manifest below version 15 carrying this field is rejected. A version 15 manifest may omit it.
 
@@ -128,3 +129,7 @@ A `Lens Effects` adjustment requires `filterLayerSettings.lens`. Its `effect` is
 ## Windows Sharpen adjustment layers (version 23)
 
 A `Sharpen` adjustment requires `filterLayerSettings.sharpen` with finite `amount` (0–300 percent) and `radius` (0.1–20 pixels). The kind or nested object requires Windows version 23. Older projects remain readable. This Windows version is independent of the Mac format; reciprocal exchange has not been verified.
+
+## Windows Reduce Noise adjustment layers (version 24)
+
+A `Reduce Noise` adjustment requires `filterLayerSettings.reduceNoise` with finite `strength`, `details` and `color`, each 0–100. The kind or nested object requires Windows version 24. Only the settings are stored: the smoothed picture is computed again from the layers below. The nested names match the Mac settings, but the Windows version number is independent of the Mac format and reciprocal exchange has not been verified.

@@ -3,6 +3,7 @@
 #include "ToolFlyoutButton.h"
 #include "NumberScrub.h"
 #include "LastFilterJob.h"
+#include "render/ReduceNoiseFrames.h"
 #include "LayerPanel.h"
 #include "SegmentedControl.h"
 #include "ToolbarControls.h"
@@ -136,7 +137,7 @@ QAction* MainWindow::action(QMenu* menu,const QString& name,const QKeySequence& 
     auto* item=menu->addAction(name);if(!key.isEmpty())item->setShortcut(key);
     bindCommand(item,menu->title(),name,std::move(invoke));return item;
 }
-MainWindow::MainWindow(bool warp):warp_(warp){movePreviewJob_=new ui::MovePreviewJob([this](ui::MovePreviewJob::Result result){applyMovePreview(std::move(result));},this);viewportComposite_=new ui::ViewportCompositeJob([this](ui::ViewportCompositeJob::Result result){applyViewportComposite(std::move(result));},this);ui::installVisualStyle();setWindowTitle("Compositor");resize(1280,820);setAcceptDrops(true);tabs_=new QTabWidget;tabs_->setTabsClosable(true);tabs_->setDocumentMode(true);setCentralWidget(tabs_);tabs_->setMovable(true);tabs_->tabBar()->setAcceptDrops(true);connect(tabs_,&QTabWidget::currentChanged,this,[this]{switchProject();});connect(tabs_,&QTabWidget::tabCloseRequested,this,[this](int i){closeProject(i);});
+MainWindow::MainWindow(bool warp):warp_(warp){movePreviewJob_=new ui::MovePreviewJob([this](ui::MovePreviewJob::Result result){applyMovePreview(std::move(result));},this);reduceNoiseJob_=new ui::ReduceNoiseJob([this](const void* owner,ui::ReduceNoiseJob::State state,const QString& error){applyReduceNoise(owner,state,error);},this);viewportComposite_=new ui::ViewportCompositeJob([this](ui::ViewportCompositeJob::Result result){applyViewportComposite(std::move(result));},this);ui::installVisualStyle();setWindowTitle("Compositor");resize(1280,820);setAcceptDrops(true);tabs_=new QTabWidget;tabs_->setTabsClosable(true);tabs_->setDocumentMode(true);setCentralWidget(tabs_);tabs_->setMovable(true);tabs_->tabBar()->setAcceptDrops(true);connect(tabs_,&QTabWidget::currentChanged,this,[this]{switchProject();});connect(tabs_,&QTabWidget::tabCloseRequested,this,[this](int i){closeProject(i);});
 initializeCommands();
 auto*file=menuBar()->addMenu("&File");action(file,"&New Canvas…",QKeySequence::New,[this]{newDialog();});action(file,"&Import Image…",{},[this]{importImage();});action(file,"&Focus Stack Images…",{},[this]{focusStackImages();});action(file,"&Export Image…",QKeySequence("Ctrl+Shift+E"),[this]{exportImage();});file->addSeparator();action(file,"Close Project",QKeySequence::Close,[this]{closeProject(tabs_->currentIndex());});action(file,"Exit",QKeySequence("Alt+F4"),[this]{close();});
 action(file,"&Open Project…",QKeySequence::Open,[this]{openProjectDialog();});setupRecentProjectsMenu(file);action(file,"&Save Project",QKeySequence::Save,[this]{saveProject();});action(file,"Save Project &As…",QKeySequence::SaveAs,[this]{saveProject(true);});
@@ -350,6 +351,8 @@ bool MainWindow::closeProject(int i){
         try{if(!saveProject())return false;}catch(const std::exception&e){QMessageBox::critical(this,"Save Project",e.what());return false;}
     }
     beginPreviewGesture(p.canvas);invalidateViewportComposite();
+    if(reduceNoiseJob_)reduceNoiseJob_->cancel(&p);
+    if(p.document)noise::forget(p.document->id);
     if(p.canvas->cancelWheelComposite)p.canvas->cancelWheelComposite();
     p.canvas->requestWheelComposite={};p.canvas->cancelWheelComposite={};
     auto*widget=p.page;p.canvas->viewportProvider={};p.canvas->pointerDown={};p.canvas->pointerDoubleClick={};p.canvas->pointerMove={};p.canvas->pointerUp={};p.canvas->pointerCancel={};p.canvas->pointerInterrupted={};p.canvas->pointerHover={};p.canvas->pointerLeave={};p.canvas->rightPointerDown={};p.canvas->rightPointerMove={};p.canvas->navigationAllowed={};p.canvas->navigatorProvider={};if(activeProject_==&p)activeProject_=nullptr;projects_.erase(projects_.begin()+i);tabs_->removeTab(i);widget->deleteLater();if(projects_.empty()&&!closingWindow_)addEmptyProject(false);else switchProject();refresh(false);return true;

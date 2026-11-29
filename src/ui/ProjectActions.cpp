@@ -174,6 +174,7 @@ MainWindow::~MainWindow(){
     delete textFontPopup_.data();
     if(movePreviewJob_)movePreviewJob_->shutdown();
     if(viewportComposite_)viewportComposite_->shutdown();
+    if(reduceNoiseJob_)reduceNoiseJob_->shutdown();
     detachOpacityPercent();
     qApp->removeEventFilter(this);stopSelectionAutoscroll();
     cancelEditPanel();
@@ -236,6 +237,7 @@ void MainWindow::initializeProject(EditorProject&project){
         if(!bounds.valid||!owner->document)return false;
         *requested=bounds;
         auto request=viewportSnapshot(*owner,bounds);
+        if(!request.preview)requestReduceNoise(*owner,request.document);
         request.retainViewportCache=!request.preview&&!request.crop&&request.document==*owner->document;
         zoomJob->submit(std::move(request));
         return true;
@@ -387,6 +389,7 @@ CompositeViewport MainWindow::navigatorComposite(EditorProject& project,int maxE
     const double units=std::clamp(std::max(1.,std::max(project.document->width,project.document->height)/double(edge)),1./32.,30000.);
     // A separate cache keeps the interactive viewport tiles. The same units key
     // would discard them on every overview pass.
+    project.navigatorCache.setDeferReduceNoise(true);
     auto render=[&](const Document& document,std::shared_ptr<const LayerRenderPreview> layerPreview={}){
         return project.navigatorCache.renderViewport(document,0,0,document.width,document.height,units,4,16,std::move(layerPreview));
     };

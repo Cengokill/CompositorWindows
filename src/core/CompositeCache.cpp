@@ -208,16 +208,19 @@ std::shared_ptr<const Raster> CompositeCache::render(const Document& doc){
     const Layer* flipped=flippedDirect(doc);
     int columns=(doc.width+255)/256,rows=(doc.height+255)/256;auto dirty=invalidTiles(previous_,doc,1,columns,rows);
     if(lensAdjustment(doc)&&(!previous_||*previous_!=doc))std::fill(dirty.begin(),dirty.end(),uint8_t(1));
+    SoftwareRenderer renderer({},lensPreviewMaxEdge_);if(deferReduceNoise_)renderer.deferReduceNoise();
+    const auto noise=renderer.reduceNoiseFrames(doc);
+    if(noise!=noise_)std::fill(dirty.begin(),dirty.end(),uint8_t(1));
     if(output_&&std::none_of(dirty.begin(),dirty.end(),[](uint8_t value){return value!=0;})){previous_=doc;return output_;}
     validateCulledAdjustments(doc);auto painted=paintedBounds(doc);if(painted.empty()){previous_=doc;output_=tiled(doc.width,doc.height,zeroTile());return output_;}
     auto result=std::make_shared<Raster>();result->width=doc.width;result->height=doc.height;
     if(output_&&output_->width==doc.width&&output_->height==doc.height)result->tiles=output_->tiles;else result->tiles.resize(size_t(columns)*rows);
-    SoftwareRenderer renderer({},lensPreviewMaxEdge_);const int margin=spatialMargin(doc);
+    const int margin=spatialMargin(doc);
     for(size_t index=0;index<dirty.size();++index)if(dirty[index]){int x=int(index%columns)*256,y=int(index/columns)*256,w=std::min(256,doc.width-x),h=std::min(256,doc.height-y);
         if(!touches(painted,x-margin,y-margin,w+margin*2.,h+margin*2.)){result->tiles[index]=zeroTile();continue;}
         if(flipped)result->tiles[index]=mirrorTile(*flipped->raster,flipped->transform.flipX,flipped->transform.flipY,x,y,doc.width,doc.height);
         else result->tiles[index]=renderer.render(doc,x,y,w,h)->tiles.front();}
-    previous_=doc;output_=result;return output_;
+    previous_=doc;noise_=noise;output_=result;return output_;
 }
 CompositeViewport CompositeCache::renderViewport(const Document& input,double x,double y,double width,double height,double requestedUnits,size_t maxVisibleTiles,size_t maxRetainedTiles,std::shared_ptr<const LayerRenderPreview> preview,const std::function<bool()>& cancelled){
     lastViewportComposedTiles_=0;
@@ -260,6 +263,10 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
     // Only retained output entries will be checked against these damage bounds.
     auto compared=compareLayers(viewportPrevious_?&*viewportPrevious_:nullptr,input,units);
     if(lens&&(!viewportPrevious_||*viewportPrevious_!=input))all=true;
+    SoftwareRenderer renderer(preview,lensPreviewMaxEdge_);if(deferReduceNoise_)renderer.deferReduceNoise();
+    // A picture that arrived or changed since the retained tiles were composed redraws them all.
+    const auto noise=renderer.reduceNoiseFrames(doc,cancelled);
+    if(noise!=viewportNoise_)all=true;
     if(compared.all)all=true;else damage.insert(damage.end(),compared.regions.begin(),compared.regions.end());
     const auto identity=preview?preview->identity:std::shared_ptr<const void>{};
     if(!all&&identity!=(viewportPreview_?viewportPreview_->identity:std::shared_ptr<const void>{})){
@@ -281,7 +288,7 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
     }
     if(all||!damage.empty())validateCulledAdjustments(doc);
     viewportUnits_=units;viewportPhaseX_=px;viewportPhaseY_=py;++viewportTick_;
-    auto painted=paintedBounds(doc,units,preview.get());auto direct=units==1&&px==0&&py==0&&!preview?directRaster(doc):std::shared_ptr<const Raster>{};SoftwareRenderer renderer(preview,lensPreviewMaxEdge_);const int margin=spatialMargin(doc,units);
+    auto painted=paintedBounds(doc,units,preview.get());auto direct=units==1&&px==0&&py==0&&!preview?directRaster(doc):std::shared_ptr<const Raster>{};const int margin=spatialMargin(doc,units);
     auto patch=std::make_shared<Raster>();patch->width=patchWidth;patch->height=patchHeight;patch->tiles.reserve(size_t(tx1-tx0)*size_t(ty1-ty0));
     // Tiles are independent pure renders. Compose them together on the render pool instead of one
     // batch per tile. Previews and Lens Effects keep their serial renderer: preview callbacks and
@@ -388,6 +395,6 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
     // their metadata are bounded independently of document area and zoom.
     while(viewportTiles_.size()>maxRetainedTiles){auto oldest=std::min_element(viewportTiles_.begin(),viewportTiles_.end(),[](const auto& a,const auto& b){return a.second.use<b.second.use;});viewportTiles_.erase(oldest);}
     if(tileParallel){result.coverX=px+visibleLeft*units;result.coverY=py+visibleTop*units;result.coverWidth=std::max(0,visibleRight-visibleLeft)*units;result.coverHeight=std::max(0,visibleBottom-visibleTop)*units;}
-    viewportPrevious_=input;viewportPreview_=std::move(preview);result.raster=std::move(patch);return result;
+    viewportPrevious_=input;viewportNoise_=noise;viewportPreview_=std::move(preview);result.raster=std::move(patch);return result;
 }
 }

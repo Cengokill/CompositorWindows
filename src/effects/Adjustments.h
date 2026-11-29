@@ -2,6 +2,7 @@
 #include "core/Document.h"
 #include <memory>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -15,6 +16,9 @@ struct AdjustmentRegion { double originX{},originY{},unitsPerPixel{1},documentWi
 // Exposure, Gradient Map, Grain. Unknown kinds throw; no silent passthrough.
 std::string defaultAdjustmentJson(std::string_view kind);
 void validateAdjustmentJson(std::string_view json);
+// The settings of a Reduce Noise adjustment that changes pixels; empty for every other adjustment.
+struct ReduceNoiseAdjustment { double strength{},details{},color{}; bool operator==(const ReduceNoiseAdjustment&)const=default; };
+std::optional<ReduceNoiseAdjustment> reduceNoiseAdjustment(std::string_view json);
 int adjustmentPadding(std::string_view json);
 int adjustmentStackPadding(const Document&);
 // The padding of the visible adjustment layers above the layer with this id, in document units.

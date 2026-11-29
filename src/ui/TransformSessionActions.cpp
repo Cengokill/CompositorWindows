@@ -174,6 +174,7 @@ void MainWindow::scheduleViewportComposite(EditorProject& project){
     ui::ViewportCompositeJob::Request request;
     request.owner=&project;request.document=*project.document;request.x=bounds.x;request.y=bounds.y;request.width=bounds.width;request.height=bounds.height;request.units=bounds.units;
     request.zoom=project.canvas->zoom;request.panX=project.canvas->pan.x();request.panY=project.canvas->pan.y();request.canvasWidth=project.canvas->width();request.canvasHeight=project.canvas->height();request.gesture=previewGesture_;
+    requestReduceNoise(project,request.document);
     viewportComposite_->submit(std::move(request));
 }
 void MainWindow::applyViewportComposite(ui::ViewportCompositeJob::Result result){

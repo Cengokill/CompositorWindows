@@ -194,6 +194,7 @@ const std::vector<CommandSpec>& commandCatalog(){
         add("adjust.new.vignette","New Adjustment Layer","Vignette…","",C::Adjustment,G::NewAdjustment,P::FinishAppearance,"Compositor/Document/LayerAdjustment.swift");
         add("adjust.new.tonal_contrast","New Adjustment Layer","Tonal Contrast…","",C::Adjustment,G::NewAdjustment,P::FinishAppearance,"Compositor/Document/LayerAdjustment.swift");
         add("adjust.new.sharpen","New Adjustment Layer","Sharpen…","",C::Adjustment,G::NewAdjustment,P::FinishAppearance,"Compositor/Document/LayerAdjustment.swift");
+        add("adjust.new.reduce_noise","New Adjustment Layer","Reduce Noise…","",C::Adjustment,G::NewAdjustment,P::FinishAppearance,"Compositor/Document/LayerAdjustment.swift");
         add("adjust.new.lens_effects","New Adjustment Layer","Lens Effects…","",C::Adjustment,G::NewAdjustment,P::FinishAppearance,"Compositor/Document/LayerAdjustment.swift");
         add("adjust.edit","Adjustments","Edit Adjustment Layer…","",C::Adjustment,G::EditAdjustment,P::FinishAppearance,"Compositor/CompositorApp.swift:222");
         add("filter.last","Filters","Last Filter","Ctrl+Alt+F",C::Adjustment,G::RepeatLastFilter,P::CommitTransformAndGradient,"Compositor/Document/Filters.swift:541");
