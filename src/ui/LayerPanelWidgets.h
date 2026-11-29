@@ -5,10 +5,16 @@
 #include <QElapsedTimer>
 #include <QFont>
 #include <QFrame>
+#include <QHash>
 #include <QLineEdit>
+#include <QPersistentModelIndex>
+#include <QTimer>
 #include <QToolButton>
+#include <QTreeWidget>
+#include <QVariantAnimation>
 #include <QWidget>
 #include <functional>
+#include <optional>
 
 class QImage;
 class QMenu;
@@ -52,8 +58,44 @@ private:
 void makeGlassPopup(QWidget* popup);
 // The same panel for a menu, whose items are drawn over it, each a capsule in the application blue under the pointer.
 void makeGlassMenu(QMenu* menu);
+// The same panel for a tooltip window, which also lets clicks through.
+void makeGlassTooltip(QWidget* tooltip);
 // How strongly the glass darkens what lies behind it so that light text stays readable: 0 over a dark backdrop.
 qreal glassVeilOpacity(const QImage& backdrop);
+
+// The layer list: the row under the pointer is lit by a band of Liquid Glass across the whole list width, like the
+// new-project button, with a line along its top and bottom edges, a sheen and a light that follows the pointer. It lies
+// under the content of an unselected row and fades in over the fill of a selected one. Each row the pointer leaves fades
+// out on its own. Rows are told apart by their Qt::UserRole identifier, which a rebuilt list keeps. It has no Q_OBJECT,
+// so that accessibility keeps seeing a QTreeWidget.
+class LayerTree final : public QTreeWidget {
+public:
+    explicit LayerTree(QWidget* parent = nullptr);
+    // Removes the highlight and every fading one at once.
+    void clearHover();
+protected:
+    void drawRow(QPainter*, const QStyleOptionViewItem&, const QModelIndex&) const override;
+    bool viewportEvent(QEvent*) override;
+    void scrollContentsBy(int dx, int dy) override;
+private:
+    // The glass of a row the pointer has left. Its light keeps the pointer's last place within the row.
+    struct Trail {
+        QPointF light;
+        qreal strength{};
+        QElapsedTimer left;
+        qreal remaining() const;
+    };
+    void setHover(std::optional<QPoint> point);
+    void paintHover(QPainter&, const QRectF& band, const QPointF& light, qreal strength) const;
+    void updateBand(const QModelIndex& index) const;
+    std::optional<QPoint> hover_;
+    QString hoverRow_;
+    QPersistentModelIndex hoverIndex_;
+    QPointF light_;
+    QVariantAnimation fade_;
+    QHash<QString, Trail> trails_;
+    QTimer trailTimer_;
+};
 
 // Capsule selector that preserves transient preview and dismissal callbacks.
 class CapsuleDropdown final : public QComboBox {

@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPaintEvent>
@@ -35,6 +36,10 @@ namespace compositor::ui {
 namespace {
 namespace t = layer_panel;
 constexpr int glassPopupRadius = 18;
+constexpr int glassTooltipRadius = 10;
+constexpr int glassRowFadeMs = 220;
+constexpr int glassRowFadeOutMs = 300;
+constexpr int glassRowFrameMs = 15;
 constexpr int glassBlurReduction = 5;
 // The brightest backdrop the glass tint alone keeps dark enough for light text; the rest is veiled down to it.
 constexpr int glassBackdropLimit = 95;
@@ -336,14 +341,17 @@ namespace {
 // a dark veil under the tint keeps the text readable.
 class GlassPopupPainter final : public QObject {
 public:
-    GlassPopupPainter(QWidget* popup, bool ownPaint) : QObject(popup), popup_(popup), ownPaint_(ownPaint) {
+    GlassPopupPainter(QWidget* popup, bool ownPaint, int radius = glassPopupRadius, bool followsMoves = false)
+        : QObject(popup), popup_(popup), ownPaint_(ownPaint), radius_(radius), followsMoves_(followsMoves) {
         popup->installEventFilter(this);
     }
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
         if (watched != popup_) return false;
         if (event->type() == QEvent::Show) capture();
+        else if (event->type() == QEvent::Move || event->type() == QEvent::Resize) refresh();
         else if (event->type() == QEvent::Hide) {
+            area_ = {};
             backdrop_ = {};
             lastHidden().start();
         }
@@ -355,9 +363,23 @@ protected:
         return false;
     }
 private:
+    // Qt moves and resizes the tooltip window it shows to the next widget. The view behind its new place can only be
+    // taken without it, so it is hidden and shown again, once for the move and the resize together.
+    void refresh() {
+        if (!followsMoves_ || refreshing_ || area_.isNull() || !popup_->isVisible()) return;
+        refreshing_ = true;
+        QTimer::singleShot(0, this, [this] {
+            if (popup_->isVisible() && popup_->geometry() != area_) {
+                popup_->hide();
+                popup_->show();
+            }
+            refreshing_ = false;
+        });
+    }
     void capture() {
         backdrop_ = {};
         const QRect area = popup_->geometry();
+        area_ = area;
         // Moving along the menu bar hides one menu and shows the next at once. The hidden one stays on screen until
         // Windows composes its next frame, and would otherwise appear in the glass of the new one.
         if (QGuiApplication::platformName() == "windows" && lastHidden().isValid() && lastHidden().elapsed() < 100)
@@ -383,7 +405,7 @@ private:
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         const QRectF panel = QRectF(popup_->rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         QPainterPath shape;
-        shape.addRoundedRect(panel, glassPopupRadius - 0.5, glassPopupRadius - 0.5);
+        shape.addRoundedRect(panel, radius_ - 0.5, radius_ - 0.5);
         painter.save();
         painter.setClipPath(shape);
         if (!backdrop_.isNull()) {
@@ -404,6 +426,10 @@ private:
     }
     QWidget* popup_;
     bool ownPaint_;
+    int radius_;
+    bool followsMoves_;
+    bool refreshing_{};
+    QRect area_;
     QPixmap backdrop_;
     qreal veil_{};
 };
@@ -438,6 +464,128 @@ qreal glassVeilOpacity(const QImage& backdrop) {
 void makeGlassPopup(QWidget* popup) {
     makeTranslucent(popup);
     new GlassPopupPainter(popup, false);
+}
+
+void makeGlassTooltip(QWidget* tooltip) {
+    makeTranslucent(tooltip);
+    tooltip->setWindowFlags(tooltip->windowFlags() | Qt::WindowTransparentForInput);
+    // The tooltip draws its own text over the glass.
+    new GlassPopupPainter(tooltip, true, glassTooltipRadius, true);
+}
+
+LayerTree::LayerTree(QWidget* parent) : QTreeWidget(parent) {
+    fade_.setStartValue(0.0);
+    fade_.setEndValue(1.0);
+    fade_.setDuration(glassRowFadeMs);
+    fade_.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&fade_, &QVariantAnimation::valueChanged, this, [this] { if (hoverIndex_.isValid()) updateBand(hoverIndex_); });
+    trailTimer_.setInterval(glassRowFrameMs);
+    connect(&trailTimer_, &QTimer::timeout, this, [this] {
+        trails_.removeIf([](const auto& trail) { return trail.value().remaining() <= 0; });
+        if (trails_.isEmpty()) trailTimer_.stop();
+        viewport()->update();
+    });
+}
+qreal LayerTree::Trail::remaining() const {
+    return strength * std::max(0.0, 1.0 - qreal(left.elapsed()) / glassRowFadeOutMs);
+}
+void LayerTree::clearHover() {
+    if (!hover_ && hoverRow_.isEmpty() && trails_.isEmpty()) return;
+    hover_.reset();
+    hoverRow_.clear();
+    hoverIndex_ = QPersistentModelIndex();
+    trails_.clear();
+    fade_.stop();
+    trailTimer_.stop();
+    viewport()->update();
+}
+void LayerTree::setHover(std::optional<QPoint> point) {
+    const QModelIndex index = point ? indexAt(*point).siblingAtColumn(0) : QModelIndex();
+    const QString row = index.isValid() ? index.data(Qt::UserRole).toString() : QString();
+    if (hover_ == point && hoverRow_ == row) return;
+    const QModelIndex previous = hoverIndex_;
+    if (hoverRow_ != row) {
+        if (!hoverRow_.isEmpty()) {
+            // A selected row may still be fading in: it fades out from where it got to.
+            const bool selected = hoverIndex_.isValid() && selectionModel()->isSelected(hoverIndex_);
+            Trail trail{light_, selected ? fade_.currentValue().toReal() : 1.0, {}};
+            trail.left.start();
+            trails_.insert(hoverRow_, trail);
+            trailTimer_.start();
+        }
+        fade_.stop();
+        if (!row.isEmpty()) {
+            // A row reached again before it faded away brightens from what is left of it.
+            const auto trail = trails_.constFind(row);
+            // Only a selected row's fade is drawn; an unselected row's glass appears at once.
+            if (selectionModel()->isSelected(index)) {
+                fade_.setStartValue(trail == trails_.constEnd() ? 0.0 : trail->remaining());
+                fade_.start();
+            }
+            trails_.remove(row);
+        }
+        hoverRow_ = row;
+    }
+    hover_ = point;
+    hoverIndex_ = index;
+    if (index.isValid()) light_ = QPointF(point->x(), point->y() - visualRect(index).y());
+    // Only the band of the row left and the band of the row entered change.
+    if (previous.isValid() && previous != index) updateBand(previous);
+    if (index.isValid()) updateBand(index);
+}
+void LayerTree::updateBand(const QModelIndex& index) const {
+    const QRect row = visualRect(index);
+    viewport()->update(QRect(0, row.y(), viewport()->width(), row.height()));
+}
+bool LayerTree::viewportEvent(QEvent* event) {
+    if (event->type() == QEvent::MouseMove) setHover(static_cast<QMouseEvent*>(event)->position().toPoint());
+    else if (event->type() == QEvent::Leave) setHover({});
+    return QTreeWidget::viewportEvent(event);
+}
+void LayerTree::scrollContentsBy(int dx, int dy) {
+    QTreeWidget::scrollContentsBy(dx, dy);
+    // Another row may now be under the pointer. Scrolled pixels would carry the highlight away from it.
+    setHover(hover_);
+    viewport()->update();
+}
+void LayerTree::paintHover(QPainter& painter, const QRectF& band, const QPointF& light, qreal strength) const {
+    painter.save();
+    painter.setOpacity(strength);
+    painter.fillRect(band, QColor(255, 255, 255, 14));
+    QLinearGradient sheen(band.topLeft(), band.bottomLeft());
+    sheen.setColorAt(0, QColor(255, 255, 255, 36));
+    sheen.setColorAt(0.55, QColor(255, 255, 255, 0));
+    painter.fillRect(band, sheen);
+    QRadialGradient glow(light, band.height() * 1.8);
+    glow.setColorAt(0, QColor(255, 255, 255, 34));
+    glow.setColorAt(1, QColor(255, 255, 255, 0));
+    painter.fillRect(band, glow);
+    const QColor line(255, 255, 255, 64);
+    painter.fillRect(QRectF(band.left(), band.top(), band.width(), 1), line);
+    painter.fillRect(QRectF(band.left(), band.bottom() - 1, band.width(), 1), line);
+    painter.restore();
+}
+void LayerTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {
+    const int y = option.rect.y(), height = option.rect.height();
+    const bool hovered = hover_ && isEnabled() && hover_->y() >= y && hover_->y() < y + height;
+    const bool selected = selectionModel()->isSelected(index);
+    const QRectF band(0, y, viewport()->width(), height);
+    QPointF light;
+    qreal strength = 0;
+    if (hovered) {
+        light = *hover_;
+        strength = selected ? fade_.currentValue().toReal() : 1;
+    } else if (!trails_.isEmpty()) {
+        const auto trail = trails_.constFind(index.siblingAtColumn(0).data(Qt::UserRole).toString());
+        if (trail != trails_.constEnd()) {
+            light = QPointF(trail->light.x(), y + trail->light.y());
+            strength = trail->remaining();
+        }
+    }
+    if (strength > 0 && !selected) paintHover(*painter, band, light, strength);
+    QTreeWidget::drawRow(painter, option, index);
+    // A selected row's cells fill it, so its glass goes over them.
+    if (strength > 0 && selected) paintHover(*painter, band, light, strength);
 }
 
 void makeGlassMenu(QMenu* menu) {

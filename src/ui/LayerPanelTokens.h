@@ -26,7 +26,6 @@ inline constexpr auto controlPressed = "#2e2e2e";
 inline constexpr auto selectedRow = "#444444";
 inline constexpr auto focusedRow = "#0059d1";
 inline constexpr auto focusedRowDetail = "#b3cdf1";
-inline constexpr auto hoveredRow = "#303030";
 // The window surfaces: tool rail, options bars, tab strip and cards, their border, and the area around the canvas.
 inline constexpr auto surface = "#1f1f1f";
 inline constexpr auto surfaceBorder = "#363636";
@@ -34,6 +33,8 @@ inline constexpr auto canvasSurround = "#1b1b1b";
 // Ink on Liquid Glass, as translucent white (#AARRGGBB) so that it follows the brightness of what lies behind.
 inline constexpr auto glassDetail = "#aaffffff";
 inline constexpr auto glassDisabled = "#78ffffff";
+// Tooltip text, drawn over the glass and its veil.
+inline constexpr auto tooltipText = "#f2f2f2";
 
 inline constexpr int minWidth = 261;
 inline constexpr int maxWidth = 372;
