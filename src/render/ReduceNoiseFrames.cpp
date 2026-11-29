@@ -1,7 +1,9 @@
 #include "ReduceNoiseFrames.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
@@ -18,11 +20,19 @@ std::mutex mutex;
 std::vector<Entry> entries;
 uint64_t tick{},generations{};
 std::atomic<uint64_t> computed{};
+// Pictures a computation is making now. A key is claimed only while it is not stored, and the claim ends with keep.
+struct Claim { Key key; uint64_t generation{}; };
+std::vector<Claim> claims;
+std::condition_variable ready;
 
-std::optional<std::shared_ptr<const Raster>> exact(const Key& key,uint64_t generation=0){
-    std::scoped_lock lock(mutex);
+// Call with mutex held.
+std::optional<std::shared_ptr<const Raster>> storedLocked(const Key& key,uint64_t generation=0){
     for(auto& entry:entries)if(entry.key==key){entry.use=++tick;if(generation)entry.generation=generation;return entry.picture;}
     return {};
+}
+std::optional<std::shared_ptr<const Raster>> exact(const Key& key,uint64_t generation=0){
+    std::scoped_lock lock(mutex);
+    return storedLocked(key,generation);
 }
 std::shared_ptr<const Raster> standIn(const Key& key){
     std::scoped_lock lock(mutex);
@@ -30,16 +40,21 @@ std::shared_ptr<const Raster> standIn(const Key& key){
     for(const auto& entry:entries)if(entry.picture&&entry.key.sameInputs(key)&&(!latest||entry.use>latest->use))latest=&entry;
     return latest?latest->picture:nullptr;
 }
-void keep(Key key,std::shared_ptr<const Raster> picture,uint64_t generation){
+// Ends the claim on key. The picture is stored unless its computation was cancelled first: forget runs
+// under the same mutex after a cancellation, so a closed document cannot be left behind.
+bool keep(Key key,std::shared_ptr<const Raster> picture,uint64_t generation,const std::function<bool()>& cancelled={}){
     std::scoped_lock lock(mutex);
+    std::erase_if(claims,[&](const Claim& claim){return claim.key==key;});
+    ready.notify_all();
+    if(cancelled&&cancelled())return false;
     std::erase_if(entries,[&](const Entry& entry){return entry.key==key;});
     entries.push_back({std::move(key),std::move(picture),++tick,generation});
     for(;;){
         size_t bytes=0;for(const auto& entry:entries)if(entry.picture)bytes+=entry.picture->retainedBytes();
-        if(bytes<=retainedBytes&&entries.size()<=retainedEntries)return;
+        if(bytes<=retainedBytes&&entries.size()<=retainedEntries)return true;
         auto oldest=entries.end();
         for(auto it=entries.begin();it!=entries.end();++it)if(it->generation!=generation&&(oldest==entries.end()||it->use<oldest->use))oldest=it;
-        if(oldest==entries.end())return;
+        if(oldest==entries.end())return true;
         entries.erase(oldest);
     }
 }
@@ -127,15 +142,32 @@ ReduceNoiseFrames cached(const Document& document,const std::string* previewLaye
 ReduceNoiseFrames compute(const Document& document,const std::function<bool()>& cancelled,const std::string* previewLayer){
     auto wanted=keys(document);
     if(wanted.empty())return {};
-    uint64_t generation=0;
-    {std::scoped_lock lock(mutex);generation=++generations;}
     std::unordered_map<std::string,std::shared_ptr<const Raster>> pictures;
     std::unordered_map<std::string,const Key*> pending;
-    for(const auto& key:wanted){
-        if(fedBy(key,previewLayer))pictures.emplace(key.layerId,nullptr);
-        else if(const auto found=exact(key,generation))pictures.emplace(key.layerId,*found);
-        else pending.emplace(key.layerId,&key);
+    uint64_t generation=0;
+    {
+        std::unique_lock lock(mutex);
+        // A picture another computation is making is awaited rather than made twice. A waiter holds no
+        // claim, so two waiters cannot wait on each other.
+        for(;;){
+            const bool busy=std::any_of(wanted.begin(),wanted.end(),[&](const Key& key){
+                return !fedBy(key,previewLayer)&&std::any_of(claims.begin(),claims.end(),[&](const Claim& claim){return claim.key==key;});});
+            if(!busy)break;
+            if(cancelled&&cancelled())throw std::runtime_error("Adjustment cancelled");
+            ready.wait_for(lock,std::chrono::milliseconds(20));
+        }
+        generation=++generations;
+        for(const auto& key:wanted){
+            if(fedBy(key,previewLayer))pictures.emplace(key.layerId,nullptr);
+            else if(const auto found=storedLocked(key,generation))pictures.emplace(key.layerId,*found);
+            else{pending.emplace(key.layerId,&key);claims.push_back({key,generation});}
+        }
     }
+    // Releases this computation's claims however it ends, so waiting computations go on.
+    struct Release {
+        uint64_t id;
+        ~Release(){std::scoped_lock lock(mutex);std::erase_if(claims,[&](const Claim& claim){return claim.generation==id;});ready.notify_all();}
+    } release{generation};
     if(!pending.empty()){
         const int width=document.width,height=document.height;
         if(uint64_t(width)*height>pixelBudget)
@@ -150,7 +182,7 @@ ReduceNoiseFrames compute(const Document& document,const std::function<bool()>& 
                 auto input=margin?cropped(*current,margin,margin,width,height,cancelled):current;
                 auto picture=effects::applyAdjustment(std::move(input),layer.adjustmentJson,nullptr,{},cancelled);
                 ++computed;
-                keep(*key->second,picture,generation);
+                if(!keep(*key->second,picture,generation,cancelled))throw std::runtime_error("Adjustment cancelled");
                 pictures[layer.id]=picture;
                 pending.erase(key);
                 // Nothing above the last missing picture is needed.
@@ -162,7 +194,7 @@ ReduceNoiseFrames compute(const Document& document,const std::function<bool()>& 
         try{
             renderer.renderScaled(document,-margin,-margin,width+2*margin,height+2*margin,1,cancelled);
             // An adjustment the renderer never reaches, such as a detached clipped one, has no picture.
-            for(const auto& [id,key]:pending){keep(*key,nullptr,generation);pictures.emplace(id,nullptr);}
+            for(const auto& [id,key]:pending){keep(*key,nullptr,generation,cancelled);pictures.emplace(id,nullptr);}
         }catch(const Complete&){}
     }
     ReduceNoiseFrames result;

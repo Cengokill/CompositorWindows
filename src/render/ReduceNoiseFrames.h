@@ -27,7 +27,8 @@ std::vector<Key> missing(const Document&);
 // The pictures already made, without making any. A picture made with other settings from the same
 // content stands in. previewLayer names a layer whose pixels a gesture is replacing.
 ReduceNoiseFrames cached(const Document&,const std::string* previewLayer=nullptr);
-// Every picture, making the missing ones from a render of the document at its own pixels.
+// Every picture, making the missing ones from a render of the document at its own pixels. A picture that
+// another call is already making is awaited, not made again.
 ReduceNoiseFrames compute(const Document&,const std::function<bool()>& cancelled={},const std::string* previewLayer=nullptr);
 // The part of a picture shown by a render region: its own pixels at one unit per pixel or closer, and
 // the average of the covered pixels further out. Outside the document the input is kept.
