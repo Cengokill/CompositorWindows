@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Wonder Assembly LLC; MIT notice in graphics/upstream/LICENSE.
 #include "SelectionGesture.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace compositor::editing {
@@ -102,6 +103,30 @@ std::optional<SelectionStatusSize> marqueeDraftSize(const std::optional<LassoDra
     if(!draft||!draft->anchor||draft->points.size()!=4)return {};
     const auto box=pointBounds(draft->points);
     return SelectionStatusSize{int(std::lround(box.width)),int(std::lround(box.height))};
+}
+std::optional<DragOutSize> boxDragOutSize(Point anchor,Rect box,bool line){
+    if(!finite(anchor)||!finite({box.x,box.y})||!finite({box.width,box.height}))return {};
+    const std::array<Point,4> corners{{{box.x,box.y},{box.x+box.width,box.y},{box.x,box.y+box.height},{box.x+box.width,box.y+box.height}}};
+    // The first of equally far corners, as the source's max(by:) keeps it.
+    Point corner=corners[0];double far=-1;
+    for(const auto point:corners)if(const double d=std::hypot(point.x-anchor.x,point.y-anchor.y);d>far){far=d;corner=point;}
+    if(line)return DragOutSize{std::to_string(std::lround(std::hypot(box.width,box.height)))+" px",corner};
+    return DragOutSize{std::to_string(std::lround(box.width))+" × "+std::to_string(std::lround(box.height))+" px",corner};
+}
+std::optional<DragOutSize> marqueeDragOutSize(const std::optional<LassoDraft>& draft){
+    const auto size=marqueeDraftSize(draft);if(!size)return {};
+    auto result=boxDragOutSize(*draft->anchor,pointBounds(draft->points));if(!result)return {};
+    result->text=std::to_string(size->width)+" × "+std::to_string(size->height)+" px";
+    return result;
+}
+DragOutSize resizeDragOutSize(double width,double height,Point pointer){
+    return {std::to_string(std::lround(std::abs(width)))+" × "+std::to_string(std::lround(std::abs(height)))+" px",pointer};
+}
+Rect dragOutLabelBox(Point corner,double width,double height,Rect view){
+    Rect label{corner.x+14,corner.y-14-height,width,height};
+    if(label.x+label.width>view.x+view.width-4)label.x=corner.x-14-width;
+    if(label.y<view.y+4)label.y=corner.y+14;
+    return label;
 }
 std::optional<SelectionStatusSize> committedSelectionSize(const std::optional<Selection>& selection,int width,int height){
     if(!selection)return {};

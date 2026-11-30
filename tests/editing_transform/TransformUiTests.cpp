@@ -121,6 +121,17 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
         down(project,{40,40});move(project,{55,55});require(project.document->layers.back().transform.width>20,"The corner drag did not resize");
         require(project.canvas->distanceLines().empty(),"A resize showed distances");project.canvas->pointerCancel();distances(window,false);
     });
+    test("ui_resize_shows_the_layer_size_beside_the_pointer",[]{
+        MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);
+        const auto label=[&]{const auto& box=project.document->layers.back().transform;return std::to_string(std::lround(box.width))+" × "+std::to_string(std::lround(box.height))+" px";};
+        down(project,{40,40});require(!project.canvas->dragSize(),"A press showed a size");
+        move(project,{55,47});require(project.document->layers.back().transform.width>20,"The corner drag did not resize");
+        const auto& size=project.canvas->dragSize();require(size&&size->text==label()&&size->corner==Point{55,47},"The resize size did not follow the draft and pointer");
+        up(project,{55,47});require(!project.canvas->dragSize(),"The size stayed after release");
+        {const auto box=project.document->layers.back().transform;down(project,{box.x+box.width,box.y+box.height});}move(project,{60,60});require(project.canvas->dragSize().has_value(),"A second resize showed no size");
+        project.canvas->pointerCancel();require(!project.canvas->dragSize(),"The size stayed after cancel");
+        down(project,{30,30});move(project,{35,30});require(!project.canvas->dragSize(),"A move showed a size");up(project,{35,30});
+    });
     test("ui_distances_clear_when_a_persistent_drag_is_interrupted",[]{
         MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);distances(window,true);control<QCheckBox>(window,"transformShowControls")->setChecked(false);
         action(window,"freeTransform");down(project,{30,30});move(project,{40,30});require(project.canvas->distanceLines()==movedLines,"A persistent drag showed no distances");

@@ -307,13 +307,19 @@ bool MainWindow::updateDrawing(Point point,Qt::KeyboardModifiers modifiers,bool 
     catch(...){p->selected=std::move(previousSelected);p->maskSelected=previousMask;throw;}
     return true;
 }
+std::optional<editing::Rect> MainWindow::visibleShapeDraft() const {
+    if(tool_!=Tool::Shape||shapeDraftId_.empty()||!shapeDraftRect_)return {};
+    const auto& rect=*shapeDraftRect_;
+    if(shapeDraftStyle_.kind==editing::ShapeKind::Line?(rect.width>0||rect.height>0):(rect.width>0&&rect.height>0))return rect;
+    return {};
+}
 void MainWindow::cancelShape(){
     const bool hadDraft=!shapeDraftId_.empty();
     shapeDraftId_.clear();shapeDraftRect_.reset();
-    if(hadDraft)refreshShapeControls();
+    if(hadDraft){refreshShapeControls();refreshStatusInfo();}
     if(canvas()){
         if(!hadDraft)canvas()->setShapeDraft({});
-        canvas()->setSnapGuides();
+        canvas()->setSnapGuides();canvas()->setDragSize({});
     }
 }
 void MainWindow::refreshShapeControls(){
@@ -364,8 +370,8 @@ void MainWindow::refreshShapeControls(){
     if(auto* group=findChild<QWidget*>("shapeStrokeGroup"))setToolbarControlVisible(bar,group,strokable&&shapeStyle_.strokeEnabled);
     if(auto* well=findChild<QAbstractButton*>("shapeStrokeColor"))setToolbarControlVisible(bar,well,strokable&&shapeStyle_.strokeEnabled);
     if(!canvas())return;std::optional<NativeCanvas::ShapeDraftOverlay> overlay;
-    if(tool_==Tool::Shape&&!shapeDraftId_.empty()&&shapeDraftRect_&&(shapeDraftStyle_.kind==editing::ShapeKind::Line?(shapeDraftRect_->width>0||shapeDraftRect_->height>0):(shapeDraftRect_->width>0&&shapeDraftRect_->height>0)))
-        overlay=NativeCanvas::ShapeDraftOverlay{*shapeDraftRect_,shapeDraftStyle_,{uint8_t(foreground_.red()),uint8_t(foreground_.green()),uint8_t(foreground_.blue()),255}};
+    if(const auto rect=visibleShapeDraft())
+        overlay=NativeCanvas::ShapeDraftOverlay{*rect,shapeDraftStyle_,{uint8_t(foreground_.red()),uint8_t(foreground_.green()),uint8_t(foreground_.blue()),255}};
     canvas()->setShapeDraft(std::move(overlay));
 }
 // Bar controls edit a selected shape directly and keep its fill, unlike Update Shape Style.

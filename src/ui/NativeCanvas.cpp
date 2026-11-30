@@ -371,6 +371,27 @@ void NativeCanvas::drawLayoutGrid(){
     context_->PopAxisAlignedClip();
 }
 // A line with an end bar at each side, then its length in a label on its middle. Labels are drawn last so no line crosses one.
+// A dark label with the size, beside the point being dragged and kept inside the view.
+void NativeCanvas::drawDragSize(){
+    if(!context_||!dragSize_||documentWidth_<=0||documentHeight_<=0)return;
+    const auto label=QString::fromStdString(dragSize_->text).toStdWString();
+    ComPtr<IDWriteTextLayout> layout;
+    check(textFactory()->CreateTextLayout(label.c_str(),UINT32(label.size()),distanceTextFormat(),400,20,&layout),"Drag size layout");
+    DWRITE_TEXT_METRICS metrics{};check(layout->GetMetrics(&metrics),"Drag size metrics");
+    const auto frame=contentRect();
+    const auto corner=viewMapping().toView(dragSize_->corner);
+    const auto box=editing::dragOutLabelBox(corner,std::ceil(metrics.width)+12,std::ceil(metrics.height)+6,{frame.x(),frame.y(),frame.width(),frame.height()});
+    const auto rect=D2D1::RectF(float(std::round(box.x)),float(std::round(box.y)),float(std::round(box.x)+box.width),float(std::round(box.y)+box.height));
+    ComPtr<ID2D1SolidColorBrush> fill,white;
+    check(context_->CreateSolidColorBrush(D2D1::ColorF(.12f,.12f,.12f,.9f),&fill),"Drag size fill");
+    check(context_->CreateSolidColorBrush(D2D1::ColorF(1,1,1),&white),"Drag size text");
+    context_->PushAxisAlignedClip(D2D1::RectF(float(frame.left()),float(frame.top()),float(frame.right()),float(frame.bottom())),D2D1_ANTIALIAS_MODE_ALIASED);
+    context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    context_->FillRoundedRectangle(D2D1::RoundedRect(rect,4,4),fill.Get());
+    context_->DrawText(label.c_str(),UINT32(label.size()),distanceTextFormat(),rect,white.Get());
+    context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    context_->PopAxisAlignedClip();
+}
 void NativeCanvas::drawDistanceLines(){
     if(!context_||distanceLines_.empty()||documentWidth_<=0||documentHeight_<=0)return;
     ComPtr<ID2D1SolidColorBrush> color,white;
@@ -664,7 +685,7 @@ if((snapGuideX_||snapGuideY_)&&documentWidth_>0&&documentHeight_>0){
     if(snapGuideX_)context_->DrawLine(point({*snapGuideX_,0}),point({*snapGuideX_,double(documentHeight_)}),accent.Get(),1);
     if(snapGuideY_)context_->DrawLine(point({0,*snapGuideY_}),point({double(documentWidth_),*snapGuideY_}),accent.Get(),1);
 }
-drawDistanceLines();
+drawDistanceLines();drawDragSize();
 if(textOverlay_)drawTextOverlay(false,proofApplied_);
 drawRulers();
 drawNavigator();
@@ -751,7 +772,7 @@ void NativeCanvas::installViewport(const graphics::CanvasViewport& state){
     if(!wasVisible&&navigatorPlacement().visible&&navigatorDirty_&&!navigatorDeferred_)scheduleNavigator();
 }
 void NativeCanvas::synchronizeViewport(){auto state=viewportState();const auto frame=contentRect();std::optional<Point> document;if(documentWidth_>0&&documentHeight_>0)document=Point{double(documentWidth_),double(documentHeight_)};state.resize({frame.width(),frame.height()},devicePixelRatioF(),document);installViewport(state);}
-void NativeCanvas::setDocumentSize(int w,int h){const bool changed=documentWidth_!=w||documentHeight_!=h;documentWidth_=w;documentHeight_=h;if(w<=0||h<=0){documentWidth_=documentHeight_=0;raster_.reset();selection_.reset();selectionInputOutline_.reset();selectionOutline_.reset();selectionEdgesHeld_=false;selectionGeometry_.Reset();selectionMatrix_.reset();selectionDraft_.reset();transformOverlay_.reset();distortionOverlay_.reset();gradientLine_.reset();cameraRawGuides_.clear();shapeDraft_.reset();cropOverlay_.reset();snapGuideX_.reset();snapGuideY_.reset();distanceLines_.clear();sampleRing_.reset();displayTiles_.clear();image_.Reset();navigatorRaster_.reset();navigatorBitmap_.Reset();navigatorDirty_=false;movePreview_.reset();if(navigatorTimer_)navigatorTimer_->stop();}updateSelectionAnimation();if(changed){synchronizeViewport();if(documentWidth_>0)scheduleNavigator();}else update();}
+void NativeCanvas::setDocumentSize(int w,int h){const bool changed=documentWidth_!=w||documentHeight_!=h;documentWidth_=w;documentHeight_=h;if(w<=0||h<=0){documentWidth_=documentHeight_=0;raster_.reset();selection_.reset();selectionInputOutline_.reset();selectionOutline_.reset();selectionEdgesHeld_=false;selectionGeometry_.Reset();selectionMatrix_.reset();selectionDraft_.reset();transformOverlay_.reset();distortionOverlay_.reset();gradientLine_.reset();cameraRawGuides_.clear();shapeDraft_.reset();cropOverlay_.reset();snapGuideX_.reset();snapGuideY_.reset();distanceLines_.clear();dragSize_.reset();sampleRing_.reset();displayTiles_.clear();image_.Reset();navigatorRaster_.reset();navigatorBitmap_.Reset();navigatorDirty_=false;movePreview_.reset();if(navigatorTimer_)navigatorTimer_->stop();}updateSelectionAnimation();if(changed){synchronizeViewport();if(documentWidth_>0)scheduleNavigator();}else update();}
 void NativeCanvas::fit(){if(documentWidth_>0&&documentHeight_>0){auto state=viewportState();state.fit({double(documentWidth_),double(documentHeight_)});installViewport(state);}}
 editing_transform::ViewMapping NativeCanvas::viewMapping()const{if(documentWidth_<=0)return {};const auto frame=contentRect();const auto state=viewportState();auto origin=state.origin({double(documentWidth_),double(documentHeight_)});origin.x+=frame.left();origin.y+=frame.top();return {state.pointsPerPixel(),origin};}
 QPointF NativeCanvas::documentPoint(QPointF p)const{if(documentWidth_<=0)return p;const auto frame=contentRect();const auto point=viewportState().documentPoint({p.x()-frame.left(),p.y()-frame.top()},{double(documentWidth_),double(documentHeight_)});return {point.x,point.y};}

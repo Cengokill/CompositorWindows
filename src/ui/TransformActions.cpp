@@ -123,7 +123,7 @@ bool MainWindow::beginTransform(Point point,Qt::KeyboardModifiers modifiers){
         if(intent->mode.kind==editing_transform::ModeKind::Distort&&!state.corners)state.corners=editing_transform::corners(state.draft);
         state.duplicateOnDrag=intent->duplicateOnFirstDrag&&!state.persistent&&!state.pixels&&!state.maskOnly&&state.ids.size()==1&&!active()->group;
         if(state.duplicateOnDrag){p->history.cancel();p->history.begin("Duplicate Layer",state.original,state.originalActive);}
-        transformDrag_=editing_transform::Drag{state.draft,point,intent->mode,state.corners};
+        transformDrag_=editing_transform::Drag{state.draft,point,intent->mode,state.corners};transformPointer_.reset();
         if(canvas())canvas()->setDistanceLines({});
         beginPreviewGesture(p->canvas);if(canvas())canvas()->setCompositeHeld(true);refresh(false,false);
         if(selectedOnCanvas)if(auto* controller=ui::LayerPanelController::find(layers_))controller->scrollSelectionToTop();
@@ -134,7 +134,7 @@ void MainWindow::updateTransform(Point point,Qt::KeyboardModifiers modifiers,boo
     auto*p=current();if(!p||!p->document||!transformDrag_||!transformSession_)return;
     if(p!=transformOwner_){cancelTransformSession();return;}
     try {
-        canvas()->setSnapGuides();canvas()->setDistanceLines({});
+        canvas()->setSnapGuides();canvas()->setDistanceLines({});transformPointer_=point;
         auto& state=*transformSession_;
         if(state.pixelMove) {
             state.moveOffset={std::round(point.x-transformDrag_->start.x),std::round(point.y-transformDrag_->start.y)};

@@ -215,6 +215,8 @@ private:
     std::string shapeDraftId_;
     editing::ShapeStyle shapeDraftStyle_;
     std::optional<editing::Rect> shapeDraftRect_;
+    // The shape draft once it has an extent to draw: a line needs one side, a box both.
+    std::optional<editing::Rect> visibleShapeDraft() const;
     std::optional<editing::Rect> cropDraft_;
     QString cropRatioChoice_{"Free"};
     editing::LassoKind lassoKind_{editing::LassoKind::Freehand};
@@ -265,6 +267,7 @@ private:
     Point press_;
     std::optional<Transform> moving_;
     std::optional<editing_transform::Drag> transformDrag_;
+    std::optional<Point> transformPointer_; // The pointer of the latest transform drag update, for the resize size label.
     std::unique_ptr<editing_transform::TransformSessionState> transformSession_;
     ui::ViewportCompositeJob* viewportComposite_{};
     ui::MovePreviewJob* movePreviewJob_{};
