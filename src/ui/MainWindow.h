@@ -215,6 +215,7 @@ private:
     std::string shapeDraftId_;
     editing::ShapeStyle shapeDraftStyle_;
     std::optional<editing::Rect> shapeDraftRect_;
+    Point shapeDraftPoint_; // The dragged point of the shape draft, after snapping.
     // The shape draft once it has an extent to draw: a line needs one side, a box both.
     std::optional<editing::Rect> visibleShapeDraft() const;
     std::optional<editing::Rect> cropDraft_;

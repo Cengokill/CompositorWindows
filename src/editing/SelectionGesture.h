@@ -95,14 +95,14 @@ struct DragOutSize {
     Point corner;
     bool operator==(const DragOutSize&) const = default;
 };
-// A shape's box: its width and height at the corner farthest from the press, so a reversed or centered drag
-// labels the corner being dragged. A line: the length between the box's opposite corners, at its far end.
-std::optional<DragOutSize> boxDragOutSize(Point anchor, Rect box, bool line = false);
-// A dragged Marquee's size at its corner farthest from the press. Nothing for any other draft.
+// A shape's box: its width and height at the corner on the dragged point's side of the press, so a reversed or
+// centered drag labels the corner being dragged. A line: the length between the box's opposite corners, at that end.
+std::optional<DragOutSize> boxDragOutSize(Point anchor, Point dragged, Rect box, bool line = false);
+// A dragged Marquee's size at its dragged corner. Nothing for any other draft.
 std::optional<DragOutSize> marqueeDragOutSize(const std::optional<LassoDraft>&);
 // A Move tool resize: the layer's whole-pixel size, beside the pointer.
 DragOutSize resizeDragOutSize(double width, double height, Point pointer);
 // Source drawDragOutSize: a label of this view size 14 points above and right of the corner, flipped to the
-// other side within 4 points of the view's right or top edge.
+// other side within 4 points of the view's right or top edge, then kept 4 points inside the view.
 Rect dragOutLabelBox(Point corner, double width, double height, Rect view);
 }

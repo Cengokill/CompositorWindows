@@ -96,7 +96,7 @@ void MainWindow::refreshStatusInfo(){
     if(document){
         if(const auto rect=visibleShapeDraft()){
             const bool line=shapeDraftStyle_.kind==editing::ShapeKind::Line;
-            drag=editing::boxDragOutSize(press_,*rect,line);
+            drag=editing::boxDragOutSize(press_,shapeDraftPoint_,*rect,line);
             if(drag)shapeSize=QString(line?"Line ":"Shape ")+QString::fromStdString(drag->text);
         }else if(selectionOwner_==p)drag=editing::marqueeDragOutSize(selectionGesture_.draft());
         else if(transformDrag_&&transformPointer_&&transformSession_&&transformOwner_==p&&transformDrag_->mode.kind==editing_transform::ModeKind::Resize)

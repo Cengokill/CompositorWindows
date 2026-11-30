@@ -132,6 +132,15 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
         project.canvas->pointerCancel();require(!project.canvas->dragSize(),"The size stayed after cancel");
         down(project,{30,30});move(project,{35,30});require(!project.canvas->dragSize(),"A move showed a size");up(project,{35,30});
     });
+    test("ui_resize_size_clears_however_a_persistent_drag_ends",[]{
+        MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);action(window,"freeTransform");
+        // The dragged corner moves with the session's draft, so each drag starts from where the last one left it.
+        const auto drag=[&]{const auto box=project.document->layers.back().transform;const Point corner{box.x+box.width,box.y+box.height};down(project,corner);move(project,{corner.x+5,corner.y+5});require(project.canvas->dragSize().has_value(),"A persistent resize showed no size");return Point{corner.x+5,corner.y+5};};
+        up(project,drag());require(!project.canvas->dragSize(),"The size stayed after release in an open session");
+        drag();project.canvas->pointerInterrupted();require(!project.canvas->dragSize(),"The size stayed after an interrupted drag");
+        drag();action(window,"applyTransform");require(!project.canvas->dragSize(),"The size stayed after Apply");require(project.history.undoCount()==1,"Apply did not close the session");
+        project.canvas->pointerCancel();action(window,"freeTransform");drag();action(window,"cancelTransform");require(!project.canvas->dragSize(),"The size stayed after Cancel Transform");
+    });
     test("ui_distances_clear_when_a_persistent_drag_is_interrupted",[]{
         MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);distances(window,true);control<QCheckBox>(window,"transformShowControls")->setChecked(false);
         action(window,"freeTransform");down(project,{30,30});move(project,{40,30});require(project.canvas->distanceLines()==movedLines,"A persistent drag showed no distances");

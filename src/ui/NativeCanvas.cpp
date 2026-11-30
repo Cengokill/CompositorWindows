@@ -370,7 +370,6 @@ void NativeCanvas::drawLayoutGrid(){
     drawAxis(true,low.y,high.y);drawAxis(false,low.x,high.x);
     context_->PopAxisAlignedClip();
 }
-// A line with an end bar at each side, then its length in a label on its middle. Labels are drawn last so no line crosses one.
 // A dark label with the size, beside the point being dragged and kept inside the view.
 void NativeCanvas::drawDragSize(){
     if(!context_||!dragSize_||documentWidth_<=0||documentHeight_<=0)return;
@@ -392,6 +391,7 @@ void NativeCanvas::drawDragSize(){
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
     context_->PopAxisAlignedClip();
 }
+// A line with an end bar at each side, then its length in a label on its middle. Labels are drawn last so no line crosses one.
 void NativeCanvas::drawDistanceLines(){
     if(!context_||distanceLines_.empty()||documentWidth_<=0||documentHeight_<=0)return;
     ComPtr<ID2D1SolidColorBrush> color,white;
