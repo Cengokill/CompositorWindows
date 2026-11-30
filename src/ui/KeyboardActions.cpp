@@ -115,10 +115,12 @@ bool MainWindow::nativeEventFilter(const QByteArray& type,void* message,qintptr*
     if(altSpaceHeld_&&(native->message==WM_KEYUP||native->message==WM_SYSKEYUP)){altSpaceHeld_=false;send(QEvent::KeyRelease,false);}
     return false;
 }
-void MainWindow::changeEvent(QEvent* event){if(event->type()==QEvent::ActivationChange&&!isActiveWindow())cancelTemporaryHand();QMainWindow::changeEvent(event);}
+void MainWindow::changeEvent(QEvent* event){if(event->type()==QEvent::ActivationChange&&!isActiveWindow()){cancelTemporaryHand();hoverDistances({},{});}QMainWindow::changeEvent(event);}
 
 void MainWindow::interruptPointer(){
     stopSelectionAutoscroll();
+    // A lost focus may never report the Ctrl release.
+    hoverDistances({},{});if(canvas())canvas()->setDistanceLines({});
     cancelTemporaryHand();cancelBrushTip();samplingPalette_=false;zoomDragging_=false;if(canvas())canvas()->setSampleRing({});
     // Focus changes stop dragging without applying/cancelling a pending gradient.
     if(drawingOriginal_){gradientHandle_=-1;pointerOwner_=nullptr;refresh(false,false);return;}

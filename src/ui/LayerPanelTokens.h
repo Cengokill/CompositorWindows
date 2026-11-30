@@ -11,6 +11,8 @@ inline constexpr auto secondary = "#a3a3a3";
 inline constexpr auto disabled = "#666666";
 inline constexpr auto separator = "#393939";
 inline constexpr auto accent = ui::accentBlue;
+// Move tool distance overlay: pink, apart from the blue snap guides and transform outline.
+inline constexpr auto measure = "#e0246a";
 inline constexpr auto selectedThumbnail = "#007aff";
 inline constexpr auto control = "#353535";
 inline constexpr auto field = "#22292b";

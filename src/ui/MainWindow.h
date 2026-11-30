@@ -15,6 +15,7 @@
 #include "retouch/RetouchSession.h"
 #include "editing_transform/TransformSessionState.h"
 #include "editing_transform/LayerArrange.h"
+#include "editing_transform/LayerDistances.h"
 #include <QToolBar>
 #include <QCheckBox>
 #include "PaletteDialog.h"
@@ -274,6 +275,10 @@ private:
     std::string previewLayerId_;
     EditorProject* transformOwner_{};
     bool autoSelectLayers_{true},transformControls_{true};
+    bool showDistances_{};
+    // The pointer over the current canvas, in view coordinates, and the modifiers held, for Ctrl-hover distances.
+    std::optional<QPointF> distanceHover_;
+    Qt::KeyboardModifiers distanceModifiers_;
     std::optional<Document> transformBefore_;
     std::vector<std::string> transformIds_;
     bool lockRatio_{true};
@@ -470,6 +475,11 @@ private:
     void setupTransformActions();
     // View > Layout Grid, Grid Settings, and Snap To. LayoutGridActions.cpp owns these controls.
     void setupLayoutGridActions(QMenu* view);
+    void setupDistanceActions(QMenu* view);
+    void showMovingDistances();
+    void hoverDistances(std::optional<QPointF> viewPoint,Qt::KeyboardModifiers);
+    void refreshHoverDistances();
+    std::vector<editing_transform::DistanceLine> hoverDistanceLines(const NativeCanvas&);
     void refreshSnapControls();
     void setSnapPolicy(const editing::SnapPolicy& value);
     void showGridSettings();
