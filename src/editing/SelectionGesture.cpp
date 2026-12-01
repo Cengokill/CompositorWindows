@@ -17,6 +17,10 @@ SelectionOutline draftOutline(const LassoDraft& draft,bool aa){
     if(draft.kind==LassoKind::Ellipse&&draft.points.size()==4)return SelectionOutline::ellipse(pointBounds(draft.points),aa);
     return SelectionOutline::polygon(draft.points,aa);
 }
+// The side of the press the drag is on, not the distance: from the center, every corner is equally far.
+Point dragOutCorner(Point anchor,Point dragged,Rect box){
+    return {dragged.x<anchor.x?box.x:box.x+box.width,dragged.y<anchor.y?box.y:box.y+box.height};
+}
 }
 void SelectionGesture::begin(Point point,LassoKind kind,SelectionMode mode,bool shift){
     if(!finite(point))return;
@@ -102,6 +106,31 @@ std::optional<SelectionStatusSize> marqueeDraftSize(const std::optional<LassoDra
     if(!draft||!draft->anchor||draft->points.size()!=4)return {};
     const auto box=pointBounds(draft->points);
     return SelectionStatusSize{int(std::lround(box.width)),int(std::lround(box.height))};
+}
+std::optional<DragOutSize> boxDragOutSize(Point anchor,Point dragged,Rect box,bool line){
+    if(!finite(anchor)||!finite(dragged)||!finite({box.x,box.y})||!finite({box.width,box.height}))return {};
+    const Point corner=dragOutCorner(anchor,dragged,box);
+    if(line)return DragOutSize{std::to_string(std::lround(std::hypot(box.width,box.height)))+" px",corner};
+    return DragOutSize{std::to_string(std::lround(box.width))+" × "+std::to_string(std::lround(box.height))+" px",corner};
+}
+std::optional<DragOutSize> marqueeDragOutSize(const std::optional<LassoDraft>& draft){
+    const auto size=marqueeDraftSize(draft);if(!size)return {};
+    const auto box=pointBounds(draft->points);
+    // A box drawn from its corner has its center on the dragged side of the press.
+    const Point center{box.x+box.width/2,box.y+box.height/2};
+    return DragOutSize{std::to_string(size->width)+" × "+std::to_string(size->height)+" px",dragOutCorner(*draft->anchor,center,box)};
+}
+DragOutSize resizeDragOutSize(double width,double height,Point pointer){
+    return {std::to_string(std::lround(std::abs(width)))+" × "+std::to_string(std::lround(std::abs(height)))+" px",pointer};
+}
+Rect dragOutLabelBox(Point corner,double width,double height,Rect view){
+    Rect label{corner.x+14,corner.y-14-height,width,height};
+    if(label.x+label.width>view.x+view.width-4)label.x=corner.x-14-width;
+    if(label.y<view.y+4)label.y=corner.y+14;
+    // A point dragged out of the view leaves the label at the edge. A view too small for it keeps the label's start.
+    label.x=std::max(view.x+4,std::min(label.x,view.x+view.width-4-width));
+    label.y=std::max(view.y+4,std::min(label.y,view.y+view.height-4-height));
+    return label;
 }
 std::optional<SelectionStatusSize> committedSelectionSize(const std::optional<Selection>& selection,int width,int height){
     if(!selection)return {};

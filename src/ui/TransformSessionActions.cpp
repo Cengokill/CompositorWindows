@@ -214,7 +214,7 @@ bool MainWindow::applyTransformSession() {
     if(!transformSession_->ids.empty())previewLayerId_=transformSession_->ids.front();
     auto* owner=transformOwner_;
     const bool retain=owner->canvas&&owner->canvas->hasMovePreview();
-    if(owner->canvas){owner->canvas->setSnapGuides();owner->canvas->setDistanceLines({});}
+    if(owner->canvas){owner->canvas->setSnapGuides();owner->canvas->setDistanceLines({});owner->canvas->setDragSize({});}
     if(owner->canvas&&!retain)owner->canvas->clearMovePreview();
     try {
         if(transformSession_->corners&&!transformSession_->pixels) {
@@ -235,7 +235,7 @@ void MainWindow::cancelTransformSession() {
     beginPreviewGesture(transformOwner_?transformOwner_->canvas:nullptr);
     invalidateViewportComposite();
     auto* owner=transformOwner_;auto activeId=std::move(transformSession_->originalActive);auto selected=std::move(transformSession_->originalSelected);const bool mask=transformSession_->originalMaskSelected;
-    if(owner&&owner->canvas){owner->canvas->setSnapGuides();owner->canvas->setDistanceLines({});owner->canvas->clearMovePreview();owner->canvas->setNavigatorDeferred(false);owner->canvas->setCompositeHeld(false);}
+    if(owner&&owner->canvas){owner->canvas->setSnapGuides();owner->canvas->setDistanceLines({});owner->canvas->setDragSize({});owner->canvas->clearMovePreview();owner->canvas->setNavigatorDeferred(false);owner->canvas->setCompositeHeld(false);}
     transformSession_.reset();transformOwner_=nullptr;transformDrag_.reset();transformBefore_.reset();transformIds_.clear();
     if(owner) {
         if(auto snapshot=owner->history.cancel()){owner->document=std::move(snapshot->document);owner->active=std::move(snapshot->activeLayer);}

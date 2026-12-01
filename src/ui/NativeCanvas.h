@@ -88,6 +88,8 @@ private:
     std::optional<double> snapGuideX_,snapGuideY_;
     std::vector<editing_transform::DistanceLine> distanceLines_;
     void drawDistanceLines();
+    std::optional<editing::DragOutSize> dragSize_;
+    void drawDragSize();
     editing::LayoutGrid layoutGrid_;
     std::optional<editing::LassoDraft> selectionDraft_;
     struct BrushCursor {Point center;double diameter;std::optional<double> hardness;std::optional<Point> marker;std::shared_ptr<const Raster> preview;double opacity{1};};
@@ -318,6 +320,9 @@ public:
     // Move tool pixel gaps in document coordinates. Overlay only, with labels of one size at any zoom.
     void setDistanceLines(std::vector<editing_transform::DistanceLine> value){if(value==distanceLines_)return;distanceLines_=std::move(value);update();}
     const std::vector<editing_transform::DistanceLine>& distanceLines()const{return distanceLines_;}
+    // The size of what is being dragged out, beside the pointer, in document coordinates. Overlay only, one size at any zoom.
+    void setDragSize(std::optional<editing::DragOutSize> value){if(value==dragSize_)return;dragSize_=std::move(value);update();}
+    const std::optional<editing::DragOutSize>& dragSize()const{return dragSize_;}
     void setBrushCursor(std::optional<Point> logicalCenter,double logicalDiameter,std::optional<double> hardness={},std::optional<Point> marker={},std::shared_ptr<const Raster> preview={},double opacity=1){if(logicalCenter)brushCursor_=BrushCursor{*logicalCenter,logicalDiameter,hardness,marker,std::move(preview),opacity};else brushCursor_.reset();update();}
     void setSampleRing(std::optional<Point> position,Pixel original={},Pixel sampled={}){if(position)sampleRing_=SampleRing{*position,original,sampled};else sampleRing_.reset();update();}
     editing_transform::ViewMapping viewMapping()const;

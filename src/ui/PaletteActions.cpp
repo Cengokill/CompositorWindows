@@ -91,6 +91,18 @@ void MainWindow::refreshStatusInfo(){
     zoom->setVisible(document);dimensions->setVisible(document);
     zoom->setText(document?QString("%1 %").arg(std::lround(canvas()->zoom*100)):QString());
     dimensions->setText(document?QString::fromUtf8("%1 × %2 px").arg(p->document->width).arg(p->document->height):QString());
+    // Source dragOutSize: what is being dragged out, beside the pointer; a shape's or a line's also in the status bar.
+    std::optional<editing::DragOutSize> drag;QString shapeSize;
+    if(document){
+        if(const auto rect=visibleShapeDraft()){
+            const bool line=shapeDraftStyle_.kind==editing::ShapeKind::Line;
+            drag=editing::boxDragOutSize(press_,shapeDraftPoint_,*rect,line);
+            if(drag)shapeSize=QString(line?"Line ":"Shape ")+QString::fromStdString(drag->text);
+        }else if(selectionOwner_==p)drag=editing::marqueeDragOutSize(selectionGesture_.draft());
+        else if(transformDrag_&&transformPointer_&&transformSession_&&transformOwner_==p&&transformDrag_->mode.kind==editing_transform::ModeKind::Resize)
+            drag=editing::resizeDragOutSize(transformSession_->draft.width,transformSession_->draft.height,*transformPointer_);
+        canvas()->setDragSize(std::move(drag));
+    }
     if(auto* selection=text("statusSelection")){
         std::optional<editing::SelectionStatusSize> size;
         if(document&&selectionOwner_==p)size=editing::marqueeDraftSize(selectionGesture_.draft());
@@ -102,8 +114,8 @@ void MainWindow::refreshStatusInfo(){
                 cache={current.coverage,current.outline,width,height,editing::committedSelectionSize(current,width,height)};
             size=cache.size;
         }
-        selection->setVisible(size.has_value());
-        selection->setText(size?QString::fromUtf8("Selection %1 × %2 px").arg(size->width).arg(size->height):QString());
+        selection->setVisible(size.has_value()||!shapeSize.isEmpty());
+        selection->setText(!shapeSize.isEmpty()?shapeSize:size?QString::fromUtf8("Selection %1 × %2 px").arg(size->width).arg(size->height):QString());
     }
     profile->setText(document?"sRGB · Transparent":"Ready when you are");
     const auto message=statusBar()->currentMessage();
