@@ -17,6 +17,10 @@ SelectionOutline draftOutline(const LassoDraft& draft,bool aa){
     if(draft.kind==LassoKind::Ellipse&&draft.points.size()==4)return SelectionOutline::ellipse(pointBounds(draft.points),aa);
     return SelectionOutline::polygon(draft.points,aa);
 }
+// The side of the press the drag is on, not the distance: from the center, every corner is equally far.
+Point dragOutCorner(Point anchor,Point dragged,Rect box){
+    return {dragged.x<anchor.x?box.x:box.x+box.width,dragged.y<anchor.y?box.y:box.y+box.height};
+}
 }
 void SelectionGesture::begin(Point point,LassoKind kind,SelectionMode mode,bool shift){
     if(!finite(point))return;
@@ -105,8 +109,7 @@ std::optional<SelectionStatusSize> marqueeDraftSize(const std::optional<LassoDra
 }
 std::optional<DragOutSize> boxDragOutSize(Point anchor,Point dragged,Rect box,bool line){
     if(!finite(anchor)||!finite(dragged)||!finite({box.x,box.y})||!finite({box.width,box.height}))return {};
-    // The side of the press the drag is on, not the distance: from the center, every corner is equally far.
-    const Point corner{dragged.x<anchor.x?box.x:box.x+box.width,dragged.y<anchor.y?box.y:box.y+box.height};
+    const Point corner=dragOutCorner(anchor,dragged,box);
     if(line)return DragOutSize{std::to_string(std::lround(std::hypot(box.width,box.height)))+" px",corner};
     return DragOutSize{std::to_string(std::lround(box.width))+" × "+std::to_string(std::lround(box.height))+" px",corner};
 }
@@ -114,9 +117,8 @@ std::optional<DragOutSize> marqueeDragOutSize(const std::optional<LassoDraft>& d
     const auto size=marqueeDraftSize(draft);if(!size)return {};
     const auto box=pointBounds(draft->points);
     // A box drawn from its corner has its center on the dragged side of the press.
-    auto result=boxDragOutSize(*draft->anchor,{box.x+box.width/2,box.y+box.height/2},box);if(!result)return {};
-    result->text=std::to_string(size->width)+" × "+std::to_string(size->height)+" px";
-    return result;
+    const Point center{box.x+box.width/2,box.y+box.height/2};
+    return DragOutSize{std::to_string(size->width)+" × "+std::to_string(size->height)+" px",dragOutCorner(*draft->anchor,center,box)};
 }
 DragOutSize resizeDragOutSize(double width,double height,Point pointer){
     return {std::to_string(std::lround(std::abs(width)))+" × "+std::to_string(std::lround(std::abs(height)))+" px",pointer};
