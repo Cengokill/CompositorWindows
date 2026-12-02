@@ -206,13 +206,32 @@ int main(int argc,char** argv){const auto apartment=CoInitializeEx(nullptr,COINI
         search->setText(QString::fromUtf8("\xC3\xA1ri\xC3\xA1l bold italic"));
         auto* wanted=fontRow(results,"Arial \xE2\x80\x94 Bold Italic");
         require(results->currentItem()==wanted,"Search did not prioritize the matching Arial face");
+        int compositions=0;
+        const auto provider=project.canvas->viewportProvider;
+        project.canvas->viewportProvider=[provider,&compositions](double x,double y,double width,double height,double units){
+            ++compositions;
+            return provider(x,y,width,height,units);
+        };
+        QTest::qWaitForWindowExposed(&window);
+        QApplication::processEvents();
+        project.canvas->repaint();
+        const int settled=compositions;
+        require(settled>0,"Canvas never composed before the preview");
+        project.canvas->repaint();
+        require(compositions==settled,"Unchanged canvas recomposed on repaint");
         QTest::keyClick(search,Qt::Key_Up);
         require(QTest::qWaitFor([&]{return project.textPreview&&project.textPreview->layer.text&&project.textPreview->layer.text->fontStyle=="Bold Italic";},std::chrono::seconds(2)),
                 "Arrow key did not preview the exact face");
         require(*project.document->layers.back().text==original&&project.history.undoCount()==history,"Highlight changed the document");
+        project.canvas->repaint();
+        require(compositions>settled,"Previewed face was not recomposed on the canvas");
 
         QTest::keyClick(search,Qt::Key_Escape);
         require(search->isVisible()&&search->text().isEmpty()&&preview()==original,"First Escape did not clear search and restore preview");
+        const int previewCompositions=compositions;
+        project.canvas->repaint();
+        require(compositions>previewCompositions,"Clearing the preview did not recompose the original face");
+        project.canvas->viewportProvider=provider;
         QTest::keyClicks(search,"no-such-font-75");
         require(results->count()==0,"An absent family produced a result");
         QTest::keyClick(search,Qt::Key_Return);
