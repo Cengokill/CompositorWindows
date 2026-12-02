@@ -13,6 +13,8 @@ To build a package, use PowerShell 7 in the Windows repository:
 ./scripts/package.ps1
 ```
 
+Run `package.ps1` from a Visual Studio x64 developer shell, for example after `Enter-VsDevShell -VsInstallPath <Visual Studio path> -DevCmdArguments '-arch=x64 -host_arch=x64'`; otherwise `VCToolsRedistDir` is empty and the MSVC runtime copy fails. The script collects test sources from every `.vcxproj` in `build/release`, so a project left by a build of another branch stops packaging on a missing file. Move such projects out of `build/release` when they match no target in the current `CMakeLists.txt`.
+
 Before each release, add a `# Compositor Windows X.Y.Z` heading to `docs/release-notes.md`, matching `project(VERSION)` in `CMakeLists.txt`. Under it, write the release's user-facing Markdown in any of the exact headings `## New features`, `## Improvements` and `## Fixes`; omit empty sections. Use paragraphs, lists, emphasis and links within these sections. The in-app What's New window displays those sections for the installed version only. The existing older entries can retain their historical format. This file is the editorial source for both the shipped notes and the resource embedded in the executable.
 
 After building a candidate, run `./Compositor.exe --check-release-notes` from the extracted portable package and check `$LASTEXITCODE`: 0 means the executable contains nonempty notes for its own version; 2 means they are absent or empty. `tests/packaging/run_checks.ps1` performs this check against the portable executable. Also test an update from a previously recorded lower version with networking disabled and inspect the notes and scrolling in the application. Missing notes do not block startup, but they are a release preparation error.
