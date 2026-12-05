@@ -1,3 +1,18 @@
+# Compositor Windows 1.6.3
+
+## New features
+
+- See pixel distances while you move layers. Turn on **View > Distances**, then drag with the Move tool: each side shows the gap to the nearest visible layer level with it, or to the canvas edge. With the Move tool between drags, hold Ctrl and point at another layer to measure to it, or outside any layer to measure to the canvas edges.
+- See the size of what you draw next to the pointer. A label shows the width and height while you drag out a Marquee, or a rectangle or ellipse with the Shape tool, or resize layers with the Move tool, and the length of a line. Shapes and lines also show it in the status bar.
+
+## Improvements
+
+- The installer's license page shows the CompositorWindows repository address.
+
+## Fixes
+
+- On a text layer you edit again, pointing at a font in the font list (or moving through it with the arrow keys) or at a style in the Style menu now previews it on the canvas. Before, only the frame moved and the text changed after you chose.
+
 # Compositor Windows 1.6.2
 
 ## New features

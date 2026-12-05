@@ -243,7 +243,7 @@ bool MainWindow::beginDrawing(Point point,Qt::KeyboardModifiers modifiers){
     if(shapeDraftStyle_.kind!=editing::ShapeKind::Rectangle)shapeDraftStyle_.smoothing=false;
     if(shapeDraftStyle_.kind==editing::ShapeKind::Ellipse)shapeDraftStyle_.cornerRadius=0;
     if(shapeDraftStyle_.kind==editing::ShapeKind::Line)shapeDraftStyle_.strokeEnabled=false;
-    shapeDraftRect_=editing::Rect{press_.x,press_.y,0,0};refresh(false,false);return true;
+    shapeDraftRect_=editing::Rect{press_.x,press_.y,0,0};shapeDraftPoint_=press_;refresh(false,false);return true;
 }
 bool MainWindow::updateDrawing(Point point,Qt::KeyboardModifiers modifiers,bool finish){
     if(tool_!=Tool::Gradient&&tool_!=Tool::Shape&&tool_!=Tool::Crop)return false;auto*p=current();if(!p||!p->document)return true;
@@ -277,7 +277,7 @@ bool MainWindow::updateDrawing(Point point,Qt::KeyboardModifiers modifiers,bool 
     if(tool_==Tool::Gradient){updateGradient(point,modifiers,finish);return true;}
     if(shapeDraftId_.empty()||!std::isfinite(point.x)||!std::isfinite(point.y))return true;
     // Snapping runs before dragBox so Shift's square and Alt's centered constraints still hold on the final geometry.
-    const auto corner=snapGesturePoint(point,modifiers);
+    const auto corner=snapGesturePoint(point,modifiers);shapeDraftPoint_=corner;
     shapeDraftRect_=editing::dragBox(press_,corner,modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::AltModifier));
     if(shapeDraftStyle_.kind==editing::ShapeKind::Line){shapeDraftStyle_.startX=corner.x<press_.x?1:0;shapeDraftStyle_.endX=1-shapeDraftStyle_.startX;shapeDraftStyle_.startY=corner.y<press_.y?1:0;shapeDraftStyle_.endY=1-shapeDraftStyle_.startY;}
     if(!finish){refresh(false,false);return true;}
@@ -307,13 +307,19 @@ bool MainWindow::updateDrawing(Point point,Qt::KeyboardModifiers modifiers,bool 
     catch(...){p->selected=std::move(previousSelected);p->maskSelected=previousMask;throw;}
     return true;
 }
+std::optional<editing::Rect> MainWindow::visibleShapeDraft() const {
+    if(tool_!=Tool::Shape||shapeDraftId_.empty()||!shapeDraftRect_)return {};
+    const auto& rect=*shapeDraftRect_;
+    if(shapeDraftStyle_.kind==editing::ShapeKind::Line?(rect.width>0||rect.height>0):(rect.width>0&&rect.height>0))return rect;
+    return {};
+}
 void MainWindow::cancelShape(){
     const bool hadDraft=!shapeDraftId_.empty();
     shapeDraftId_.clear();shapeDraftRect_.reset();
-    if(hadDraft)refreshShapeControls();
+    if(hadDraft){refreshShapeControls();refreshStatusInfo();}
     if(canvas()){
         if(!hadDraft)canvas()->setShapeDraft({});
-        canvas()->setSnapGuides();
+        canvas()->setSnapGuides();canvas()->setDragSize({});
     }
 }
 void MainWindow::refreshShapeControls(){
@@ -364,8 +370,8 @@ void MainWindow::refreshShapeControls(){
     if(auto* group=findChild<QWidget*>("shapeStrokeGroup"))setToolbarControlVisible(bar,group,strokable&&shapeStyle_.strokeEnabled);
     if(auto* well=findChild<QAbstractButton*>("shapeStrokeColor"))setToolbarControlVisible(bar,well,strokable&&shapeStyle_.strokeEnabled);
     if(!canvas())return;std::optional<NativeCanvas::ShapeDraftOverlay> overlay;
-    if(tool_==Tool::Shape&&!shapeDraftId_.empty()&&shapeDraftRect_&&(shapeDraftStyle_.kind==editing::ShapeKind::Line?(shapeDraftRect_->width>0||shapeDraftRect_->height>0):(shapeDraftRect_->width>0&&shapeDraftRect_->height>0)))
-        overlay=NativeCanvas::ShapeDraftOverlay{*shapeDraftRect_,shapeDraftStyle_,{uint8_t(foreground_.red()),uint8_t(foreground_.green()),uint8_t(foreground_.blue()),255}};
+    if(const auto rect=visibleShapeDraft())
+        overlay=NativeCanvas::ShapeDraftOverlay{*rect,shapeDraftStyle_,{uint8_t(foreground_.red()),uint8_t(foreground_.green()),uint8_t(foreground_.blue()),255}};
     canvas()->setShapeDraft(std::move(overlay));
 }
 // Bar controls edit a selected shape directly and keep its fill, unlike Update Shape Style.

@@ -15,6 +15,7 @@
 #include "retouch/RetouchSession.h"
 #include "editing_transform/TransformSessionState.h"
 #include "editing_transform/LayerArrange.h"
+#include "editing_transform/LayerDistances.h"
 #include <QToolBar>
 #include <QCheckBox>
 #include "PaletteDialog.h"
@@ -214,6 +215,9 @@ private:
     std::string shapeDraftId_;
     editing::ShapeStyle shapeDraftStyle_;
     std::optional<editing::Rect> shapeDraftRect_;
+    Point shapeDraftPoint_; // The dragged point of the shape draft, after snapping.
+    // The shape draft once it has an extent to draw: a line needs one side, a box both.
+    std::optional<editing::Rect> visibleShapeDraft() const;
     std::optional<editing::Rect> cropDraft_;
     QString cropRatioChoice_{"Free"};
     editing::LassoKind lassoKind_{editing::LassoKind::Freehand};
@@ -264,6 +268,7 @@ private:
     Point press_;
     std::optional<Transform> moving_;
     std::optional<editing_transform::Drag> transformDrag_;
+    std::optional<Point> transformPointer_; // The pointer of the latest transform drag update, for the resize size label.
     std::unique_ptr<editing_transform::TransformSessionState> transformSession_;
     ui::ViewportCompositeJob* viewportComposite_{};
     ui::MovePreviewJob* movePreviewJob_{};
@@ -274,6 +279,10 @@ private:
     std::string previewLayerId_;
     EditorProject* transformOwner_{};
     bool autoSelectLayers_{true},transformControls_{true};
+    bool showDistances_{};
+    // The pointer over the current canvas, in view coordinates, and the modifiers held, for Ctrl-hover distances.
+    std::optional<QPointF> distanceHover_;
+    Qt::KeyboardModifiers distanceModifiers_;
     std::optional<Document> transformBefore_;
     std::vector<std::string> transformIds_;
     bool lockRatio_{true};
@@ -470,6 +479,11 @@ private:
     void setupTransformActions();
     // View > Layout Grid, Grid Settings, and Snap To. LayoutGridActions.cpp owns these controls.
     void setupLayoutGridActions(QMenu* view);
+    void setupDistanceActions(QMenu* view);
+    void showMovingDistances();
+    void hoverDistances(std::optional<QPointF> viewPoint,Qt::KeyboardModifiers);
+    void refreshHoverDistances();
+    std::vector<editing_transform::DistanceLine> hoverDistanceLines(const NativeCanvas&);
     void refreshSnapControls();
     void setSnapPolicy(const editing::SnapPolicy& value);
     void showGridSettings();
