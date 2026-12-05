@@ -715,9 +715,11 @@ int MainWindow::hitTextHandle(Point point){
     const Point corners[4]={placed.fromUnit({0,0}),placed.fromUnit({1,0}),placed.fromUnit({1,1}),placed.fromUnit({0,1})};
     const auto mid=[](Point a,Point b){return Point{(a.x+b.x)*.5,(a.y+b.y)*.5};};
     const Point handles[8]={corners[0],mid(corners[0],corners[1]),corners[1],mid(corners[1],corners[2]),corners[2],mid(corners[2],corners[3]),corners[3],mid(corners[3],corners[0])};
-    int hit=-1;double best=64;
-    for(int index=0;index<8;++index){const double distance=std::hypot(point.x-handles[index].x,point.y-handles[index].y);if(distance<best){best=distance;hit=index;}}
-    return best<=8?hit:-1;
+    // The same 8 view pixels as the pointer shape, expressed in document units.
+    const double reach=8*(canvas()?canvas()->pointsPerPixel():1.);
+    int hit=-1;double best=reach;
+    for(int index=0;index<8;++index){const double distance=std::hypot(point.x-handles[index].x,point.y-handles[index].y);if(distance<=best){best=distance;hit=index;}}
+    return hit;
 }
 void MainWindow::resizeTextBox(Point point){
     if(!textSession_||textHandle_<0)return;

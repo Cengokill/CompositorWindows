@@ -277,9 +277,12 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
         const auto* started=preview&&!viewportPreview_?preview.get():!preview&&viewportPreview_?viewportPreview_.get():nullptr;
         // Successive text previews change size as the text does; their damage covers both frames.
         const bool textPair=preview&&viewportPreview_&&preview->damageCoversCanonical&&viewportPreview_->damageCoversCanonical;
-        const bool sameGrid=started&&started->damageCoversCanonical?!started->layer.mask:textPair?!preview->layer.mask&&!viewportPreview_->layer.mask:samePreviewGrid(preview.get(),viewportPreview_.get());
+        bool sameGrid=false;
+        if(started&&started->damageCoversCanonical)sameGrid=!started->layer.mask;
+        else if(textPair)sameGrid=!preview->layer.mask&&!viewportPreview_->layer.mask;
+        else sameGrid=samePreviewGrid(preview.get(),viewportPreview_.get());
         if(!changed||dependent||!sameGrid)all=true;
-        else{const auto& known=preview?*preview:*viewportPreview_;const auto current=filterHalo(preview?*preview:known,units),previous=filterHalo(viewportPreview_?*viewportPreview_:known,units);const double hx=std::max(current.x,previous.x),hy=std::max(current.y,previous.y);for(const auto& rect:*changed)damage.push_back({rect.left-hx,rect.top-hy,rect.right+hx,rect.bottom+hy});}
+        else{const auto& known=preview?*preview:*viewportPreview_;const auto current=filterHalo(known,units),previous=filterHalo(viewportPreview_?*viewportPreview_:known,units);const double hx=std::max(current.x,previous.x),hy=std::max(current.y,previous.y);for(const auto& rect:*changed)damage.push_back({rect.left-hx,rect.top-hy,rect.right+hx,rect.bottom+hy});}
     }
     std::map<std::pair<int,int>,Bounds> partial;
     const Layer* flipped=flippedDirect(doc);

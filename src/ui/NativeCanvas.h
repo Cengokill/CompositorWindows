@@ -87,6 +87,7 @@ private:
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> textBitmap_;
     std::shared_ptr<const Raster> selectedGlyphsSource_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> selectedGlyphsBitmap_;
+    Microsoft::WRL::ComPtr<ID2D1Effect> whiteGlyphsEffect_;
     void drawTextOverlay(bool pixelsOnly=false,bool decorationsOnly=false);
     std::optional<editing::Rect> cropOverlay_;
     std::optional<double> snapGuideX_,snapGuideY_;

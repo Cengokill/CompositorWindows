@@ -405,6 +405,17 @@ void text_preview_start_and_end_redraw_only_the_text(){
     REQUIRE(cache.lastViewportComposedTiles()<allTiles);
     CompositeCache fresh;const auto expected=fresh.renderViewport(document,0,0,1920,1080,units,64,256,preview);
     equal(*started.raster,*expected.raster);
+    // Typing grows the text again: the next preview is compared with the previous one, not the canonical layer.
+    auto next=std::make_shared<LayerRenderPreview>();next->layer=preview->layer;next->layer.transform={400,300,480,60,0,false,false,Transform::Sampling::Smooth};
+    next->layer.raster=Raster::filled(480,60,{30,200,30,255});next->identity=std::make_shared<int>(2);next->damageCoversCanonical=true;
+    const Transform grown=next->layer.transform;
+    next->damageComparedWith=[grown,canonical](const LayerRenderPreview* previous){
+        const Transform before=previous?previous->layer.transform:canonical;
+        return std::optional<std::vector<LayerRenderPreview::Damage>>{std::vector<LayerRenderPreview::Damage>{{before.x-1,before.y-1,before.x+before.width+1,before.y+before.height+1},{grown.x-1,grown.y-1,grown.x+grown.width+1,grown.y+grown.height+1}}};
+    };
+    const auto typed=cache.renderViewport(document,0,0,1920,1080,units,64,256,next);
+    REQUIRE(cache.lastViewportComposedTiles()<allTiles);
+    CompositeCache freshNext;equal(*typed.raster,*freshNext.renderViewport(document,0,0,1920,1080,units,64,256,next).raster);
     const auto ended=cache.renderViewport(document,0,0,1920,1080,units,64,256);
     REQUIRE(cache.lastViewportComposedTiles()<allTiles);
     equal(*ended.raster,*idle.raster);
