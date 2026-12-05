@@ -213,6 +213,9 @@ struct LayerRenderPreview {
     // Null previous compares against the canonical source. Nullopt means that
     // every output tile must be invalidated; an empty vector means no change.
     std::function<std::optional<std::vector<Damage>>(const LayerRenderPreview*)> damageComparedWith;
+    // The damage reported against the canonical layer covers everything the preview changes, so a
+    // preview that starts or ends redraws only that damage and not the whole view.
+    bool damageCoversCanonical{};
 };
 std::string newId();
 inline constexpr std::uint64_t maxRasterPixels = 100'000'000;

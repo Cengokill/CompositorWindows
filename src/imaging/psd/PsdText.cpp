@@ -233,7 +233,7 @@ std::string cleaned(std::string text) {
     while (!text.empty() && (uint8_t(text.front()) == 0xFE || text.front() == '\0')) text.erase(text.begin());
     while (!text.empty() && text.back() == '\0') text.pop_back();
     std::string out; out.reserve(text.size());
-    for (size_t i = 0; i < text.size(); ++i) { if (text[i] == '\r') { if (i + 1 < text.size() && text[i + 1] == '\n') ++i; out.push_back('\n'); } else out.push_back(text[i]); }
+    for (size_t i = 0; i < text.size(); ++i) { if (text[i] == '\r') { if (i + 1 < text.size() && text[i + 1] == '\n') ++i; out.push_back('\n'); } else out.push_back(text[i] == '\x03' ? '\n' : text[i]); }
     return out;
 }
 std::optional<Engine> engineFrom(const std::vector<uint8_t>& bytes) {
