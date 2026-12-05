@@ -273,8 +273,11 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
         std::optional<std::vector<LayerRenderPreview::Damage>> changed;
         if(preview&&preview->damageComparedWith)changed=preview->damageComparedWith(viewportPreview_.get());
         else if(!preview&&viewportPreview_&&viewportPreview_->damageComparedWith)changed=viewportPreview_->damageComparedWith(nullptr);
-        if(!changed||dependent||!samePreviewGrid(preview.get(),viewportPreview_.get()))all=true;
-        else{const auto current=filterHalo(*preview,units),previous=filterHalo(*viewportPreview_,units);const double hx=std::max(current.x,previous.x),hy=std::max(current.y,previous.y);for(const auto& rect:*changed)damage.push_back({rect.left-hx,rect.top-hy,rect.right+hx,rect.bottom+hy});}
+        // A preview that starts or ends is compared with the canonical layer, whose damage the preview reports itself.
+        const auto* started=preview&&!viewportPreview_?preview.get():!preview&&viewportPreview_?viewportPreview_.get():nullptr;
+        const bool sameGrid=started&&started->damageCoversCanonical?!started->layer.mask:samePreviewGrid(preview.get(),viewportPreview_.get());
+        if(!changed||dependent||!sameGrid)all=true;
+        else{const auto& known=preview?*preview:*viewportPreview_;const auto current=filterHalo(preview?*preview:known,units),previous=filterHalo(viewportPreview_?*viewportPreview_:known,units);const double hx=std::max(current.x,previous.x),hy=std::max(current.y,previous.y);for(const auto& rect:*changed)damage.push_back({rect.left-hx,rect.top-hy,rect.right+hx,rect.bottom+hy});}
     }
     std::map<std::pair<int,int>,Bounds> partial;
     const Layer* flipped=flippedDirect(doc);

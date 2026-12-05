@@ -44,6 +44,7 @@
 
 namespace compositor {
 namespace {
+constexpr const char* kPlaceholderText="Lorem Ipsum";
 QString unitsOf(const std::string& value){return QString::fromUtf8(value.data(),int(value.size()));}
 int previousUnit(const QString& text,int index){if(index<=0)return 0;const int previous=index-1;if(previous>0&&text.at(previous).isLowSurrogate()&&text.at(previous-1).isHighSurrogate())return previous-1;return previous;}
 int nextUnit(const QString& text,int index){if(index>=text.size())return text.size();if(text.at(index).isHighSurrogate()&&index+1<text.size()&&text.at(index+1).isLowSurrogate())return index+2;return index+1;}
@@ -602,6 +603,7 @@ bool MainWindow::publishTextEdit(){
             }
         }
     }
+    if(!overlay.selection.empty())overlay.selectedGlyphs=layout.raster;
     overlay.showFrame=true;
     const Point corners[4]={placed.fromUnit({0,0}),placed.fromUnit({1,0}),placed.fromUnit({1,1}),placed.fromUnit({0,1})};
     for(int i=0;i<4;++i)overlay.frame[size_t(i)]=corners[i];
@@ -618,6 +620,7 @@ bool MainWindow::publishTextEdit(){
             if(previous&&previous->layer.raster==raster&&previous->layer.transform==placed)return std::vector<LayerRenderPreview::Damage>{};
             return std::vector<LayerRenderPreview::Damage>{box(previous?previous->layer.transform:canonical),box(placed)};
         };
+        preview->damageCoversCanonical=true;
         session.owner->textPreview=std::move(preview);
     }else session.owner->textPreview.reset();
     if(session.owner->canvas)session.owner->canvas->setTextOverlay(std::move(overlay));
@@ -660,7 +663,7 @@ void MainWindow::beginText(Point point,bool forceNew,bool extend,int clickCount)
             project->active=layer->id;project->selected={layer->id};project->maskSelected=false;break;
         }
     }
-    if(session.layerId.empty()){session.style.value.clear();session.style.colorRuns.clear();session.style.fontRuns.clear();session.style.red=foreground_.redF();session.style.green=foreground_.greenF();session.style.blue=foreground_.blueF();session.style.alpha=foreground_.alphaF();}
+    if(session.layerId.empty()){session.style.value.clear();session.style.colorRuns.clear();session.style.fontRuns.clear();session.style.red=foreground_.redF();session.style.green=foreground_.greenF();session.style.blue=foreground_.blueF();session.style.alpha=foreground_.alphaF();session.style.value=kPlaceholderText;}
     try{session.layout=text::layoutText(session.style);}catch(const std::exception& error){statusBar()->showMessage(error.what());return;}
     if(!session.layerId.empty()){
         auto found=std::find_if(project->document->layers.begin(),project->document->layers.end(),[&](const Layer& layer){return layer.id==session.layerId;});
@@ -668,7 +671,7 @@ void MainWindow::beginText(Point point,bool forceNew,bool extend,int clickCount)
     }
     session.homeOriginX=session.originX;session.homeOriginY=session.originY;
     const bool selecting=session.layerId.empty()?false:place(session);
-    if(session.layerId.empty())session.caret=session.anchor=0;
+    if(session.layerId.empty()){session.anchor=0;session.caret=text::utf16Length(session.style.value);}
     textSession_=std::move(session);tool_=Tool::Text;publish(selecting);
 }
 bool MainWindow::editTextAt(Point point,int clickCount){
@@ -751,12 +754,12 @@ void MainWindow::beginParagraph(Point start,Point end){
     if(textSession_&&!finishText())return;
     auto* project=current();if(!project||!project->document)return;
     TextSession session;session.owner=project;session.originX=std::min(start.x,end.x);session.originY=std::min(start.y,end.y);session.style=textDefaults_;
-    session.style.value.clear();session.style.colorRuns.clear();session.style.fontRuns.clear();
+    session.style.value.clear();session.style.colorRuns.clear();session.style.fontRuns.clear();session.style.value=kPlaceholderText;
     session.style.red=foreground_.redF();session.style.green=foreground_.greenF();session.style.blue=foreground_.blueF();session.style.alpha=foreground_.alphaF();
     session.style.boxWidth=std::clamp(std::abs(end.x-start.x),16.,30000.);session.style.boxHeight=std::clamp(std::abs(end.y-start.y),16.,30000.);
     try{session.layout=text::layoutText(session.style);}catch(const std::exception& error){statusBar()->showMessage(error.what());return;}
     session.homeOriginX=session.originX;session.homeOriginY=session.originY;
-    session.caret=session.anchor=0;textSession_=std::move(session);tool_=Tool::Text;
+    session.anchor=0;session.caret=text::utf16Length(session.style.value);textSession_=std::move(session);tool_=Tool::Text;
     if(canvas())canvas()->setFocus();publishTextEdit();
 }
 void MainWindow::updateTextCaret(Point point){
