@@ -208,6 +208,11 @@ int main(int argc,char** argv){const auto apartment=CoInitializeEx(nullptr,COINI
         require(results->currentItem()==wanted,"Search did not prioritize the matching Arial face");
         int compositions=0;
         const auto provider=project.canvas->viewportProvider;
+        struct ProviderRestore{
+            decltype(project.canvas) canvas;decltype(provider) original;
+            void release(){if(canvas)canvas->viewportProvider=original;canvas=nullptr;}
+            ~ProviderRestore(){release();}
+        } restoreProvider{project.canvas,provider};
         project.canvas->viewportProvider=[provider,&compositions](double x,double y,double width,double height,double units){
             ++compositions;
             return provider(x,y,width,height,units);
@@ -231,7 +236,7 @@ int main(int argc,char** argv){const auto apartment=CoInitializeEx(nullptr,COINI
         const int previewCompositions=compositions;
         project.canvas->repaint();
         require(compositions>previewCompositions,"Clearing the preview did not recompose the original face");
-        project.canvas->viewportProvider=provider;
+        restoreProvider.release();
         QTest::keyClicks(search,"no-such-font-75");
         require(results->count()==0,"An absent family produced a result");
         QTest::keyClick(search,Qt::Key_Return);
