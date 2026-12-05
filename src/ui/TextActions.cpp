@@ -698,7 +698,7 @@ void MainWindow::beginTextPointer(Point point,Qt::KeyboardModifiers modifiers,in
     textArming_=true;textArmPoint_=point;pointerOwner_=current();
 }
 void MainWindow::updateTextPointer(Point point,bool finish){
-    if(textHandle_>=0){if(!finish)resizeTextBox(point);else{textHandle_=-1;textResizeChanged_=false;}return;}
+    if(textHandle_>=0){if(!finish)resizeTextBox(point);else{textHandle_=-1;textResizeChanged_=false;textResizeBaseStyle_.reset();textResizeDragSize_.reset();if(auto* view=canvas())view->setDragSize({});}return;}
     if(textArming_){
         if(!finish)return;
         textArming_=false;
@@ -727,13 +727,16 @@ void MainWindow::resizeTextBox(Point point){
         if(found!=textSession_->owner->document->layers.end()&&found->raster&&found->raster->width&&found->raster->height){scaleX=found->transform.width/found->raster->width;scaleY=found->transform.height/found->raster->height;}
     }
     const double fullWidth=std::max(16.,textResizeStart_.width/std::max(1e-6,scaleX)),fullHeight=std::max(16.,textResizeStart_.height/std::max(1e-6,scaleY));
+    const int handle=textHandle_;
+    // A corner scales the text itself, so it is redrawn sharp at the new size; a side handle resizes the frame and reflows the text.
+    const bool cornerHandle=handle==0||handle==2||handle==4||handle==6;
     if(!textResizeChanged_){
         textSession_->undo.push_back({textSession_->style,textSession_->caret,textSession_->anchor});textSession_->redo.clear();
-        if(!text::hasTextBox(textSession_->style)){textSession_->style.boxWidth=fullWidth;textSession_->style.boxHeight=fullHeight;}
+        textResizeBaseStyle_=textSession_->style;
+        if(!cornerHandle&&!text::hasTextBox(textSession_->style)){textSession_->style.boxWidth=fullWidth;textSession_->style.boxHeight=fullHeight;}
         textResizeChanged_=true;
     }
     const auto local=textResizeStart_.toUnit(point);
-    const int handle=textHandle_;
     const bool west=handle==0||handle==6||handle==7,east=handle==2||handle==3||handle==4,north=handle==0||handle==1||handle==2,south=handle==4||handle==5||handle==6;
     const double minU=std::min(.9,16./fullWidth),minV=std::min(.9,16./fullHeight);
     double left=0,top=0,right=1,bottom=1;
@@ -743,11 +746,28 @@ void MainWindow::resizeTextBox(Point point){
     if(south)bottom=std::clamp(local.y,minV,5.);
     if(right-left<minU){if(west)left=right-minU;else right=left+minU;}
     if(bottom-top<minV){if(north)top=bottom-minV;else bottom=top+minV;}
-    const auto origin=textResizeStart_.fromUnit({left,top});
-    textSession_->originX=origin.x;textSession_->originY=origin.y;
-    textSession_->style.boxWidth=std::clamp((right-left)*fullWidth,16.,30000.);
-    textSession_->style.boxHeight=std::clamp((bottom-top)*fullHeight,16.,30000.);
+    double shownWidth=0,shownHeight=0;
+    if(cornerHandle&&textResizeBaseStyle_){
+        // Uniform scale from the pointer, with the opposite corner held in place.
+        const double factor=std::clamp(std::sqrt((right-left)*(bottom-top)),.05,40.);
+        const auto& base=*textResizeBaseStyle_;auto& style=textSession_->style;
+        style=base;style.fontSize=std::clamp(base.fontSize*factor,1.,1000.);
+        const double applied=style.fontSize/std::max(base.fontSize,1e-6);
+        style.tracking=base.tracking*applied;if(base.leading>0)style.leading=std::clamp(base.leading*applied,0.,5000.);
+        for(auto& run:style.fontRuns)if(run.hasFont)run.fontSize=std::clamp(run.fontSize*applied,1.,1000.);
+        if(text::hasTextBox(base)){style.boxWidth=std::clamp(base.boxWidth.value_or(fullWidth)*applied,16.,30000.);style.boxHeight=std::clamp(base.boxHeight.value_or(fullHeight)*applied,16.,30000.);}
+        const auto origin=textResizeStart_.fromUnit({west?1.-applied:0.,north?1.-applied:0.});
+        textSession_->originX=origin.x;textSession_->originY=origin.y;
+        shownWidth=fullWidth*applied*scaleX;shownHeight=fullHeight*applied*scaleY;
+    }else{
+        const auto origin=textResizeStart_.fromUnit({left,top});
+        textSession_->originX=origin.x;textSession_->originY=origin.y;
+        textSession_->style.boxWidth=std::clamp((right-left)*fullWidth,16.,30000.);
+        textSession_->style.boxHeight=std::clamp((bottom-top)*fullHeight,16.,30000.);
+        shownWidth=textSession_->style.boxWidth.value_or(0)*scaleX;shownHeight=textSession_->style.boxHeight.value_or(0)*scaleY;
+    }
     publishTextEdit();
+    textResizeDragSize_=editing::resizeDragOutSize(shownWidth,shownHeight,point);if(auto* view=canvas())view->setDragSize(textResizeDragSize_);
 }
 void MainWindow::beginParagraph(Point start,Point end){
     if(!canEditLayers()||!current()||!current()->document)return;

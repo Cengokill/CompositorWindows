@@ -376,9 +376,13 @@ void NativeCanvas::drawLayoutGrid(){
 // A dark label with the size, beside the point being dragged and kept inside the view.
 void NativeCanvas::drawDragSize(){
     if(!context_||!dragSize_||documentWidth_<=0||documentHeight_<=0)return;
-    const auto label=QString::fromStdString(dragSize_->text).toStdWString();
+    // A box size reads on two lines, "W : 1015 px" over "H : 288 px"; a line's length stays on one.
+    auto text=QString::fromStdString(dragSize_->text);
+    if(const auto cross=text.indexOf(QString::fromUtf8(" × "));cross>0)text=QString("W :  %1 px\nH :  %2").arg(text.left(cross),text.mid(cross+3));
+    const auto label=text.toStdWString();
     ComPtr<IDWriteTextLayout> layout;
-    check(textFactory()->CreateTextLayout(label.c_str(),UINT32(label.size()),distanceTextFormat(),400,20,&layout),"Drag size layout");
+    check(textFactory()->CreateTextLayout(label.c_str(),UINT32(label.size()),distanceTextFormat(),400,40,&layout),"Drag size layout");
+    layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     DWRITE_TEXT_METRICS metrics{};check(layout->GetMetrics(&metrics),"Drag size metrics");
     const auto frame=contentRect();
     const auto corner=viewMapping().toView(dragSize_->corner);
@@ -390,7 +394,7 @@ void NativeCanvas::drawDragSize(){
     context_->PushAxisAlignedClip(D2D1::RectF(float(frame.left()),float(frame.top()),float(frame.right()),float(frame.bottom())),D2D1_ANTIALIAS_MODE_ALIASED);
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     context_->FillRoundedRectangle(D2D1::RoundedRect(rect,4,4),fill.Get());
-    context_->DrawText(label.c_str(),UINT32(label.size()),distanceTextFormat(),rect,white.Get());
+    context_->DrawTextLayout(D2D1::Point2F(rect.left+6,rect.top+3),layout.Get(),white.Get());
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
     context_->PopAxisAlignedClip();
 }

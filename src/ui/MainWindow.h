@@ -211,6 +211,8 @@ private:
     int textHandle_{-1};
     Transform textResizeStart_{};
     bool textResizeChanged_{};
+    std::optional<editing::DragOutSize> textResizeDragSize_;
+    std::optional<TextContent> textResizeBaseStyle_;
     std::optional<TextContent> colorBeforePicker_;
     std::string shapeDraftId_;
     editing::ShapeStyle shapeDraftStyle_;
