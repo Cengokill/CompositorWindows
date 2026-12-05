@@ -1,3 +1,59 @@
+# Compositor Windows 1.6.3
+
+## New features
+
+- See pixel distances while you move layers. Turn on **View > Distances**, then drag with the Move tool: each side shows the gap to the nearest visible layer level with it, or to the canvas edge. With the Move tool between drags, hold Ctrl and point at another layer to measure to it, or outside any layer to measure to the canvas edges.
+- See the size of what you draw next to the pointer. A label shows the width and height while you drag out a Marquee, or a rectangle or ellipse with the Shape tool, or resize layers with the Move tool, and the length of a line. Shapes and lines also show it in the status bar.
+
+## Improvements
+
+- The installer's license page shows the CompositorWindows repository address.
+
+## Fixes
+
+- On a text layer you edit again, pointing at a font in the font list (or moving through it with the arrow keys) or at a style in the Style menu now previews it on the canvas. Before, only the frame moved and the text changed after you chose.
+
+# Compositor Windows 1.6.2
+
+## New features
+
+- Add beams of light and haze that follow the depth of a photo with **Filters > Volumetric Light**. Click or drag on the canvas to move the light. **Extract Depth** adds the depth map as a new layer.
+- Smooth grain and colored speckle with **Filters > Reduce Noise**, or keep it editable with **Image > Adjustments > New Adjustment Layer > Reduce Noise…**, which is computed in the background. Projects with this layer use format version 24, which earlier versions cannot open.
+- Convert the selected layers between 8 and 16 bits with **Convert to 16-Bit** and **Convert to 8-Bit** in the Layer menu and the Layers context menu.
+- Hide the selection outline, guides and layout grid with **View > Show Extras** (Ctrl+H) to see the picture alone.
+- See the selection size in the status bar while you draw a Marquee and after you select.
+- Hold Space while drawing a rectangle or ellipse Marquee to move it.
+- Press Enter on the New canvas card to create the canvas, or Ctrl+V to create one from a copied image.
+- Double-click the name of a value in options bars, adjustment and filter windows to restore its original value.
+
+## Improvements
+
+- Motion Blur and Gaussian Blur apply much faster at large distances and radii. Large blurs on 8-bit layers use the GPU when one is available.
+- **Select > Feather** is much faster with large radii.
+- Adjustment, filter and selection panels open where the last one was left, starting centered on the canvas's right edge.
+- Adjustments, filters, color windows, Camera Raw, Export Image, Remove Background, Unsaved Changes, Canvas Size and Image Size use the new style. In adjustment, filter, color, Canvas Size and Image Size windows, drag a value's name to change it.
+- Gradient Map and Vignette colors open the Windows color window, with a live preview.
+- Layer rows light up in Liquid Glass under the pointer, and tooltips use Liquid Glass.
+- **File > Open Recent** shows the folder of each project.
+- Set the Feather Selection radius on one line and drag its name to change it.
+- Adjustment layer panels no longer show Preview: the canvas always shows the layer. Levels' Reset is on the Channel row.
+- Camera Raw's Luminance noise reduction keeps edges sharper, but takes longer on large photos.
+- Rulers use the application's grays. Long status bar hints end with … and show in full in a tooltip.
+
+## Fixes
+
+- Undo stops at a newly created canvas instead of returning to the start page.
+- On French and Belgian AZERTY keyboards, Ctrl+; and Ctrl+, move layers up and down, and the , and ; keys resize the brush.
+- Brush size keys work again after you click a layer in the Layers panel.
+- Gaussian Blur and Motion Blur adjustment layers no longer show tiles when zoomed out, and match the export more closely between 100% and 200%.
+- The Motion Blur filter no longer cuts its trail short on layers away from the canvas edges.
+- A large image placed over a layer of the same size stays visible when zoomed out.
+- Guides hidden with **View > Guides** or Show Extras no longer snap.
+- The Layers panel greys out Blend and Opacity during a brush or eraser stroke again.
+- The Layers panel's adjustment and filter layer buttons are unavailable when nothing in their menus is.
+- The Last Filter progress window shows its progress and Cancel instead of opening empty.
+- The clear button is centered in search fields, and Search fonts matches the other search fields.
+
 # Compositor Windows 1.6.1
 
 ## New features
