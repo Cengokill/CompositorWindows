@@ -621,7 +621,7 @@ bool MainWindow::publishTextEdit(){
         session.owner->textPreview=std::move(preview);
     }else session.owner->textPreview.reset();
     if(session.owner->canvas)session.owner->canvas->setTextOverlay(std::move(overlay));
-    if(session.fontPreviewOriginal){if(session.owner->canvas)session.owner->canvas->update();return true;}
+    if(session.fontPreviewOriginal){if(session.owner->canvas){session.owner->canvas->invalidateComposite();session.owner->canvas->update();}return true;}
     const int selStart=std::min(session.caret,session.anchor),selLength=std::abs(session.caret-session.anchor);
     const auto face=textFaceAt(session.style,selStart,selLength);
     const bool toolbarChanged=face.family!=session.toolbarFace||face.style!=session.toolbarVariant;
