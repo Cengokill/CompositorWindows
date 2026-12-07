@@ -110,6 +110,8 @@ void MainWindow::publishTransformSession(bool finish) {
             result.selection=Selection{output.selection};
             if(state.pixelMove&&state.original.selection&&state.original.selection->outline)
                 result.selection=editing::moveSelectionCoverage(state.original.selection,state.moveOffset);
+            // Moving pixels moves the selection as it is, so a feathered selection keeps its total radius.
+            if(state.pixelMove&&state.original.selection&&result.selection)result.selection->feather=state.original.selection->feather;
             // An unchanged affine apply restores the exact original selection,
             // including its vector outline and soft coverage pointer.
             if(!state.pixelMove&&state.draft==state.originalBox&&!state.corners)result.selection=state.original.selection;
