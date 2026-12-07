@@ -143,4 +143,8 @@ std::optional<SelectionStatusSize> committedSelectionSize(const std::optional<Se
     if(right<=left||bottom<=top)return {};
     return SelectionStatusSize{int(std::ceil(right)-std::floor(left)),int(std::ceil(bottom)-std::floor(top))};
 }
+std::optional<int> selectionStatusFeather(const std::optional<Selection>& selection,bool drafting){
+    if(drafting||!selection||!std::isfinite(selection->feather)||selection->feather<=0)return {};
+    return std::max(1,int(std::lround(selection->feather)));
+}
 }
