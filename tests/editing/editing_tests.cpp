@@ -134,7 +134,7 @@ void contract_rounded_corners(){
 void feather_follows_selection(){
     auto d=twoColor();select(d,{20,20,40,40});auto soft=featherSelection(*d.selection,6);REQUIRE(soft.feather==6);
     REQUIRE(featherSelection(soft,500).feather==maxFeather&&featherSelection(featherSelection(soft,500),5).feather==maxFeather);
-    REQUIRE(moveSelectionCoverage(soft,{3,0})->feather==6);d.selection=soft;REQUIRE(flipCanvas(d,true).selection->feather==6);
+    REQUIRE(moveSelectionCoverage(soft,{3,0})->feather==6);d.selection=soft;REQUIRE(flipCanvas(d,true).selection->feather==6);REQUIRE(rotateCanvas(d,true).selection->feather==6);
     rejects([&]{featherSelection(soft,-1);});rejects([&]{featherSelection(soft,501);});
 }
 void shape_rectangle_ellipse(){auto d=document(100,80);ShapeStyle red{ShapeKind::Rectangle,1,0,0,0};auto layer=createShapeLayer({10,10,30,20},red,nextShapeName(d,red.kind));REQUIRE(layer&&layer->name=="Rectangle 1"&&layer->transform.x==10&&layer->transform.y==10);d.layers.push_back(*layer);REQUIRE(rendered(d,25,20)==Pixel{255,0,0,255}&&rendered(d,10,10)==Pixel{255,0,0,255}&&rendered(d,39,29)==Pixel{255,0,0,255});REQUIRE(rendered(d,9,20).a==0&&rendered(d,40,20).a==0&&rendered(d,25,30).a==0);REQUIRE(nextShapeName(d,red.kind)=="Rectangle 2");red.kind=ShapeKind::Ellipse;d.layers.push_back(*createShapeLayer(dragBox({50,40},{60,45},true,true),red,"Ellipse 1"));REQUIRE(rendered(d,50,40)==Pixel{255,0,0,255}&&rendered(d,41,40).a>0&&rendered(d,50,31).a>0);REQUIRE(rendered(d,40,30).a==0&&rendered(d,59,49).a==0);REQUIRE(!createShapeLayer({20,20,0,0},red,"Empty"));}

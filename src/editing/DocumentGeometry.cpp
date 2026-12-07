@@ -122,7 +122,7 @@ Document rotateCanvas(const Document& doc,bool clockwise){
             for(int y=0;y<gray->height;++y)for(int x=0;x<gray->width;++x){auto [sx,sy]=sourcePixel(x,y,width,height,clockwise);gray->pixels[size_t(y)*gray->width+x]=coverage.pixel(sx,sy);}
             next.coverage=gray;
         }
-        next.outline=outline;result.selection=std::move(next);
+        next.outline=outline;next.feather=doc.selection->feather;result.selection=std::move(next);
     }
     validateDocument(result);return result;
 }
