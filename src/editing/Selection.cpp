@@ -230,7 +230,10 @@ SelectionOutline SelectionOutline::transformed(const Transform& transform,int wi
 }
 SelectionOutline SelectionOutline::resized(double delta,int w,int h)const {
     if(!std::isfinite(delta))throw std::runtime_error("Invalid selection expansion");if(empty()||delta==0||std::abs(delta)>500)return *this;
-    ComPtr<ID2D1StrokeStyle> style;auto properties=D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND,10);check(factory()->CreateStrokeStyle(properties,nullptr,0,&style));
+    // A band |delta| wide on each side of the outline, added or removed. Mitered joins keep corners sharp: a round join's
+    // curve shrinks to nothing when contracted by the same amount, and the subtraction then loses the corner. The limit
+    // bevels the spikes that very acute corners would grow.
+    ComPtr<ID2D1StrokeStyle> style;auto properties=D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT,D2D1_CAP_STYLE_FLAT,D2D1_CAP_STYLE_FLAT,D2D1_LINE_JOIN_MITER_OR_BEVEL,3);check(factory()->CreateStrokeStyle(properties,nullptr,0,&style));
     ComPtr<ID2D1PathGeometry> band;check(factory()->CreatePathGeometry(&band));ComPtr<ID2D1GeometrySink> sink;check(band->Open(&sink));sink->SetFillMode(D2D1_FILL_MODE_WINDING);check(impl_->geometry->Widen(float(std::abs(delta)*2),style.Get(),nullptr,sink.Get()));check(sink->Close());
     SelectionOutline widened(std::make_shared<Impl>(Impl{band,impl_->aa}));auto result=combined(widened,delta>0?SelectionMode::Add:SelectionMode::Subtract,impl_->aa);return delta>0?result.clipped(w,h):result;
 }
@@ -307,7 +310,7 @@ std::optional<Selection> moveSelectionCoverage(const std::optional<Selection>& o
         auto b=g.nonzeroBounds();int l=std::clamp(b.x+dx,0,g.width),t=std::clamp(b.y+dy,0,g.height),r=std::clamp(b.x+b.width+dx,0,g.width),bottom=std::clamp(b.y+b.height+dy,0,g.height);
         auto input=original->coverage;return Selection{GrayRaster::sampled(g.width,g.height,{l,t,std::max(0,r-l),std::max(0,bottom-t)},[input,dx,dy](int x,int y){return input->pixel(x-dx,y-dy);},input->retainedBytes())};
     }
-    auto out=std::make_shared<GrayRaster>();out->width=g.width;out->height=g.height;out->pixels.resize(g.pixels.size());for(int y=0;y<g.height;++y)for(int x=0;x<g.width;++x)out->pixels[size_t(y)*g.width+x]=g.pixel(x-dx,y-dy);return Selection{out};
+    auto out=std::make_shared<GrayRaster>();out->width=g.width;out->height=g.height;out->pixels.resize(g.pixels.size());for(int y=0;y<g.height;++y)for(int x=0;x<g.width;++x)out->pixels[size_t(y)*g.width+x]=g.pixel(x-dx,y-dy);return Selection{out,nullptr,original->feather};
 }
 std::shared_ptr<const GrayRaster> mappedCoverage(const Document& doc,const Transform& transform,int w,int h,bool clipCanvas,CoverageSampling sampling,const std::function<bool()>& cancelled){
     sizeCheck(w,h);if(!transform.valid()||doc.width<1||doc.height<1||doc.width>30000||doc.height>30000)throw std::runtime_error("Invalid selection mapping");

@@ -34,6 +34,7 @@
 #include <QHBoxLayout>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -58,21 +59,22 @@ void MainWindow::setupSelectionActions(){
     selectionScrollTimer_=new QChronoTimer(this);selectionScrollTimer_->setTimerType(Qt::PreciseTimer);selectionScrollTimer_->setInterval(std::chrono::nanoseconds(16666667));
     connect(selectionScrollTimer_,&QChronoTimer::timeout,this,[this]{try{stepSelectionAutoscroll();}catch(const std::exception& error){pointerCancel();statusBar()->showMessage(error.what());}});
     auto*menu=menuBar()->addMenu("&Select");
-    for(bool expand:{true,false})action(menu,expand?"Expand…":"Contract…",{},[this,expand]{
+    // Expand, Contract and Feather share one amount: a dialog starts from it and remembers what it applies.
+    const auto rememberAmount=[this](int amount){selectionModifyAmount_=amount;if(auto* spin=findChild<QSpinBox*>("selectionModifyAmount")){const QSignalBlocker block(spin);spin->setValue(amount);}};
+    for(bool expand:{true,false})action(menu,expand?"Expand…":"Contract…",{},[this,expand,rememberAmount]{
         auto* p=current();if(!p||!p->document||!p->document->selection)return;
-        auto& remembered=expand?selectionExpandAmount_:selectionContractAmount_;
-        const auto amount=askAmount(this,p->canvas,expand?"Expand Selection":"Contract Selection","Pixels",QInputDialog::DoubleInput,remembered,1,500);
-        if(amount){remembered=int(*amount);if(auto* spin=findChild<QSpinBox*>(expand?"selectionExpandAmount":"selectionContractAmount")){const QSignalBlocker block(spin);spin->setValue(remembered);}resizeSelection(expand,*amount);}
+        const auto amount=askAmount(this,p->canvas,expand?"Expand Selection":"Contract Selection","Pixels",QInputDialog::DoubleInput,selectionModifyAmount_,1,500);
+        if(amount){rememberAmount(int(*amount));resizeSelection(expand,*amount);}
     });
     action(menu,"All",QKeySequence::SelectAll,[this]{edit("Select All",[&](Document&d){d.selection=editing::rasterSelection(editing::SelectionOutline::rectangle({0,0,double(d.width),double(d.height)}),d.width,d.height);});});
     action(menu,"Deselect",QKeySequence("Ctrl+D"),[this]{edit("Deselect",[](Document&d){d.selection.reset();});});
-    action(menu,"Feather…",{},[this]{
+    action(menu,"Feather…",{},[this,rememberAmount]{
         auto*p=current();if(!p||!p->document||!p->document->selection)return;
         // Radius, its field and the unit share one row; dragging the Radius label scrubs the value like the options bars.
         QDialog dialog(this);dialog.setObjectName("featherDialog");dialog.setWindowTitle("Feather Selection");
         auto* layout=new QVBoxLayout(&dialog);auto* row=new QHBoxLayout;layout->addLayout(row);
-        auto* label=new QLabel("Radius",&dialog);auto* field=new QSpinBox(&dialog);field->setObjectName("featherRadius");field->setAccessibleName("Feather radius");field->setRange(0,250);field->setValue(selectionFeatherAmount_);label->setBuddy(field);
-        row->addWidget(label);row->addWidget(field,1);row->addWidget(new QLabel("px",&dialog));ui::attachScrub(label,field);ui::setScrubDefault(field,ProjectToolState{}.selectionFeatherAmount);
+        auto* label=new QLabel("Radius",&dialog);auto* field=new QSpinBox(&dialog);field->setObjectName("featherRadius");field->setAccessibleName("Feather radius");field->setRange(1,int(editing::maxFeather));field->setValue(std::min(selectionModifyAmount_,int(editing::maxFeather)));label->setBuddy(field);
+        row->addWidget(label);row->addWidget(field,1);row->addWidget(new QLabel("px",&dialog));ui::attachScrub(label,field);ui::setScrubDefault(field,ProjectToolState{}.selectionModifyAmount);
         auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);layout->addWidget(buttons);
         connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
         field->selectAll();field->setFocus();
@@ -80,7 +82,7 @@ void MainWindow::setupSelectionActions(){
         const bool accepted=dialog.exec()==QDialog::Accepted;
         ui::rememberEditPanel(&dialog);
         if(!accepted)return;const int radius=field->value();
-        selectionFeatherAmount_=int(radius);if(auto* spin=findChild<QSpinBox*>("selectionFeatherAmount")){const QSignalBlocker block(spin);spin->setValue(selectionFeatherAmount_);}
+        rememberAmount(radius);
         featherSelectionBy(radius);
     });
     action(menu,"Color Range…",{},[this]{auto*p=current();auto*l=active();if(!p||!p->document||!l||!l->raster)return;const auto answer=askAmount(this,p->canvas,"Color Range","Tolerance",QInputDialog::IntInput,32,0,255);if(!answer)return;const int tolerance=int(*answer);edit("Color Range",[l,tolerance](Document&d){auto mask=editing::colorRangeMask(*l->raster,l->raster->width/2,l->raster->height/2,tolerance);if(mask->width!=d.width||mask->height!=d.height)throw std::runtime_error("Color range needs a canvas-sized layer");d.selection=Selection{mask};});});
@@ -118,17 +120,15 @@ void MainWindow::setupSelectionActions(){
     auto*contiguous=ui::addOptionCheck(bar,"Contiguous","wandContiguous",wandContiguous_);connect(contiguous,&QCheckBox::toggled,this,[this](bool v){wandContiguous_=v;});
     auto*aa=ui::addOptionCheck(bar,"Anti-alias","selectionAntialias",true);connect(aa,&QCheckBox::toggled,this,[this](bool v){selectionAntialias_=v;});
     bar->addSeparator();
-    for(bool expand:{true,false}){
-        auto* button=bar->addAction(expand?"Expand":"Contract");bindCommand(button,"Select",expand?"Expand…":"Contract…",[this,expand]{resizeSelection(expand,expand?selectionExpandAmount_:selectionContractAmount_);});ui::markPillButton(bar,button);
-        auto* amount=ui::addNumberField(bar,expand?"selectionExpandAmount":"selectionContractAmount",expand?"Expand pixels":"Contract pixels",1,500,1,"px");
-        connect(amount,&QSpinBox::valueChanged,this,[this,expand](int value){(expand?selectionExpandAmount_:selectionContractAmount_)=value;});
-    }
-    auto* feather=bar->addAction("Feather");bindCommand(feather,"Select","Feather…",[this]{featherSelectionBy(selectionFeatherAmount_);});ui::markPillButton(bar,feather);
-    auto* featherAmount=ui::addNumberField(bar,"selectionFeatherAmount","Feather pixels",0,250,selectionFeatherAmount_,"px");
-    connect(featherAmount,&QSpinBox::valueChanged,this,[this](int value){selectionFeatherAmount_=value;});
+    for(bool expand:{true,false}){auto* button=bar->addAction(expand?"Expand":"Contract");bindCommand(button,"Select",expand?"Expand…":"Contract…",[this,expand]{resizeSelection(expand,selectionModifyAmount_);});ui::markPillButton(bar,button);}
+    auto* feather=bar->addAction("Feather");bindCommand(feather,"Select","Feather…",[this]{featherSelectionBy(selectionModifyAmount_);});ui::markPillButton(bar,feather);
+    auto* amount=ui::addNumberField(bar,"selectionModifyAmount","Selection amount",1,500,selectionModifyAmount_,"px");
+    connect(amount,&QSpinBox::valueChanged,this,[this](int value){selectionModifyAmount_=value;});
 }
 void MainWindow::featherSelectionBy(double radius){
     if(!ui::commandEnabled(ui::CommandGate::ModifySelection,commandState()))return;
+    // At the feather limit another Feather changes nothing, so it adds no Undo step.
+    if(auto* p=current();p&&p->document&&p->document->selection&&p->document->selection->feather>=editing::maxFeather)return;
     edit("Feather",[radius](Document& d){if(d.selection)d.selection=editing::featherSelection(*d.selection,radius);});
 }
 void MainWindow::resizeSelection(bool expand,double amount){

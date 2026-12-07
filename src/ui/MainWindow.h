@@ -223,7 +223,7 @@ private:
     std::optional<editing::Rect> cropDraft_;
     QString cropRatioChoice_{"Free"};
     editing::LassoKind lassoKind_{editing::LassoKind::Freehand};
-    int selectionExpandAmount_{1},selectionContractAmount_{1},selectionFeatherAmount_{2};
+    int selectionModifyAmount_{5};
     std::optional<editing::CropDrag> cropDrag_;
     std::optional<editing::CropSnap> cropSnap_;
     bool ellipse_{},selectionAntialias_{true},movingSelection_{};

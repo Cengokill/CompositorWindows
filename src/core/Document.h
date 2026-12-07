@@ -181,6 +181,7 @@ struct Selection {
     // optional absent means unrestricted. Present all-zero coverage means edit nothing.
     std::shared_ptr<const GrayRaster> coverage;
     std::shared_ptr<const editing::SelectionOutline> outline;
+    double feather{}; // Total radius softened into coverage by repeated Feather, at most 250 px.
     bool operator==(const Selection&) const = default;
 };
 struct Guide {

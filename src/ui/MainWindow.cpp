@@ -314,7 +314,7 @@ for(auto*a:findChildren<QAction*>())if(a->property("editorTool").isValid()){
     a->setChecked(actionTool==tool_||(actionTool==Tool::Brush&&tool_==Tool::Eraser)||(actionTool==Tool::Lasso&&tool_==Tool::Polygon));
 }
 refreshCmykActions();refreshing_=false;refreshSelectionGesture();if(commands_)commands_->refresh();refreshPaletteControls();
-    for(const char* name:{"selectionExpandAmount","selectionContractAmount","selectionFeatherAmount"})if(auto* control=findChild<QSpinBox*>(name))control->setEnabled(ui::commandEnabled(ui::CommandGate::ModifySelection,commandState()));
+    if(auto* control=findChild<QSpinBox*>("selectionModifyAmount"))control->setEnabled(ui::commandEnabled(ui::CommandGate::ModifySelection,commandState()));
     auto* selectionBar=findChild<QToolBar*>("selectionOptions");
     ui::setToolbarControlVisible(selectionBar,ui::findSegmentedControl(this,"lassoKind"),tool_==Tool::Lasso||tool_==Tool::Polygon);
     ui::setToolbarControlVisible(selectionBar,ui::findSegmentedControl(this,"marqueeShape"),tool_==Tool::Marquee);
