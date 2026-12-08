@@ -73,7 +73,9 @@ protected:
 private:
     QColor from_{Qt::black}, to_{Qt::white};
 };
-// The current color as a rounded well with a light border; clicking it is up to the owner.
+// A color swatch as every color control draws it: a rounded square with a thin outline, accent blue while focused.
+void paintColorSwatch(QPainter& painter, const QRectF& box, const QColor& color, bool enabled, bool focused);
+// The current color as a swatch; clicking it is up to the owner.
 class ColorWell final : public QAbstractButton {
 public:
     explicit ColorWell(QWidget* parent = nullptr);

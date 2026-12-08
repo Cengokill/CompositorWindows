@@ -179,6 +179,21 @@ void GradientSwatch::paintEvent(QPaintEvent*) {
     painter.setBrush(Qt::NoBrush);
     painter.drawPath(shape);
 }
+void paintColorSwatch(QPainter& painter, const QRectF& box, const QColor& color, bool enabled, bool focused) {
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    if (!enabled) painter.setOpacity(.4);
+    QPainterPath shape;
+    shape.addRoundedRect(box, t::colorWellRadius, t::colorWellRadius);
+    painter.fillPath(shape, color);
+    // The outline stays inside the swatch: its center is inset by half its width.
+    const double width = focused ? 1.5 : 1;
+    painter.setPen(QPen(QColor(focused ? t::accent : t::swatchOutline), width));
+    painter.setBrush(Qt::NoBrush);
+    const double inset = width / 2;
+    painter.drawRoundedRect(box.adjusted(inset, inset, -inset, -inset), t::colorWellRadius - inset, t::colorWellRadius - inset);
+    painter.restore();
+}
 ColorWell::ColorWell(QWidget* parent) : QAbstractButton(parent) { setCursor(Qt::PointingHandCursor); setFocusPolicy(Qt::StrongFocus); }
 void ColorWell::setColor(const QColor& color) { if (color == color_) return; color_ = color; update(); }
 QSize ColorWell::sizeHint() const { return {t::colorWellWidth, t::colorWellHeight}; }
@@ -192,12 +207,7 @@ void ColorWell::keyPressEvent(QKeyEvent* event) {
 }
 void ColorWell::paintEvent(QPaintEvent*) {
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    const QRectF box = QRectF(rect()).adjusted(.75, .75, -.75, -.75);
-    const auto border = !isEnabled() ? t::controlTextDisabled : hasFocus() ? t::accent : t::primary;
-    painter.setPen(QPen(QColor(border), 1.5));
-    painter.setBrush(isEnabled() ? color_ : color_.darker(160));
-    painter.drawRoundedRect(box, t::colorWellRadius, t::colorWellRadius);
+    paintColorSwatch(painter, QRectF(rect()), color_, isEnabled(), hasFocus());
 }
 void markPillButton(QToolBar* bar, QAction* action) {
     if (auto* button = bar ? bar->widgetForAction(action) : nullptr) button->setProperty("pill", true);

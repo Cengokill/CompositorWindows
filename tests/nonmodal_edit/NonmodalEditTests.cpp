@@ -1022,7 +1022,7 @@ void reduce_noise_adjustment_hdr_refusal(){
 }
 
 void vignette_lifecycle(){
-    auto swatch=[](QDialog& panel,const QColor& expected){auto* button=control<QAbstractButton>(panel,"vignetteColor");auto image=button->grab().toImage();if(button->size()!=QSize(34,20))throw std::runtime_error("Vignette swatch size: "+std::to_string(button->width())+"x"+std::to_string(button->height()));require(button->text().isEmpty()&&image.pixelColor(image.rect().center())==expected,"Vignette displays the selected color as a filled rectangle");};
+    auto swatch=[](QDialog& panel,const QColor& expected){auto* button=control<QAbstractButton>(panel,"vignetteColor");auto image=button->grab().toImage();if(button->size()!=QSize(22,22))throw std::runtime_error("Vignette swatch size: "+std::to_string(button->width())+"x"+std::to_string(button->height()));require(button->text().isEmpty()&&image.pixelColor(image.rect().center())==expected,"Vignette displays the selected color as a filled square");};
     Fixture f;const auto source=f.project.document->layers[0].raster;
     panel(f.window,"adjust.new.vignette","Vignette",[&](QDialog& p){ready(p);swatch(p,QColor(Qt::black));require(f.project.history.undoCount()==1,"creation is one undo step");field(p,"Amount")->setValue(81);ready(p);p.reject();});
     require(f.project.document->layers.size()==2&&!f.project.effectPreview&&f.project.history.undoCount()==1,"Cancel retains created layer only");
