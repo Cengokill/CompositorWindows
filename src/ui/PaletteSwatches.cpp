@@ -43,7 +43,7 @@ protected:
             painter.fillPath(shape,Qt::white);
             QPainterPath black;black.moveTo(square.topLeft());black.lineTo(square.topRight());black.lineTo(square.bottomLeft());black.closeSubpath();
             painter.fillPath(shape.intersected(black),Qt::black);
-            painter.setPen(QPen(QColor(255,255,255,128),.75));painter.setBrush(Qt::NoBrush);painter.drawPath(rounded(square.adjusted(.375,.375,-.375,-.375),1.625));
+            painter.setPen(QPen(QColor(t::swatchOutline),.75));painter.setBrush(Qt::NoBrush);painter.drawPath(rounded(square.adjusted(.375,.375,-.375,-.375),1.625));
         }else{
             // Two opposed arrows: the colors trade places.
             painter.setPen(QPen(QColor(t::secondary),1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));painter.setBrush(Qt::NoBrush);
