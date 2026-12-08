@@ -50,8 +50,6 @@ public:
         // Document-space corners, in order around the highlight: top-left, top-right, bottom-right, bottom-left.
         struct Quad { double x0{},y0{},x1{},y1{},x2{},y2{},x3{},y3{}; };
         std::vector<Quad> selection;
-        // Glyph raster redrawn in white over the black selection highlight, placed like `raster`.
-        std::shared_ptr<const Raster> selectedGlyphs;
         bool showFrame{};
         std::array<Point,4> frame{};
         std::array<Point,8> handles{};
@@ -85,9 +83,6 @@ private:
     std::optional<TextCaretOverlay> textOverlay_;
     std::shared_ptr<const Raster> textRasterSource_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> textBitmap_;
-    std::shared_ptr<const Raster> selectedGlyphsSource_;
-    Microsoft::WRL::ComPtr<ID2D1Bitmap1> selectedGlyphsBitmap_;
-    Microsoft::WRL::ComPtr<ID2D1Effect> whiteGlyphsEffect_;
     void drawTextOverlay(bool pixelsOnly=false,bool decorationsOnly=false);
     std::optional<editing::Rect> cropOverlay_;
     std::optional<double> snapGuideX_,snapGuideY_;
