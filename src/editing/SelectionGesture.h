@@ -88,6 +88,9 @@ std::optional<SelectionStatusSize> marqueeDraftSize(const std::optional<LassoDra
 // Nothing for no selection, an empty one, or one wholly off the canvas.
 std::optional<SelectionStatusSize> committedSelectionSize(const std::optional<Selection>&,
     int canvasWidth, int canvasHeight);
+// Source EditorSession.selectionFeather: the selection's total feather in whole pixels, at least 1.
+// Nothing for no selection, a hard edge, or while a new outline is being drawn.
+std::optional<int> selectionStatusFeather(const std::optional<Selection>&, bool drafting);
 // Source EditorSession.dragOutSize: the label beside the pointer while something is dragged out, and the
 // document point it sits beside. Overlay text only; it never reaches the document or its history.
 struct DragOutSize {
