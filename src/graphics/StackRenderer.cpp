@@ -176,8 +176,32 @@ template<class P> class Render {
             if(cancelled&&cancelled())throw std::runtime_error("Stack render cancelled");
         }else drawRows(0,region.height,true);
     }
+    // Stroke ring coverage for every pixel of the region, from the true distance to the layer's alpha edge. The silhouette is sampled
+    // on a grid padded by the reach so the distance is exact next to the region's edge, whatever tile or stripe is being drawn.
+    std::vector<float> strokeField(int index)const{
+        const auto& stroke=layers[size_t(index)].layer.effects.stroke;
+        const double radius=stroke.size/region.unitsPerPixel;
+        const int pad=int(std::min(std::ceil(radius),2048.))+2,width=region.width+2*pad,height=region.height+2*pad;
+        std::vector<float> levels(size_t(width)*size_t(height));
+        const auto unit=[](const P& value){if constexpr(std::is_same_v<P,Pixel>)return value.a/255.f;else return std::clamp(value[3],0.f,1.f);};
+        const auto fillRows=[&](int first,int last){
+            for(int row=first;row<last;++row)for(int column=0;column<width;++column)
+                levels[size_t(row)*width+column]=unit(shaped(index,{region.x+(double(column-pad+offsetX)+0.5)*region.unitsPerPixel,region.y+(double(row-pad+offsetY)+0.5)*region.unitsPerPixel}));
+        };
+        if(cancelled&&cancelled())throw std::runtime_error("Stack render cancelled");
+        if(parallel&&levels.size()>=32768){
+            constexpr int rowsPerBand=32;
+            runParallelRenderBatch(size_t((height+rowsPerBand-1)/rowsPerBand),[&](size_t band){fillRows(int(band)*rowsPerBand,std::min(int(band)*rowsPerBand+rowsPerBand,height));});
+        }else fillRows(0,height);
+        const auto ring=strokeRing(levels,width,height,radius,stroke.position);
+        std::vector<float> result(size_t(region.width)*size_t(region.height));
+        for(int row=0;row<region.height;++row)std::copy_n(ring.begin()+size_t(row+pad)*width+pad,region.width,result.begin()+size_t(row)*region.width);
+        return result;
+    }
     void drawOwn(int index,std::vector<P>& pixels,bool externalClip)const{
         const auto& info=layers[size_t(index)];
+        std::vector<float> strokeRings;if(info.layer.effects.active()&&info.layer.effects.stroke.enabled&&info.layer.effects.stroke.size>0)strokeRings=strokeField(index);
+        const auto ringAt=[&](size_t i){return strokeRings.empty()?std::optional<double>{}:std::optional<double>(strokeRings[i]);};
         runRows([&](int first,int last,bool pollRows){
         ReducedTileReadScope tiles;
         for(int row=first;row<last;++row){
@@ -187,11 +211,11 @@ template<class P> class Render {
             P content=own(index,p,factor);
             if(info.layer.effects.active()){
                 if constexpr(std::is_same_v<P,Pixel>){
-                    auto shapedAt=[this,index](Point q){return shaped(index,q);};auto fx=shadeLayer(info.layer,p,content,info.layer.opacity*factor,shapedAt);if(fx.hasUnder)pixels[i]=composite(pixels[i],fx.under,fx.underBlend);if(fx.hasGlow)pixels[i]=composite(pixels[i],fx.glow,fx.glowBlend);content=fx.content;
+                    auto shapedAt=[this,index](Point q){return shaped(index,q);};auto fx=shadeLayer(info.layer,p,content,info.layer.opacity*factor,shapedAt,ringAt(i));if(fx.hasUnder)pixels[i]=composite(pixels[i],fx.under,fx.underBlend);if(fx.hasGlow)pixels[i]=composite(pixels[i],fx.glow,fx.glowBlend);content=fx.content;
                 }else{
                     const float peak=content[3]>0?std::max({1.f,content[0]/content[3],content[1]/content[3],content[2]/content[3]}):1;
                     auto normalized=content;for(int c=0;c<3;++c)normalized[c]/=peak;
-                    auto shapedAt=[this,index](Point q){return shown(shaped(index,q));};auto fx=shadeLayer(info.layer,p,shown(normalized),info.layer.opacity*factor,shapedAt);
+                    auto shapedAt=[this,index](Point q){return shown(shaped(index,q));};auto fx=shadeLayer(info.layer,p,shown(normalized),info.layer.opacity*factor,shapedAt,ringAt(i));
                     if(fx.hasUnder)pixels[i]=composite(pixels[i],wide(fx.under),fx.underBlend);if(fx.hasGlow)pixels[i]=composite(pixels[i],wide(fx.glow),fx.glowBlend);
                     if(fx.content!=shown(normalized)){content=wide(fx.content);for(int c=0;c<3;++c)content[c]*=peak;}
                 }

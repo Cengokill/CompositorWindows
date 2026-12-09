@@ -365,7 +365,7 @@ int main(){
         auto inside=overlay(layer("stroke",{0,0,0,128},1,1),{255,255,255,255});
         inside.effects.stroke.enabled=true;inside.effects.stroke.size=1;inside.effects.stroke.position=2;inside.effects.stroke.color={255,0,0,255};
         d.layers={inside};
-        require(StackRenderer().render(d,0,0,1,1)->pixel(0,0)==Pixel{160,160,160,160},"inside stroke discarded by color overlay");
+        require(StackRenderer().render(d,0,0,1,1)->pixel(0,0)==Pixel{192,192,192,192},"inside stroke discarded by color overlay");
         auto center=overlay(layer("center",{0,0,0,128},2,2),{255,255,255,255});
         center.raster=Raster::fromRgba(2,2,std::array<uint8_t,16>{0,0,0,128,0,0,0,255,0,0,0,0,0,0,0,0}.data(),8);
         center.effects.stroke.enabled=true;center.effects.stroke.size=1;center.effects.stroke.position=1;center.effects.stroke.color={255,0,0,255};
@@ -383,6 +383,49 @@ int main(){
         auto faded=plate;faded.opacity=.5;scene.layers={backdrop,faded};
         auto mixed=StackRenderer().render(scene,0,0,8,8)->pixel(4,4);
         require(mixed.r>200&&mixed.g>80&&mixed.g<180&&mixed.b==mixed.g,"half layer opacity hid red overlay over white");});
+    test("stroke-reaches-the-same-distance-in-every-direction",[]{
+        constexpr int side=240;constexpr double centre=side/2.,radius=60;
+        auto circle=[&]{std::vector<uint8_t> bytes(size_t(side)*side*4);
+            for(int y=0;y<side;++y)for(int x=0;x<side;++x){int covered=0;for(int sy=0;sy<4;++sy)for(int sx=0;sx<4;++sx)covered+=std::hypot(x+(sx+.5)/4-centre,y+(sy+.5)/4-centre)<=radius;
+                bytes[(size_t(y)*side+x)*4+3]=uint8_t(covered*255/16);}
+            Layer l;l.id="circle";l.raster=Raster::fromRgba(side,side,bytes.data(),size_t(side)*4);l.transform={0,0,double(side),double(side),0,false,false,Transform::Sampling::Nearest};return l;};
+        // Farthest and nearest red pixel from the centre along a ray: the outer and inner edge of the ring there.
+        auto reach=[&](const Raster& image,double dx,double dy){double outer=0,inner=1e9;const double norm=std::hypot(dx,dy);
+            for(double t=0;t<side/2.-1;t+=.25){const int x=int(centre+dx/norm*t),y=int(centre+dy/norm*t);auto p=image.pixel(x,y);
+                if(p.r>200&&p.g<60&&p.a>200){outer=std::max(outer,t);inner=std::min(inner,t);}}
+            return std::pair{inner,outer};};
+        for(const double size:{6.,20.,40.})for(const int position:{0,2}){
+            auto l=circle();l.effects.specified=true;l.effects.stroke.enabled=true;l.effects.stroke.size=size;l.effects.stroke.position=position;l.effects.stroke.color={255,0,0,255};
+            Document d;d.width=d.height=side;d.layers={l};
+            auto image=StackRenderer().render(d,0,0,side,side);
+            const auto axis=reach(*image,1,0),diagonal=reach(*image,1,1),up=reach(*image,0,-1);
+            const double expected=position==0?radius+size:radius-size;
+            const double axisEdge=position==0?axis.second:axis.first,diagonalEdge=position==0?diagonal.second:diagonal.first,upEdge=position==0?up.second:up.first;
+            require(std::abs(axisEdge-expected)<=1.5,"stroke does not extend its configured size along the axis");
+            require(std::abs(diagonalEdge-expected)<=1.5,"stroke is not as thick on the diagonal as on the axis");
+            require(std::abs(upEdge-expected)<=1.5,"stroke is not as thick upwards as sideways");}
+    });
+    test("outside-stroke-rounds-rectangle-corners-and-keeps-straight-sides",[]{
+        auto l=layer("rect",{0,0,0,255},100,100);l.transform={70,70,100,100,0,false,false,Transform::Sampling::Nearest};
+        l.effects.specified=true;l.effects.stroke.enabled=true;l.effects.stroke.size=20;l.effects.stroke.position=0;l.effects.stroke.color={255,0,0,255};
+        Document d;d.width=d.height=240;d.layers={l};
+        auto image=StackRenderer().render(d,0,0,240,240);
+        auto red=[&](int x,int y){auto p=image->pixel(x,y);return p.r>200&&p.g<60&&p.a>200;};
+        require(red(120,70-19)&&!red(120,70-22),"straight side reach differs from the configured size");
+        require(red(70-14,70-14)&&!red(70-16,70-16),"corner is not rounded at the configured distance");
+        require(red(70-19,120)&&!red(70-22,120),"vertical side reach differs from the configured size");});
+    test("stroke-is-even-at-a-reduced-scale",[]{
+        constexpr int side=240;constexpr double centre=side/2.,radius=60;
+        std::vector<uint8_t> bytes(size_t(side)*side*4);
+        for(int y=0;y<side;++y)for(int x=0;x<side;++x)bytes[(size_t(y)*side+x)*4+3]=std::hypot(x+.5-centre,y+.5-centre)<=radius?255:0;
+        Layer l;l.id="circle";l.raster=Raster::fromRgba(side,side,bytes.data(),size_t(side)*4);l.transform={0,0,double(side),double(side),0,false,false,Transform::Sampling::Nearest};
+        l.effects.specified=true;l.effects.stroke.enabled=true;l.effects.stroke.size=35;l.effects.stroke.position=0;l.effects.stroke.color={255,0,0,255};
+        Document d;d.width=d.height=side;d.layers={l};
+        auto image=StackRenderer().renderScaled(d,0,0,34,34,7,{});
+        auto red=[&](double dx,double dy,double t){auto p=image->pixel(int(17+dx/std::hypot(dx,dy)*t),int(17+dy/std::hypot(dx,dy)*t));return p.r>150&&p.g<100&&p.a>150;};
+        // Stroke spans 60..95 units, 8.6..13.6 pixels from the centre, on the axis and on the diagonal.
+        for(const auto dir:{std::pair{1.,0.},std::pair{1.,1.},std::pair{0.,-1.},std::pair{-1.,1.}}){
+            require(red(dir.first,dir.second,11)&&!red(dir.first,dir.second,15.5),"reduced-scale stroke differs between directions");}});
   }
     std::cout<<"{\"suite\":\"stack_renderer\",\"passed\":"<<passed<<",\"failed\":"<<failed<<",\"mac_differential\":false}\n";return failed?1:0;
 }
