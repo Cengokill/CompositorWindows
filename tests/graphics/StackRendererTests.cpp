@@ -1,4 +1,5 @@
 #include "graphics/StackRenderer.h"
+#include "graphics/LayerEffects.h"
 #include "graphics/MaskSampling.h"
 #include "graphics/RasterSampling.h"
 #include "graphics/BilinearRows.h"
@@ -426,6 +427,34 @@ int main(){
         // Stroke spans 60..95 units, 8.6..13.6 pixels from the centre, on the axis and on the diagonal.
         for(const auto dir:{std::pair{1.,0.},std::pair{1.,1.},std::pair{0.,-1.},std::pair{-1.,1.}}){
             require(red(dir.first,dir.second,11)&&!red(dir.first,dir.second,15.5),"reduced-scale stroke differs between directions");}});
+    test("stroke-ring-rejects-bad-input-and-blends-fractional-radius",[]{
+        using compositor::graphics::strokeRing;
+        require(strokeRing({},0,0,5,0).empty(),"empty grid returned pixels");
+        require(strokeRing(std::vector<float>(5,1.f),2,2,5,0)==std::vector<float>(5,0.f),"mismatched grid produced a ring");
+        require(strokeRing(std::vector<float>(4,1.f),2,2,0,0)==std::vector<float>(4,0.f),"zero radius produced a ring");
+        std::vector<float> row(9,0.f);row[4]=1.f;
+        auto outside=strokeRing(row,9,1,.5,0);
+        require(std::abs(outside[3]-.5f)<.01f&&std::abs(outside[5]-.5f)<.01f&&outside[2]==0.f&&outside[4]==0.f,"fractional outside radius is not blended");});
+    test("center-stroke-spreads-half-the-size-to-each-side",[]{
+        constexpr int side=240;constexpr double centre=side/2.,radius=60,size=20;
+        std::vector<uint8_t> bytes(size_t(side)*side*4);
+        for(int y=0;y<side;++y)for(int x=0;x<side;++x)bytes[(size_t(y)*side+x)*4+3]=std::hypot(x+.5-centre,y+.5-centre)<=radius?255:0;
+        Layer l;l.id="circle";l.raster=Raster::fromRgba(side,side,bytes.data(),size_t(side)*4);l.transform={0,0,double(side),double(side),0,false,false,Transform::Sampling::Nearest};
+        l.effects.specified=true;l.effects.stroke.enabled=true;l.effects.stroke.size=size;l.effects.stroke.position=1;l.effects.stroke.color={255,0,0,255};
+        Document d;d.width=d.height=side;d.layers={l};
+        auto image=StackRenderer().render(d,0,0,side,side);
+        auto red=[&](double dx,double dy,double t){auto p=image->pixel(int(centre+dx/std::hypot(dx,dy)*t),int(centre+dy/std::hypot(dx,dy)*t));return p.r>200&&p.g<60&&p.a>200;};
+        for(const auto dir:{std::pair{1.,0.},std::pair{1.,1.},std::pair{0.,-1.}})
+            require(red(dir.first,dir.second,radius-size/2+1)&&red(dir.first,dir.second,radius+size/2-1)&&!red(dir.first,dir.second,radius-size/2-3)&&!red(dir.first,dir.second,radius+size/2+3),"center stroke is not half the size on each side");});
+    test("stroke-is-exact-at-the-edge-of-a-cropped-region",[]{
+        constexpr int side=240;constexpr double centre=side/2.,radius=60;
+        std::vector<uint8_t> bytes(size_t(side)*side*4);
+        for(int y=0;y<side;++y)for(int x=0;x<side;++x)bytes[(size_t(y)*side+x)*4+3]=std::hypot(x+.5-centre,y+.5-centre)<=radius?255:0;
+        Layer l;l.id="circle";l.raster=Raster::fromRgba(side,side,bytes.data(),size_t(side)*4);l.transform={0,0,double(side),double(side),0,false,false,Transform::Sampling::Nearest};
+        l.effects.specified=true;l.effects.stroke.enabled=true;l.effects.stroke.size=30;l.effects.stroke.position=0;l.effects.stroke.color={255,0,0,255};
+        Document d;d.width=d.height=side;d.layers={l};
+        auto full=StackRenderer().render(d,0,0,side,side);auto crop=StackRenderer().render(d,100,20,60,60);
+        for(int y=0;y<60;++y)for(int x=0;x<60;++x)require(crop->pixel(x,y)==full->pixel(100+x,20+y),"cropped region stroke differs from the full render");});
   }
     std::cout<<"{\"suite\":\"stack_renderer\",\"passed\":"<<passed<<",\"failed\":"<<failed<<",\"mac_differential\":false}\n";return failed?1:0;
 }

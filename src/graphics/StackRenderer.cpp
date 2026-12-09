@@ -185,6 +185,7 @@ template<class P> class Render {
         std::vector<float> levels(size_t(width)*size_t(height));
         const auto unit=[](const P& value){if constexpr(std::is_same_v<P,Pixel>)return value.a/255.f;else return std::clamp(value[3],0.f,1.f);};
         const auto fillRows=[&](int first,int last){
+            ReducedTileReadScope tiles;
             for(int row=first;row<last;++row)for(int column=0;column<width;++column)
                 levels[size_t(row)*width+column]=unit(shaped(index,{region.x+(double(column-pad+offsetX)+0.5)*region.unitsPerPixel,region.y+(double(row-pad+offsetY)+0.5)*region.unitsPerPixel}));
         };
@@ -193,7 +194,10 @@ template<class P> class Render {
             constexpr int rowsPerBand=32;
             runParallelRenderBatch(size_t((height+rowsPerBand-1)/rowsPerBand),[&](size_t band){fillRows(int(band)*rowsPerBand,std::min(int(band)*rowsPerBand+rowsPerBand,height));});
         }else fillRows(0,height);
+        if(cancelled&&cancelled())throw std::runtime_error("Stack render cancelled");
         const auto ring=strokeRing(levels,width,height,radius,stroke.position);
+        std::vector<float>().swap(levels);
+        if(cancelled&&cancelled())throw std::runtime_error("Stack render cancelled");
         std::vector<float> result(size_t(region.width)*size_t(region.height));
         for(int row=0;row<region.height;++row)std::copy_n(ring.begin()+size_t(row+pad)*width+pad,region.width,result.begin()+size_t(row)*region.width);
         return result;
