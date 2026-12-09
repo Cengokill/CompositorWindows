@@ -3,11 +3,14 @@
 #include "LastFilterJob.h"
 #include "LayerPanel.h"
 #include "LayerPanelWidgets.h"
+#include "PropertyControls.h"
+#include "ToolbarControls.h"
 #include "LayerCopyCommit.h"
 #include "graphics/Downsample.h"
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QLabel>
 #include <QInputDialog>
 #include <QStatusBar>
 #include <QFileInfo>
@@ -288,19 +291,19 @@ void MainWindow::editLayerEffect(int kind){
     QDialog dialog(this);dialog.setWindowTitle(titles[std::clamp(kind,0,5)]);dialog.setObjectName("layerEffectDialog");
     auto* form=new QFormLayout(&dialog);
     auto* enabled=new QCheckBox("Enabled",&dialog);enabled->setChecked(true);
-    auto* opacity=new QDoubleSpinBox(&dialog);opacity->setRange(0,1);opacity->setSingleStep(.05);opacity->setDecimals(2);
-    auto* size=new QDoubleSpinBox(&dialog);size->setRange(0,250);size->setDecimals(1);
-    auto* angle=new QDoubleSpinBox(&dialog);angle->setRange(-360,360);angle->setDecimals(1);
-    auto* distance=new QDoubleSpinBox(&dialog);distance->setRange(0,30000);distance->setDecimals(1);
+    auto* opacity=new ui::PropertyNumber;ui::styleAsPanelNumberField(opacity);opacity->setAccessibleName("Opacity");opacity->setRange(0,1);opacity->setSingleStep(.05);opacity->setDecimals(2);
+    auto* size=new ui::PropertyNumber;ui::styleAsPanelNumberField(size);size->setAccessibleName("Size");size->setRange(0,250);size->setDecimals(1);size->setSuffix(" px");
+    auto* angle=new ui::PropertyNumber;ui::styleAsPanelNumberField(angle);angle->setAccessibleName("Angle");angle->setRange(-360,360);angle->setDecimals(1);angle->setSuffix(QString::fromUtf8(" \xc2\xb0"));
+    auto* distance=new ui::PropertyNumber;ui::styleAsPanelNumberField(distance);distance->setAccessibleName("Distance");distance->setRange(0,30000);distance->setDecimals(1);distance->setSuffix(" px");
     auto* position=new ui::CapsuleDropdown(&dialog);position->useGlassPopup();position->addItems({"Outside","Center","Inside"});
     auto* blend=new ui::CapsuleDropdown(&dialog);blend->useGlassPopup();for(const char* name:blendNames)blend->addItem(name);
-    auto* colorButton=new QPushButton("Color",&dialog);
+    auto* colorButton=new ui::ColorWell;colorButton->setObjectName("layerEffectColor");colorButton->setAccessibleName("Effect color");colorButton->setFixedSize(colorButton->sizeHint());
     Pixel color{0,0,0,255};
     if(kind==0){enabled->setChecked(layer->effects.stroke.enabled||!layer->effects.specified);size->setValue(layer->effects.stroke.size);position->setCurrentIndex(layer->effects.stroke.position);color=layer->effects.stroke.color;}
     else if(kind==1||kind==3){auto& shadow=kind==1?layer->effects.dropShadow:layer->effects.innerShadow;enabled->setChecked(shadow.enabled||!layer->effects.specified);opacity->setValue(shadow.opacity);angle->setValue(shadow.angle);distance->setValue(shadow.distance);size->setValue(shadow.size);blend->setCurrentIndex(int(shadow.blend));color=shadow.color;}
     else if(kind==4||kind==5){auto& glow=kind==4?layer->effects.outerGlow:layer->effects.innerGlow;enabled->setChecked(glow.enabled||!layer->effects.specified);opacity->setValue(glow.opacity);size->setValue(glow.size);blend->setCurrentIndex(int(glow.blend));color=glow.color;}
     else{enabled->setChecked(layer->effects.colorOverlay.enabled||!layer->effects.specified);opacity->setValue(layer->effects.colorOverlay.opacity);blend->setCurrentIndex(int(layer->effects.colorOverlay.blend));color=layer->effects.colorOverlay.color;}
-    auto paint=[&]{colorButton->setStyleSheet(QString("background:%1").arg(QColor(color.r,color.g,color.b).name()));};
+    auto paint=[&]{const QColor shown(color.r,color.g,color.b);colorButton->setColor(shown);colorButton->setToolTip(shown.name());colorButton->setAccessibleDescription(shown.name());};
     paint();
     auto republish=[&]{
         layer=locate();if(!layer)return;
@@ -312,17 +315,20 @@ void MainWindow::editLayerEffect(int kind){
         if(textSession_&&textSession_->owner==project&&textSession_->layerId==id)publishTextEdit();
         else refresh(true,false);
     };
+    form->setContentsMargins(18,16,18,16);form->setHorizontalSpacing(16);form->setVerticalSpacing(10);form->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
     form->addRow(enabled);
-    if(kind!=0)form->addRow("Opacity",opacity);
-    if(kind!=2)form->addRow("Size",size);
-    if(kind==1||kind==3){form->addRow("Angle",angle);form->addRow("Distance",distance);}
-    if(kind==0)form->addRow("Position",position);
-    if(kind!=0)form->addRow("Blend",blend);
-    form->addRow(colorButton);
+    if(kind!=0)form->addRow(ui::makeCaption("Opacity"),opacity);
+    if(kind!=2)form->addRow(ui::makeCaption("Size"),size);
+    if(kind==1||kind==3){form->addRow(ui::makeCaption("Angle"),angle);form->addRow(ui::makeCaption("Distance"),distance);}
+    if(kind==0)form->addRow(ui::makeCaption("Position"),position);
+    if(kind!=0)form->addRow(ui::makeCaption("Blend"),blend);
+    form->addRow(ui::makeCaption("Color"),colorButton);
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);form->addRow(buttons);
+    ui::markDialogPill(buttons->button(QDialogButtonBox::Ok),true);ui::markDialogPill(buttons->button(QDialogButtonBox::Cancel));
+    buttons->button(QDialogButtonBox::Ok)->setDefault(true);buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
     connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     connect(enabled,&QCheckBox::toggled,&dialog,republish);connect(opacity,qOverload<double>(&QDoubleSpinBox::valueChanged),&dialog,republish);connect(size,qOverload<double>(&QDoubleSpinBox::valueChanged),&dialog,republish);connect(angle,qOverload<double>(&QDoubleSpinBox::valueChanged),&dialog,republish);connect(distance,qOverload<double>(&QDoubleSpinBox::valueChanged),&dialog,republish);connect(position,&QComboBox::currentIndexChanged,&dialog,republish);connect(blend,&QComboBox::currentIndexChanged,&dialog,republish);
-    connect(colorButton,&QPushButton::clicked,&dialog,[&]{auto chosen=QColorDialog::getColor(QColor(color.r,color.g,color.b),&dialog,"Effect Color");if(!chosen.isValid())return;color={uint8_t(chosen.red()),uint8_t(chosen.green()),uint8_t(chosen.blue()),255};paint();republish();});
+    connect(colorButton,&QAbstractButton::clicked,&dialog,[&]{auto chosen=QColorDialog::getColor(QColor(color.r,color.g,color.b),&dialog,"Effect Color");if(!chosen.isValid())return;color={uint8_t(chosen.red()),uint8_t(chosen.green()),uint8_t(chosen.blue()),255};paint();republish();});
     republish();
     ui::placeEditPanel(&dialog,project->canvas);
     const int answer=dialog.exec();
