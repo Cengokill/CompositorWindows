@@ -64,7 +64,7 @@ double effectPad(const LayerEffects& fx){
     if(fx.innerShadow.enabled)add(std::abs(fx.innerShadow.distance)+std::min(std::max(fx.innerShadow.size,0.),12.)+2);
     if(fx.outerGlow.enabled)add(std::min(std::max(fx.outerGlow.size,0.),12.)+2);
     if(fx.innerGlow.enabled)add(std::min(std::max(fx.innerGlow.size,0.),12.)+2);
-    if(fx.stroke.enabled)add(std::min(std::max(fx.stroke.size,0.),24.)+2);
+    if(fx.stroke.enabled)add(std::max(fx.stroke.size,0.)+2);
     return pad;
 }
 std::optional<Bounds> layerPaintBounds(const Layer& layer,double units){
