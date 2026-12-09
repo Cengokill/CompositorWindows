@@ -69,7 +69,7 @@ IDWriteTextFormat* rulerTextFormat(){
 }
 NativeCanvas::NativeCanvas(bool warp,QWidget*parent):QWidget(parent),warp_(warp){ui::installCanvasAccessibility();setAttribute(Qt::WA_NativeWindow);setAttribute(Qt::WA_PaintOnScreen);setAttribute(Qt::WA_NoSystemBackground);setFocusPolicy(Qt::StrongFocus);setMouseTracking(true);setAccessibleName("Image canvas");setMinimumSize(160,120);selectionTimer_=new QTimer(this);selectionTimer_->setObjectName("selectionAntsTimer");selectionTimer_->setTimerType(Qt::PreciseTimer);selectionTimer_->setInterval(120);connect(selectionTimer_,&QTimer::timeout,this,[this]{selectionPhase_=(selectionPhase_+1)%8;update();});navigatorTimer_=new QTimer(this);navigatorTimer_->setObjectName("navigatorTimer");navigatorTimer_->setSingleShot(true);navigatorTimer_->setInterval(300);connect(navigatorTimer_,&QTimer::timeout,this,[this]{refreshNavigator();});synchronizeViewport();}
 NativeCanvas::~NativeCanvas(){shutdownCmykProof();selectionTimer_->stop();navigatorTimer_->stop();if(viewportTimer_)viewportTimer_->stop();profileWatcher_.reset();if(profileWindow_)profileWindow_->removeEventFilter(this);QObject::disconnect(profileScreenConnection_);releaseDevice();}
-void NativeCanvas::releaseDevice(){checkerBrush_.Reset();checkerScale_=0;selectionGeometry_.Reset();selectionMatrix_.reset();brushPreviewBitmap_.Reset();brushPreviewSource_.reset();textBitmap_.Reset();textRasterSource_.reset();navigatorBitmap_.Reset();resetPresentationResources();displayTiles_.clear();image_.Reset();target_.Reset();if(context_)context_->SetTarget(nullptr);context_.Reset();d2device_.Reset();factory_.Reset();swap_.Reset();immediate_.Reset();device_.Reset();}
+void NativeCanvas::releaseDevice(){checkerBrush_.Reset();checkerScale_=0;selectionGeometry_.Reset();selectionMatrix_.reset();brushPreviewBitmap_.Reset();brushPreviewSource_.reset();textBitmap_.Reset();textRasterSource_.reset();selectedGlyphsBitmap_.Reset();selectedGlyphsSource_.reset();navigatorBitmap_.Reset();resetPresentationResources();displayTiles_.clear();image_.Reset();target_.Reset();if(context_)context_->SetTarget(nullptr);context_.Reset();d2device_.Reset();factory_.Reset();swap_.Reset();immediate_.Reset();device_.Reset();}
 void NativeCanvas::ensureChecker(){
     const float scale=float(devicePixelRatioF());if(checkerBrush_&&checkerScale_==scale)return;
     checkerBrush_.Reset();checkerScale_=scale;
@@ -1046,7 +1046,7 @@ void NativeCanvas::setTextOverlay(std::optional<TextCaretOverlay> value){textOve
     if(!caretBlinkTimer_){caretBlinkTimer_=new QTimer(this);connect(caretBlinkTimer_,&QTimer::timeout,this,[this]{if(!textOverlay_){caretBlinkTimer_->stop();return;}caretVisible_=!caretVisible_;update();});}
     const int flash=QGuiApplication::styleHints()->cursorFlashTime();
     if(textOverlay_&&flash>1)caretBlinkTimer_->start(flash/2);else caretBlinkTimer_->stop();
-    setAttribute(Qt::WA_InputMethodEnabled,textOverlay_.has_value());if(!textOverlay_){textBitmap_.Reset();textRasterSource_.reset();}
+    setAttribute(Qt::WA_InputMethodEnabled,textOverlay_.has_value());if(!textOverlay_){textBitmap_.Reset();textRasterSource_.reset();selectedGlyphsBitmap_.Reset();selectedGlyphsSource_.reset();}
     update();}
 void NativeCanvas::drawTextOverlay(bool pixelsOnly,bool decorationsOnly){
     if(!textOverlay_||!context_||!factory_||documentWidth_<=0)return;
@@ -1090,6 +1090,25 @@ void NativeCanvas::drawTextOverlay(bool pixelsOnly,bool decorationsOnly){
                 context_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(),path.Get(),D2D1_ANTIALIAS_MODE_ALIASED),nullptr);
                 const auto offset=D2D1::Point2F(float(left)/scaleX,float(top)/scaleY);
                 context_->DrawImage(invert.Get(),&offset,nullptr,D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                // The glyphs of an edited text layer are not always in the picture copied above, so they are drawn again, inverted.
+                if(overlay.selectedGlyphs&&overlay.selectedGlyphs->width>0&&overlay.selectedGlyphs->height>0&&overlay.selectedGlyphs->width<=30000&&overlay.selectedGlyphs->height<=30000){
+                    ID2D1Bitmap1* glyphs=nullptr;
+                    if(overlay.selectedGlyphs==overlay.raster&&textRasterSource_==overlay.raster&&textBitmap_)glyphs=textBitmap_.Get();
+                    else{
+                        if(selectedGlyphsSource_!=overlay.selectedGlyphs||!selectedGlyphsBitmap_){
+                            const auto& image=*overlay.selectedGlyphs;std::vector<Pixel> glyphPixels(size_t(image.width)*image.height);
+                            for(int y=0;y<image.height;++y)for(int x=0;x<image.width;++x)glyphPixels[size_t(y)*image.width+x]=image.pixel(x,y);
+                            auto glyphProperties=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+                            selectedGlyphsBitmap_.Reset();check(context_->CreateBitmap(D2D1::SizeU(UINT32(image.width),UINT32(image.height)),glyphPixels.data(),UINT32(image.width*4),&glyphProperties,&selectedGlyphsBitmap_),"Text selection glyphs");selectedGlyphsSource_=overlay.selectedGlyphs;
+                        }
+                        glyphs=selectedGlyphsBitmap_.Get();
+                    }
+                    ComPtr<ID2D1Effect> glyphInvert;check(context_->CreateEffect(CLSID_D2D1Invert,&glyphInvert),"Text selection glyphs");glyphInvert->SetInput(0,glyphs);
+                    const auto from=viewOf(overlay.originX,overlay.originY),to=viewOf(overlay.originX+overlay.width,overlay.originY+overlay.height);const auto size=glyphs->GetSize();
+                    context_->SetTransform(D2D1::Matrix3x2F::Scale((to.x-from.x)/std::max(size.width,1.f),(to.y-from.y)/std::max(size.height,1.f))*D2D1::Matrix3x2F::Translation(from.x,from.y));
+                    context_->DrawImage(glyphInvert.Get());
+                    context_->SetTransform(D2D1::Matrix3x2F::Identity());
+                }
                 context_->PopLayer();
             }
         }

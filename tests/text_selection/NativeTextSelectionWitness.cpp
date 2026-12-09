@@ -25,6 +25,29 @@ bool check(const char* name,Pixel background){
     std::cout<<(pass?"PASS ":"FAIL ")<<name<<" inside="<<inside.red()<<','<<inside.green()<<','<<inside.blue()<<" outside="<<outside.red()<<','<<outside.green()<<','<<outside.blue()<<'\n';
     return pass;
 }
+// A white text raster on black, as while typing: the glyph pixels must invert with the background.
+bool glyphOnBlack(){
+    NativeCanvas canvas(true);canvas.resize(400,300);canvas.setRaster(Raster::filled(100,80,{0,0,0,255}));canvas.setDisplayProfileOverride(std::filesystem::temp_directory_path()/"compositor-missing-profile.icc");canvas.show();pump();
+    NativeCanvas::TextCaretOverlay overlay;overlay.raster=Raster::filled(20,10,{255,255,255,255});overlay.originX=30;overlay.originY=25;overlay.width=20;overlay.height=10;
+    overlay.selection.push_back({20,20,60,20,60,40,20,40});canvas.setTextOverlay(overlay);
+    const auto image=canvas.captureRendered();
+    const auto glyph=at(canvas,image,40,30),block=at(canvas,image,24,22);
+    const bool pass=matches(glyph,0,0,0)&&matches(block,255,255,255);
+    std::cout<<(pass?"PASS ":"FAIL ")<<"text_selection_glyph_on_black glyph="<<glyph.red()<<" block="<<block.red()<<'\n';
+    return pass;
+}
+// Editing an existing text layer: the glyphs are not in the picture under the highlight,
+// only in `selectedGlyphs`. They must still read as the inverse of their color.
+bool glyphOfExistingLayer(){
+    NativeCanvas canvas(true);canvas.resize(400,300);canvas.setRaster(Raster::filled(100,80,{0,0,0,255}));canvas.setDisplayProfileOverride(std::filesystem::temp_directory_path()/"compositor-missing-profile.icc");canvas.show();pump();
+    NativeCanvas::TextCaretOverlay overlay;overlay.selectedGlyphs=Raster::filled(20,10,{255,255,255,255});overlay.originX=30;overlay.originY=25;overlay.width=20;overlay.height=10;
+    overlay.selection.push_back({20,20,60,20,60,40,20,40});canvas.setTextOverlay(overlay);
+    const auto image=canvas.captureRendered();
+    const auto glyph=at(canvas,image,40,30),block=at(canvas,image,24,22);
+    const bool pass=matches(glyph,0,0,0)&&matches(block,255,255,255);
+    std::cout<<(pass?"PASS ":"FAIL ")<<"text_selection_existing_layer_glyph glyph="<<glyph.red()<<" block="<<block.red()<<'\n';
+    return pass;
+}
 }
 int main(int argc,char** argv){
     QApplication app(argc,argv);
@@ -34,6 +57,8 @@ int main(int argc,char** argv){
         failed+=!check("text_selection_on_white",{255,255,255,255});
         failed+=!check("text_selection_on_red",{255,0,0,255});
         failed+=!check("text_selection_on_blue",{0,0,255,255});
+        failed+=!glyphOnBlack();
+        failed+=!glyphOfExistingLayer();
         return failed?1:0;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 2;}
 }

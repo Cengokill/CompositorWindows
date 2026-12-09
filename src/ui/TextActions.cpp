@@ -603,6 +603,7 @@ bool MainWindow::publishTextEdit(){
             }
         }
     }
+    if(!overlay.selection.empty())overlay.selectedGlyphs=layout.raster;
     overlay.showFrame=true;
     const Point corners[4]={placed.fromUnit({0,0}),placed.fromUnit({1,0}),placed.fromUnit({1,1}),placed.fromUnit({0,1})};
     for(int i=0;i<4;++i)overlay.frame[size_t(i)]=corners[i];
