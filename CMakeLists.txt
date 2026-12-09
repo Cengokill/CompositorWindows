@@ -1045,6 +1045,7 @@ foreach(target native_selection_animation_witness native_selection_outside_witne
   target_link_libraries(${target} PRIVATE compositor_ui)
   target_compile_options(${target} PRIVATE /W4 /WX /utf-8)
 endforeach()
+add_test(NAME text_selection.invert COMMAND native_text_selection_witness)
 add_executable(adjustment_source_tests tests/adjustment_source/AdjustmentSourceTests.cpp)
 target_link_libraries(adjustment_source_tests PRIVATE compositor_ui Qt6::Test)
 target_compile_options(adjustment_source_tests PRIVATE /W4 /WX /utf-8)

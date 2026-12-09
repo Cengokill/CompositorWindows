@@ -48,6 +48,17 @@ bool glyphOfExistingLayer(){
     std::cout<<(pass?"PASS ":"FAIL ")<<"text_selection_existing_layer_glyph glyph="<<glyph.red()<<" block="<<block.red()<<'\n';
     return pass;
 }
+// Two overlapping quads, one of them running past the document edge: the overlap is inverted once, not twice.
+bool overlappingAndClipped(){
+    NativeCanvas canvas(true);canvas.resize(400,300);canvas.setRaster(Raster::filled(100,80,{255,255,255,255}));canvas.setDisplayProfileOverride(std::filesystem::temp_directory_path()/"compositor-missing-profile.icc");canvas.show();pump();
+    NativeCanvas::TextCaretOverlay overlay;
+    overlay.selection.push_back({20,20,60,20,60,40,20,40});overlay.selection.push_back({40,20,200,20,200,40,40,40});canvas.setTextOverlay(overlay);
+    const auto image=canvas.captureRendered();
+    const auto first=at(canvas,image,30,30),overlap=at(canvas,image,50,30),clipped=at(canvas,image,90,30),outside=at(canvas,image,50,60);
+    const bool pass=matches(first,0,0,0)&&matches(overlap,0,0,0)&&matches(clipped,0,0,0)&&matches(outside,255,255,255);
+    std::cout<<(pass?"PASS ":"FAIL ")<<"text_selection_overlap_and_clipped first="<<first.red()<<" overlap="<<overlap.red()<<" clipped="<<clipped.red()<<" outside="<<outside.red()<<'\n';
+    return pass;
+}
 }
 int main(int argc,char** argv){
     QApplication app(argc,argv);
@@ -59,6 +70,7 @@ int main(int argc,char** argv){
         failed+=!check("text_selection_on_blue",{0,0,255,255});
         failed+=!glyphOnBlack();
         failed+=!glyphOfExistingLayer();
+        failed+=!overlappingAndClipped();
         return failed?1:0;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 2;}
 }
