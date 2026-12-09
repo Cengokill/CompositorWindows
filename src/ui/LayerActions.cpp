@@ -5,6 +5,8 @@
 #include "LayerPanelWidgets.h"
 #include "PropertyControls.h"
 #include "ToolbarControls.h"
+#include "NumberScrub.h"
+#include "LayerPanelTokens.h"
 #include "LayerCopyCommit.h"
 #include "graphics/Downsample.h"
 #include <QMenuBar>
@@ -317,9 +319,10 @@ void MainWindow::editLayerEffect(int kind){
     };
     form->setContentsMargins(18,16,18,16);form->setHorizontalSpacing(16);form->setVerticalSpacing(10);form->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
     form->addRow(enabled);
-    if(kind!=0)form->addRow(ui::makeCaption("Opacity"),opacity);
-    if(kind!=2)form->addRow(ui::makeCaption("Size"),size);
-    if(kind==1||kind==3){form->addRow(ui::makeCaption("Angle"),angle);form->addRow(ui::makeCaption("Distance"),distance);}
+    auto numberRow=[&](const char* text,QDoubleSpinBox* field){auto* name=ui::makeCaption(text);name->setMinimumHeight(ui::layer_panel::controlHeight);ui::attachScrub(name,field);form->addRow(name,field);};
+    if(kind!=0)numberRow("Opacity",opacity);
+    if(kind!=2)numberRow("Size",size);
+    if(kind==1||kind==3){numberRow("Angle",angle);numberRow("Distance",distance);}
     if(kind==0)form->addRow(ui::makeCaption("Position"),position);
     if(kind!=0)form->addRow(ui::makeCaption("Blend"),blend);
     form->addRow(ui::makeCaption("Color"),colorButton);
