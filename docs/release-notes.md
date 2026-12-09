@@ -1,3 +1,27 @@
+# Compositor Windows 1.6.4
+
+## New features
+
+- See how much a selection is feathered: the status bar shows its total next to its size, such as **Selection 120 × 80 px · Feather 6 px**. A hard edge, or an outline still being drawn, shows no feather.
+- Drag a corner handle of a text you are editing to scale the text itself (size, tracking and leading), with the opposite corner held in place. The side handles still resize the text frame.
+- A new text, from a click or a dragged frame with the Type tool, starts with "Lorem Ipsum" selected: type to replace it. Done or a click elsewhere keeps it as a text layer; Escape or Cancel discards it.
+
+## Improvements
+
+- **Expand**, **Contract** and **Feather** in the selection options bar share one pixel amount, 5 px by default and up to 500, remembered for each open project. **Select > Expand…**, **Contract…** and **Feather…** start from it and update it.
+- Repeated Feathers now stop at 250 px in total. At that limit Feather does nothing and adds no Undo step. Moving the selection or its pixels, flipping or rotating the canvas keeps the total.
+- While you edit text, selected text is white on a black highlight, the caret blinks at the Windows rate and hides while text is selected, and the pointer is an I-beam except over the frame handles.
+- Double-clicking a text with the Move tool opens it for editing much faster in a large document. Options bars now share one height, so switching tools no longer resizes the canvas when the options fit on one row.
+- The size label beside the pointer shows the width and height on two lines, and it also appears while you resize a text frame.
+- The Foreground and Background swatches and the color buttons of the Brush, Type and Shape options bars and of the Canvas Size, Export Image, Vignette and Gradient Map windows share one look: a rounded square with a thin light outline, so black stays visible, and a blue outline when focused. The color buttons are smaller and square.
+- In the tool rail the Background swatch leaves a gap around the Foreground swatch, and the **Default colors** and **Swap** buttons sit beneath them with larger click areas and new icons.
+
+## Fixes
+
+- Expand and Contract keep a selection's corners sharp, and a rectangle's square, instead of rounding them.
+- A text from a Photoshop file with a forced line break (Shift+Enter) keeps its lines when you edit it, instead of joining them and widening the frame.
+- A click with the Move tool that does not move the pointer no longer shifts the layer by snapping.
+
 # Compositor Windows 1.6.3
 
 ## New features

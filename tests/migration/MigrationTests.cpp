@@ -303,11 +303,11 @@ static void psd_contract() {
         auto loaded = store.load(path);
         check(loaded.document.id == imported.document.id && loaded.document.layers.size() == 1, "Imported PSD could not be saved as a project");
     }
-    auto textFile = [&](const std::string& engine, bool vertical, const char* name) {
+    auto textFile = [&](const std::string& engine, bool vertical, const char* name, const char* body = "Hi") {
         std::vector<uint8_t> type; auto t16 = [&](int v) { type.push_back(uint8_t(v >> 8)); type.push_back(uint8_t(v)); }; auto t32 = [&](uint32_t v) { for (int s = 24; s >= 0; s -= 8) type.push_back(uint8_t(v >> s)); };
         auto f64 = [&](double v) { uint64_t bits = 0; std::memcpy(&bits, &v, 8); for (int s = 56; s >= 0; s -= 8) type.push_back(uint8_t(bits >> s)); }; auto raw = [&](const char* s) { while (*s) type.push_back(uint8_t(*s++)); };
         auto utf16 = [&](const char* s) { t32(uint32_t(std::strlen(s))); while (*s) { type.push_back(0); type.push_back(uint8_t(*s++)); } }; auto key = [&](const char* s) { t32(0); raw(s); };
-        t16(1); f64(1); f64(0); f64(0); f64(1); f64(0); f64(0); t16(50); t32(16); t32(0); key("TxLr"); t32(vertical ? 2 : 2); key("Txt "); raw("TEXT"); utf16(vertical ? "Up" : "Hi");
+        t16(1); f64(1); f64(0); f64(0); f64(1); f64(0); f64(0); t16(50); t32(16); t32(0); key("TxLr"); t32(vertical ? 2 : 2); key("Txt "); raw("TEXT"); utf16(vertical ? "Up" : body);
         if (vertical) { key("Ornt"); raw("enum"); key("Ornt"); key("Vrtc"); }
         else { t32(10); raw("EngineData"); raw("tdta"); t32(uint32_t(engine.size())); type.insert(type.end(), engine.begin(), engine.end()); }
         auto parsed = imaging::readPhotoshopText(type.data(), type.size());
@@ -332,6 +332,9 @@ static void psd_contract() {
     const char* justified = "<< /EngineDict << /Editor << /Text (Hi) >> /StyleRun << /RunArray [ << /StyleSheet << /StyleSheetData << /FontSize 24 /Font 0 >> >> >> ] >> /ParagraphRun << /RunArray [ << /ParagraphSheet << /Properties << /Justification 3 >> >> >> ] >> >> /ResourceDict << /FontSet [ << /Name (Segoe UI) >> ] >> >>";
     auto full = textFile(justified, false, "Justified");
     check(full.document.layers.at(0).text && full.document.layers.at(0).text->alignment == TextAlignment::Left && full.report.find("Full justification") != std::string::npos, "full justification was not reported as left");
+    const char* forcedBreak = "<< /EngineDict << /Editor << /Text (Hi\x03There\r) >> /StyleRun << /RunArray [ << /StyleSheet << /StyleSheetData << /FontSize 24 /Font 0 >> >> >> ] /RunLengthArray [ 9 ] >> /ParagraphRun << /RunArray [ << /ParagraphSheet << /Properties << /Justification 2 >> >> >> ] >> >> /ResourceDict << /FontSet [ << /Name (Segoe UI) >> ] >> >>";
+    auto broken = textFile(forcedBreak, false, "Break", "Hi\x03There");
+    check(broken.document.layers.at(0).text && broken.document.layers.at(0).text->value == "Hi\nThere" && broken.document.layers.at(0).text->alignment == TextAlignment::Center, "Photoshop forced line break was not imported as a new line");
     const char* missing = "<< /EngineDict << /Editor << /Text (Hi) >> /StyleRun << /RunArray [ << /StyleSheet << /StyleSheetData << /FontSize 18 /Font 0 >> >> >> ] >> >> /ResourceDict << /FontSet [ << /Name (NoSuchFontXYZ) >> ] >> >>";
     auto substituted = textFile(missing, false, "Missing");
     check(substituted.document.layers.at(0).text && substituted.document.layers.at(0).text->fontFamily == "Segoe UI" && substituted.report.find("NoSuchFontXYZ") != std::string::npos, "missing PSD font was not substituted");

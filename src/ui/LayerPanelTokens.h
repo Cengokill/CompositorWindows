@@ -85,9 +85,11 @@ inline constexpr int optionSliderTrack = 4;
 inline constexpr int optionKnobWidth = 18;
 inline constexpr int optionKnobHeight = 15;
 inline constexpr int optionSliderWidth = 140;
-inline constexpr int colorWellWidth = 34;
-inline constexpr int colorWellHeight = 20;
-inline constexpr int colorWellRadius = 4;
+// A color swatch is a rounded square with a thin translucent white outline, so black stays visible on the dark panels.
+inline constexpr int colorWellWidth = 22;
+inline constexpr int colorWellHeight = 22;
+inline constexpr int colorWellRadius = 6;
+inline constexpr auto swatchOutline = "#42ffffff";
 inline constexpr int blendMinimumWidth = 60;
 inline constexpr int blendHeight = 24;
 inline constexpr int blendLeading = 12;

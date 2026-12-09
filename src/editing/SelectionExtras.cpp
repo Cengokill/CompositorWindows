@@ -54,12 +54,14 @@ void blurCoverage(const GrayRaster& source,GrayRaster& out,int radius){
 int channel(Pixel pixel,uint8_t value){return pixel.a?int(std::lround(value*255./pixel.a)):0;}
 int distance(Pixel a,Pixel b){return std::max({std::abs(channel(a,a.r)-channel(b,b.r)),std::abs(channel(a,a.g)-channel(b,b.g)),std::abs(channel(a,a.b)-channel(b,b.b))});}
 }
-Selection featherSelection(const Selection& selection,double radius){
-    if(!selection.coverage||!std::isfinite(radius)||radius<0||radius>250)throw std::runtime_error("Invalid feather radius");
-    auto soft=dense(selection.coverage->width,selection.coverage->height);if(radius<=0){for(int y=0;y<soft->height;++y)for(int x=0;x<soft->width;++x)soft->pixels[size_t(y)*soft->width+x]=selection.coverage->pixel(x,y);Selection result;result.coverage=soft;return result;}
+Selection featherSelection(const Selection& selection,double amount){
+    if(!selection.coverage||!std::isfinite(amount)||amount<0||amount>500||!std::isfinite(selection.feather)||selection.feather<0||selection.feather>maxFeather)throw std::runtime_error("Invalid feather radius");
+    // Each Feather softens the current coverage further and adds to the total, which stops at maxFeather.
+    const double radius=std::min(amount,maxFeather-selection.feather);if(radius<=0)return selection;
+    auto soft=dense(selection.coverage->width,selection.coverage->height);
     int kernel=std::clamp(int(std::ceil(radius)),1,32);
     blurCoverage(*selection.coverage,*soft,kernel);
-    Selection result;result.coverage=soft;return result;
+    Selection result;result.coverage=soft;result.feather=selection.feather+radius;return result;
 }
 std::shared_ptr<const GrayRaster> colorRangeMask(const Raster& source,int x,int y,int tolerance){
     if(x<0||y<0||x>=source.width||y>=source.height||tolerance<0||tolerance>255)throw std::runtime_error("Invalid color range");

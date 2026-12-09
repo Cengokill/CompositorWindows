@@ -149,7 +149,10 @@ void MainWindow::updateTransform(Point point,Qt::KeyboardModifiers modifiers,boo
             // Windows Ctrl retains handle distortion and temporarily suppresses
             // move snapping. Source Command and Control are context-mapped here.
             auto preview=editing_transform::previewDrag(*transformDrag_,point,lockRatio_,{modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::AltModifier),modifiers.testFlag(Qt::ControlModifier),modifiers.testFlag(Qt::ControlModifier)},targets,canvas()->pointsPerPixel());
-            if(preview.accepted){state.draft=preview.transform;state.corners=preview.distortion;if(!finish)canvas()->setSnapGuides(preview.snap.x,preview.snap.y);}
+            // A press that has not moved is a click: snapping must not shift the layer.
+            const bool clicked=transformDrag_->mode.kind==editing_transform::ModeKind::Move&&point.x==transformDrag_->start.x&&point.y==transformDrag_->start.y;
+            if(clicked){state.draft=transformDrag_->original;state.corners=transformDrag_->originalCorners;}
+            else if(preview.accepted){state.draft=preview.transform;state.corners=preview.distortion;if(!finish)canvas()->setSnapGuides(preview.snap.x,preview.snap.y);}
         }
         if(!finish)showMovingDistances();
         const bool plainMove=!state.pixels&&!state.corners&&!state.maskOnly&&!state.group&&state.ids.size()==1&&transformDrag_->mode.kind==editing_transform::ModeKind::Move;

@@ -2,6 +2,7 @@
 // Source: ColorPaletteControls.swift and Document/ColorPalette.swift, pinned a19db901.
 #include "ui/MainWindow.h"
 #include "ui/PaletteDialog.h"
+#include "ui/ToolbarControls.h"
 #include <QApplication>
 #include <QAbstractButton>
 #include <QElapsedTimer>
@@ -84,9 +85,10 @@ void layout_overlap(){
     observations["background_dx"]=bg->mapToGlobal(QPoint(0,0)).x()-origin.x();observations["background_dy"]=bg->mapToGlobal(QPoint(0,0)).y()-origin.y();
     require(fg->size()==QSize(24,24)&&bg->size()==QSize(24,24),"source swatches are 24 by 24 view points");
     require(bg->mapToGlobal(QPoint(0,0))-origin==QPoint(12,12),"background swatch offset is 12 by 12");
-    require(swap->size()==QSize(12,12)&&defaults->size()==QSize(12,12),"source utility hit targets are 12 by 12");
-    require(swap->mapToGlobal(QPoint(0,0))-origin==QPoint(27,-3),"swap source relative placement");
-    require(defaults->mapToGlobal(QPoint(0,0))-origin==QPoint(-1,27),"defaults source relative placement");
+    require(swap->size()==QSize(20,20)&&defaults->size()==QSize(20,20),"Reset and Swap have 20 by 20 click areas");
+    const auto below=bg->mapToGlobal(QPoint(0,bg->height())).y();
+    require(defaults->mapToGlobal(QPoint(0,0)).y()>=below&&swap->mapToGlobal(QPoint(0,0)).y()>=below,"Reset and Swap sit beneath the swatches");
+    require(defaults->mapToGlobal(QPoint(0,0))+QPoint(defaults->width(),0)==swap->mapToGlobal(QPoint(0,0)),"Reset is left of Swap on one row");
     auto* hit=rail(f.window)->childAt(rail(f.window)->mapFromGlobal(origin+QPoint(18,18)));
     require(hit==fg||fg->isAncestorOf(hit),"foreground owns overlap hit area");f.immutable();
 }
@@ -110,6 +112,44 @@ void labels_tooltips(){
         auto* value=button(f.window,entry.id);observations[QString(entry.id)+"_label"]=value->accessibleName();observations[QString(entry.id)+"_tooltip"]=value->toolTip();
         require(value->accessibleName()==entry.label,"source accessible palette label");require(value->toolTip()==entry.tip,"source palette tooltip");
     }f.immutable();
+}
+// Reset and Swap answer anywhere in their click areas, by mouse or by the keyboard once focused.
+void utility_controls(){
+    Fixture f;auto* swap=button(f.window,"palette.swap");auto* defaults=button(f.window,"palette.defaults");
+    choose(f.window,false,"B42D3C");choose(f.window,true,"1464D2");
+    // The color picker took activation; focus goes back to the main window for the keyboard checks.
+    f.window.activateWindow();require(QTest::qWaitForWindowActive(&f.window),"window is active");
+    QTest::mouseClick(swap,Qt::LeftButton,Qt::NoModifier,QPoint(1,18));pump();
+    expectColor(f.window,false,"1464D2","mouse-swapped-foreground");expectColor(f.window,true,"B42D3C","mouse-swapped-background");
+    QTest::mouseClick(defaults,Qt::LeftButton,Qt::NoModifier,QPoint(18,1));pump();
+    expectColor(f.window,false,"000000","mouse-reset-foreground");expectColor(f.window,true,"FFFFFF","mouse-reset-background");
+    swap->setFocus();pump();require(swap->hasFocus(),"Swap takes keyboard focus");QTest::keyClick(swap,Qt::Key_Space);pump();
+    expectColor(f.window,false,"FFFFFF","key-swapped-foreground");expectColor(f.window,true,"000000","key-swapped-background");
+    defaults->setFocus();pump();require(defaults->hasFocus(),"Reset takes keyboard focus");QTest::keyClick(defaults,Qt::Key_Space);pump();
+    expectColor(f.window,false,"000000","key-reset-foreground");expectColor(f.window,true,"FFFFFF","key-reset-background");
+    auto* bg=button(f.window,"palette.background");bg->setFocus();pump();
+    QTest::keyClick(bg,Qt::Key_Tab);pump();require(defaults->hasFocus(),"Tab goes from Background to Reset");
+    QTest::keyClick(defaults,Qt::Key_Tab);pump();require(swap->hasFocus(),"Tab goes from Reset to Swap");f.immutable();
+}
+// Every swatch is a rounded square with a thin light outline, accent blue while focused; the background is cut back around the foreground.
+void swatch_outline(){
+    Fixture f;f.window.activateWindow();require(QTest::qWaitForWindowActive(&f.window),"window is active");
+    auto* fg=button(f.window,"palette.foreground");auto* bg=button(f.window,"palette.background");
+    auto image=[](QWidget* widget){return widget->grab().toImage().convertToFormat(QImage::Format_RGBA8888);};
+    const auto plain=image(fg);const QColor edge=plain.pixelColor(12,0),center=plain.pixelColor(12,12);
+    observations["black_edge"]=edge.name();observations["black_center"]=center.name();
+    require(center.lightness()<10&&edge.lightness()>center.lightness()+30,"a black swatch has a visible light outline");
+    const auto back=image(bg);const QColor gap=back.pixelColor(13,4),exposed=back.pixelColor(20,20);
+    observations["background_gap"]=gap.name();observations["background_exposed"]=exposed.name();
+    require(exposed.lightness()>240&&gap.lightness()<200,"the background swatch leaves a gap around the foreground");
+    fg->setFocus();pump();require(fg->hasFocus(),"foreground takes focus");
+    const QColor focused=image(fg).pixelColor(12,0);observations["focused_edge"]=focused.name();
+    require(focused.blue()>focused.red()+60&&focused.blue()>focused.green(),"a focused swatch has an accent outline");
+    ui::ColorWell well;well.setColor(Qt::black);well.resize(well.sizeHint());
+    require(well.sizeHint().width()==well.sizeHint().height(),"a color well is square");
+    const auto wellImage=image(&well);const QColor wellEdge=wellImage.pixelColor(wellImage.width()/2,0),wellCenter=wellImage.pixelColor(wellImage.rect().center());
+    observations["well_edge"]=wellEdge.name();observations["well_center"]=wellCenter.name();
+    require(wellCenter.lightness()<10&&std::abs(wellEdge.lightness()-edge.lightness())<=2,"a color well has the palette swatch outline");f.immutable();
 }
 void colors(){Fixture f;expectColor(f.window,false,"000000","default-foreground");expectColor(f.window,true,"FFFFFF","default-background");choose(f.window,false,"B42D3C");choose(f.window,true,"1464D2");expectColor(f.window,false,"B42D3C","custom-foreground");expectColor(f.window,true,"1464D2","custom-background");f.immutable();}
 void picker_apply_cancel(){
@@ -166,7 +206,7 @@ void eyedropper_refresh(){
 }
 int main(int argc,char** argv){
     QApplication app(argc,argv);
-    const std::map<std::string,void(*)()> cases{{"layout_overlap",layout_overlap},{"rounded_hit_region",rounded_hit_region},{"labels_tooltips",labels_tooltips},{"colors",colors},{"picker_apply_cancel",picker_apply_cancel},{"swap_reset",swap_reset},{"mask_palette",mask_palette},{"mask_chooser_nonmodal",mask_chooser_nonmodal},{"mask_target_closes_picker",mask_target_closes_picker},{"stroke_disabled",stroke_disabled},{"project_restore",project_restore},{"eyedropper_refresh",eyedropper_refresh}};
+    const std::map<std::string,void(*)()> cases{{"layout_overlap",layout_overlap},{"rounded_hit_region",rounded_hit_region},{"labels_tooltips",labels_tooltips},{"utility_controls",utility_controls},{"swatch_outline",swatch_outline},{"colors",colors},{"picker_apply_cancel",picker_apply_cancel},{"swap_reset",swap_reset},{"mask_palette",mask_palette},{"mask_chooser_nonmodal",mask_chooser_nonmodal},{"mask_target_closes_picker",mask_target_closes_picker},{"stroke_disabled",stroke_disabled},{"project_restore",project_restore},{"eyedropper_refresh",eyedropper_refresh}};
     if(argc!=3||!cases.contains(argv[1])){std::cerr<<"usage: palette_swatch_tests <case> <fresh-output-directory>\n";return 2;}
     output=std::filesystem::path(argv[2]);if(std::filesystem::exists(output)){std::cerr<<"output directory already exists\n";return 2;}std::filesystem::create_directories(output);
     bool passed=false;std::string error;

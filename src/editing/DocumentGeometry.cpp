@@ -84,7 +84,7 @@ Document flipCanvas(const Document& doc,bool horizontal){
             auto source=doc.selection->coverage;auto b=source->nonzeroBounds();if(horizontal)b.x=source->width-b.x-b.width;else b.y=source->height-b.y-b.height;
             std::shared_ptr<const SelectionOutline> outline;if(auto path=source->source->vectorOutline())outline=std::make_shared<SelectionOutline>(path->mirrored(horizontal,axis));
             result.selection=Selection{GrayRaster::sampled(source->width,source->height,b,[source,horizontal](int x,int y){return source->pixel(horizontal?source->width-1-x:x,horizontal?y:source->height-1-y);},source->retainedBytes(),std::move(outline))};
-        }else{const auto& source=*doc.selection->coverage;auto gray=std::make_shared<GrayRaster>(source);for(int y=0;y<source.height;++y)for(int x=0;x<source.width;++x)gray->pixels[size_t(y)*source.width+x]=source.pixel(horizontal?source.width-1-x:x,horizontal?y:source.height-1-y);result.selection=Selection{gray};}
+        }else{const auto& source=*doc.selection->coverage;auto gray=std::make_shared<GrayRaster>(source);for(int y=0;y<source.height;++y)for(int x=0;x<source.width;++x)gray->pixels[size_t(y)*source.width+x]=source.pixel(horizontal?source.width-1-x:x,horizontal?y:source.height-1-y);result.selection=Selection{gray,nullptr,doc.selection->feather};}
     }
     validateDocument(result);return result;
 }
@@ -122,7 +122,7 @@ Document rotateCanvas(const Document& doc,bool clockwise){
             for(int y=0;y<gray->height;++y)for(int x=0;x<gray->width;++x){auto [sx,sy]=sourcePixel(x,y,width,height,clockwise);gray->pixels[size_t(y)*gray->width+x]=coverage.pixel(sx,sy);}
             next.coverage=gray;
         }
-        next.outline=outline;result.selection=std::move(next);
+        next.outline=outline;next.feather=doc.selection->feather;result.selection=std::move(next);
     }
     validateDocument(result);return result;
 }

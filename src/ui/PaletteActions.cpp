@@ -101,11 +101,15 @@ void MainWindow::refreshStatusInfo(){
         }else if(selectionOwner_==p)drag=editing::marqueeDragOutSize(selectionGesture_.draft());
         else if(transformDrag_&&transformPointer_&&transformSession_&&transformOwner_==p&&transformDrag_->mode.kind==editing_transform::ModeKind::Resize)
             drag=editing::resizeDragOutSize(transformSession_->draft.width,transformSession_->draft.height,*transformPointer_);
+        else if(textHandle_>=0&&textResizeDragSize_)drag=textResizeDragSize_;
         canvas()->setDragSize(std::move(drag));
     }
     if(auto* selection=text("statusSelection")){
         std::optional<editing::SelectionStatusSize> size;
+        const bool drafting=document&&selectionOwner_==p&&selectionGesture_.draft().has_value();
         if(document&&selectionOwner_==p)size=editing::marqueeDraftSize(selectionGesture_.draft());
+        // Source selectionFeather: the marching ants look the same at any feather, so the committed selection's shows here.
+        std::optional<int> feather;
         if(document&&!size&&p->document->selection){
             const auto& current=*p->document->selection;auto& cache=selectionSizeCache_;
             const int width=p->document->width,height=p->document->height;
@@ -113,9 +117,10 @@ void MainWindow::refreshStatusInfo(){
             if(!same(cache.coverage,current.coverage)||!same(cache.outline,current.outline)||cache.width!=width||cache.height!=height)
                 cache={current.coverage,current.outline,width,height,editing::committedSelectionSize(current,width,height)};
             size=cache.size;
+            if(size)feather=editing::selectionStatusFeather(current,drafting);
         }
         selection->setVisible(size.has_value()||!shapeSize.isEmpty());
-        selection->setText(!shapeSize.isEmpty()?shapeSize:size?QString::fromUtf8("Selection %1 × %2 px").arg(size->width).arg(size->height):QString());
+        selection->setText(!shapeSize.isEmpty()?shapeSize:size?QString::fromUtf8("Selection %1 × %2 px").arg(size->width).arg(size->height)+(feather?QString::fromUtf8(" · Feather %1 px").arg(*feather):QString()):QString());
     }
     profile->setText(document?"sRGB · Transparent":"Ready when you are");
     const auto message=statusBar()->currentMessage();
