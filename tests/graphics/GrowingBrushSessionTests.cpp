@@ -145,6 +145,77 @@ void viewport_transformed(){for(double rotation:{0.,37.,90.}){auto l=layer(40,20
 void viewport_mask(){for(bool folder:{false,true}){auto l=layer(700,300,{0,255,0,255});l.mask=Mask{std::make_shared<GrayRaster>(GrayRaster{400,100,std::vector<uint8_t>(40000,255)})};l.mask->placement=Transform{100,100,400,100};Layer child;if(folder){l.raster.reset();l.group=true;l.transform=*l.mask->placement;l.mask->placement.reset();child=layer(700,300,{0,255,0,255});child.parentId=l.id;}auto s=settings();s.radius=60;s.color={0,0,0};GrowingBrushSession stroke(l,s,700,300,{},{},true);stroke.begin({120,150});auto snapshot=stroke.commit();auto full=snapshot->materializeLayer(),view=snapshot->previewLayer(50,110,130,80,20000);REQUIRE(view.raster==l.raster&&view.mask->raster->pixels.size()<=20000&&!full.mask->previewExterior);if(!folder){REQUIRE(view.mask->previewExterior==255&&cachedMaskBackground(view.mask->raster)==0&&cachedMaskBackground(full.mask->raster)==255);}Document a;a.width=700;a.height=300;a.layers={full};if(folder)a.layers.push_back(child);auto b=a;b.layers[0]=view;auto first=StackRenderer().render(a,50,110,130,80),second=StackRenderer().render(b,50,110,130,80);for(int y=0;y<80;++y)for(int x=0;x<130;++x)REQUIRE(first->pixel(x,y)==second->pixel(x,y));auto away=snapshot->previewLayer(0,0,10,10,16);b.layers[0]=away;auto far=StackRenderer().render(b,0,0,10,10);REQUIRE(far->pixel(0,0).a==(folder?0:255));}}
 void region_row_copies(){auto l=layer(521,317);std::vector<uint8_t> bytes(size_t(521)*317*4);for(int y=0;y<317;++y)for(int x=0;x<521;++x){auto i=(size_t(y)*521+x)*4;bytes[i]=uint8_t(x%256);bytes[i+1]=uint8_t(y%256);bytes[i+2]=uint8_t((x+y)%256);bytes[i+3]=255;}l.raster=Raster::fromRgba(521,317,bytes.data(),521*4);l.transform={27,39,521,317};GrowingBrushSession stroke(l,settings(),600,400);stroke.begin({20,200});auto snapshot=stroke.commit();auto region=snapshot->sample(-11,-5,545,329);for(int y=0;y<329;++y)for(int x=0;x<545;++x)REQUIRE(region->pixel(x,y)==snapshot->pixel(x-11,y-5));auto full=snapshot->materializeLayer();auto bounds=snapshot->sourceBounds();for(int y=0;y<bounds.height;++y)for(int x=0;x<bounds.width;++x)REQUIRE(full.raster->pixel(x,y)==snapshot->pixel(bounds.x+x,bounds.y+y));}
 void small_source_growth(){std::cout<<std::unitbuf;for(bool warp:{false,true}){std::cout<<"STAGE backend "<<warp<<'\n';std::shared_ptr<D3D11BrushCoverage> gpu;if(warp)gpu=std::make_shared<D3D11BrushCoverage>(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"shaders"/"BrushCoverage.hlsl",true);auto l=layer(32,32,{180,80,20,255});l.transform={40,30,32,32};Document d;d.width=128;d.height=96;d.layers={l};std::cout<<"STAGE before render\n";auto before=StackRenderer().render(d,0,0,128,96);GrowingBrushSession stroke(l,{},128,96,gpu);std::cout<<"STAGE begin\n";stroke.begin({20,45});std::cout<<"STAGE first viewport\n";auto view=stroke.preview()->previewLayer(0,0,128,96);std::cout<<"STAGE append\n";stroke.append({22,45});std::cout<<"STAGE second viewport\n";view=stroke.preview()->previewLayer(0,0,128,96);std::cout<<"STAGE commit\n";d.layers[0]=stroke.commit()->materializeLayer();std::cout<<"STAGE after render\n";auto after=StackRenderer().render(d,0,0,128,96);REQUIRE(d.layers[0].transform.x<40&&d.layers[0].raster->width>32&&after->pixel(60,45)==before->pixel(60,45)&&after->pixel(20,45).a>0);}}
+struct StrokeRun{Layer layer;BrushSourceRect bounds;bool reduced;std::shared_ptr<const GrowingBrushSnapshot> snapshot;};
+StrokeRun displayStroke(double rotation,int source,bool selected,bool pressure,std::shared_ptr<D3D11BrushCoverage> gpu,bool softBrush=true){
+    auto l=layer(source,source,{200,40,10,255});l.transform={150,150,100,100,rotation};
+    auto s=settings();if(softBrush){s.hardness=.3;s.opacity=.7;}s.pressureSize=s.pressureOpacity=pressure;
+    std::shared_ptr<GrayRaster> selection;
+    if(selected){selection=std::make_shared<GrayRaster>(GrayRaster{1000,1000,std::vector<uint8_t>(1000000,0)});for(int y=0;y<1000;++y)for(int x=0;x<500;++x)selection->pixels[size_t(y)*1000+x]=255;}
+    GrowingBrushSession stroke(l,s,1000,1000,gpu,selection,false,700000);
+    double p=pressure?.4:1;stroke.begin({200,200},p);
+    for(Point q:{Point{300,260},{420,330},{610,300},{900,420}}){p=pressure?.4+.15*(q.x/900):1;stroke.append(q,p);}
+    auto done=stroke.commit();
+    return {done->materializeLayer(),done->sourceBounds(),stroke.reducedToDisplayResolution(),done};
+}
+void compareDisplay(const StrokeRun& reduced,const StrokeRun& reference,int tolerance){
+    REQUIRE(reduced.reduced&&!reference.reduced);
+    REQUIRE(reduced.bounds==reference.bounds&&reduced.layer.transform==reference.layer.transform);
+    REQUIRE(reduced.layer.raster->width==reference.layer.raster->width&&reduced.layer.raster->height==reference.layer.raster->height);
+    int differing=0,painted=0;
+    for(int y=0;y<reduced.layer.raster->height;++y)for(int x=0;x<reduced.layer.raster->width;++x){auto a=reduced.layer.raster->pixel(x,y),b=reference.layer.raster->pixel(x,y);
+        if(std::abs(int(a.r)-b.r)>tolerance||std::abs(int(a.g)-b.g)>tolerance||std::abs(int(a.b)-b.b)>tolerance||std::abs(int(a.a)-b.a)>tolerance)++differing;if(a.b>40)++painted;}
+    REQUIRE(differing==0&&painted>100);
+}
+// A 4000 px raster shown at 1000 units on a 12000 unit canvas: a stroke far outside it needs a 24000x4000 source grid.
+void display_resolution_growth(){
+    const double shown=1000;auto l=layer(4000,4000,{255,0,0,255});l.transform={5000,5000,shown,shown};
+    Document d;d.id=newId();d.width=d.height=12000;d.layers={l};std::optional<Document> current=d;History history;
+    GrowingBrushSession stroke(l,settings(),12000,12000,{},{},false,40000000);
+    stroke.begin({5500,5500});stroke.append({8000,5500});stroke.append({11500,5500});
+    REQUIRE(stroke.reducedToDisplayResolution());
+    history.begin("Brush",current,l.id);current->layers[0]=stroke.commit()->materializeLayer();history.end(current,l.id);
+    const auto& done=current->layers[0];
+    REQUIRE(done.raster&&done.raster->width<=7000&&done.raster->height==1000);
+    REQUIRE(std::abs(done.transform.width/done.raster->width-1)<1e-9&&std::abs(done.transform.height/done.raster->height-1)<1e-9);
+    auto at=[&](double x,double y){auto u=done.transform.toUnit({x,y});return done.raster->pixel(int(std::floor(u.x*done.raster->width)),int(std::floor(u.y*done.raster->height)));};
+    REQUIRE(at(11500,5500).b==255&&at(11500,5500).a==255&&at(8000,5500).b==255);
+    REQUIRE(at(5100,5900)==Pixel{255,0,0,255}&&at(11500,5800)==Pixel{});
+    REQUIRE(done.transform.x==5000&&done.transform.y==5000);
+    REQUIRE(history.undoCount()==1);current=history.undo()->document;REQUIRE(current==d);current=history.redo()->document;REQUIRE(current->layers[0].raster->width==done.raster->width);
+}
+void display_resolution_parity(){
+    for(double rotation:{0.,37.})for(bool selected:{false,true})for(bool pressure:{false,true})
+        compareDisplay(displayStroke(rotation,400,selected,pressure,{}),displayStroke(rotation,100,selected,pressure,{}),0);
+}
+void display_resolution_gpu(){
+    auto gpu=std::make_shared<D3D11BrushCoverage>(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"shaders"/"BrushCoverage.hlsl",true);
+    auto cpu=displayStroke(0,400,false,false,{});auto warp=displayStroke(0,400,false,false,gpu);
+    REQUIRE(cpu.reduced&&warp.reduced&&cpu.bounds==warp.bounds&&cpu.layer.transform==warp.layer.transform);
+    for(int y=0;y<cpu.layer.raster->height;++y)for(int x=0;x<cpu.layer.raster->width;++x){auto a=cpu.layer.raster->pixel(x,y),b=warp.layer.raster->pixel(x,y);REQUIRE(std::abs(int(a.b)-b.b)<=1&&std::abs(int(a.a)-b.a)<=1);}
+}
+void display_resolution_cancel(){
+    auto l=layer(400,400,{200,40,10,255});l.transform={150,150,100,100};
+    GrowingBrushSession stroke(l,settings(),1000,1000,{},{},false,700000);
+    stroke.begin({200,200});stroke.append({900,420});REQUIRE(stroke.reducedToDisplayResolution()&&stroke.preview()->changed());
+    REQUIRE(stroke.cancel()->materializeLayer()==l);
+}
+void display_resolution_limits(){
+    // Same stroke without a reduced display size: the budget still rejects it.
+    auto full=layer(400,400,{200,40,10,255});full.transform={150,150,400,400};
+    GrowingBrushSession stroke(full,settings(),3000,3000,{},{},false,700000);stroke.begin({200,200});
+    bool rejected=false;try{stroke.append({2900,300});}catch(const std::exception&){rejected=true;}
+    REQUIRE(rejected&&!stroke.reducedToDisplayResolution());
+    // The rebuild happens once; a stroke that still exceeds the budget on the reduced grid is rejected.
+    auto shown=layer(400,400,{200,40,10,255});shown.transform={150,150,100,100};
+    GrowingBrushSession tiny(shown,settings(),1000,1000,{},{},false,170000);tiny.begin({200,200});
+    rejected=false;try{tiny.append({900,420});}catch(const std::exception&){rejected=true;}
+    REQUIRE(rejected&&tiny.reducedToDisplayResolution());
+    // A mask target never grows its source grid, so it is never rebuilt.
+    auto masked=layer(400,400);masked.transform={150,150,100,100};masked.mask=Mask{std::make_shared<GrayRaster>(GrayRaster{400,400,std::vector<uint8_t>(160000,255)})};masked.mask->placement=Transform{150,150,100,100};
+    GrowingBrushSession mask(masked,settings(),1000,1000,{},{},true,700000);mask.begin({200,200});
+    mask.append({900,420});
+    REQUIRE(!mask.reducedToDisplayResolution());
+}
 void benchmark(){using Clock=std::chrono::steady_clock;bool failed=false;for(bool large:{false,true}){std::vector<double> sparse,bridge;uint64_t retiled=0,reused=0;for(int pass=0;pass<2;++pass){Layer l;if(large){l=layer(4000,4000,{64,64,64,128});l.transform.x=500;l.transform.y=500;}else{l.id=newId();l.transform={0,0,30000,30000};}auto s=settings();s.radius=large?10:5;s.hardness=large?.4:1;GrowingBrushSession stroke(l,s,large?5000:30000,large?5000:30000);Layer preview;for(int event=0;event<24;++event){Point point=large?Point{490-double(event%3),1000+event*2.}:Point{15000+event*2.,15000};auto start=Clock::now();if(event==0)stroke.begin(point);else stroke.append(point);auto snapshot=stroke.preview();auto middle=Clock::now();preview=snapshot->materializeLayer();auto finish=Clock::now();sparse.push_back(std::chrono::duration<double,std::milli>(middle-start).count());bridge.push_back(std::chrono::duration<double,std::milli>(finish-start).count());}auto m=stroke.metrics();retiled+=m.materializedTiles;reused+=m.reusedTiles;}std::sort(sparse.begin(),sparse.end());std::sort(bridge.begin(),bridge.end());size_t p95=size_t(std::ceil(.95*sparse.size()))-1;bool sparsePass=sparse[p95]<=16.7,bridgePass=bridge[p95]<=16.7;failed|=!sparsePass||!bridgePass;std::cout<<"{\"workload\":\""<<(large?"4000_unaligned_expansion":"30000_blank_tiny")<<"\",\"backend\":\"CPU\",\"events\":48,\"gate_ms\":16.7,\"sparse_p50_ms\":"<<sparse[24]<<",\"sparse_p95_ms\":"<<sparse[p95]<<",\"bridge_p50_ms\":"<<bridge[24]<<",\"bridge_p95_ms\":"<<bridge[p95]<<",\"sparse_pass\":"<<(sparsePass?"true":"false")<<",\"bridge_pass\":"<<(bridgePass?"true":"false")<<",\"materialized_tiles\":"<<retiled<<",\"reused_tiles\":"<<reused<<"}"<<std::endl;}if(failed)throw std::runtime_error("Fixed growing brush performance gate failed; retained as failure");}
 void benchmarkViewport(std::shared_ptr<D3D11BrushCoverage> gpu,const char* backend){
     using Clock=std::chrono::steady_clock;bool failed=false;
@@ -175,4 +246,4 @@ void benchmarkViewport(std::shared_ptr<D3D11BrushCoverage> gpu,const char* backe
 }
 void viewport_benchmark_cpu(){benchmarkViewport({},"CPU");}
 void viewport_benchmark_warp(){auto shader=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"shaders"/"BrushCoverage.hlsl";auto gpu=std::make_shared<D3D11BrushCoverage>(shader,true);std::cout<<"BACKEND "<<gpu->adapterName()<<'\n';benchmarkViewport(gpu,"WARP");}
-int main(int argc,char** argv){std::map<std::string,void(*)()> tests{{"deep_brush",deep_brush},{"pen_pressure",pen_pressure},{"unchanged_grid",unchanged_grid},{"blank_30000",blank_30000},{"growth_padding_masks",growth_padding_masks},{"transformed_growth",transformed_growth},{"selection_cancel_mask",selection_cancel_mask},{"atomic_budget",atomic_budget},{"immutable_history",immutable_history},{"gif_transparent_no_ghost",gif_transparent_no_ghost},{"gif_growth_preserves_frames",gif_growth_preserves_frames},{"empty_erase_noop",empty_erase_noop},{"gpu_equivalence",gpu_equivalence},{"invalid_sample",invalid_sample},{"viewport_image",viewport_image},{"viewport_transformed",viewport_transformed},{"viewport_mask",viewport_mask},{"region_row_copies",region_row_copies},{"small_source_growth",small_source_growth},{"benchmark",benchmark},{"viewport_benchmark_cpu",viewport_benchmark_cpu},{"viewport_benchmark_warp",viewport_benchmark_warp}};try{if(argc!=2||!tests.contains(argv[1]))throw std::runtime_error("Specify growing brush check");tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
+int main(int argc,char** argv){std::map<std::string,void(*)()> tests{{"deep_brush",deep_brush},{"pen_pressure",pen_pressure},{"unchanged_grid",unchanged_grid},{"blank_30000",blank_30000},{"growth_padding_masks",growth_padding_masks},{"transformed_growth",transformed_growth},{"selection_cancel_mask",selection_cancel_mask},{"atomic_budget",atomic_budget},{"immutable_history",immutable_history},{"gif_transparent_no_ghost",gif_transparent_no_ghost},{"gif_growth_preserves_frames",gif_growth_preserves_frames},{"empty_erase_noop",empty_erase_noop},{"gpu_equivalence",gpu_equivalence},{"invalid_sample",invalid_sample},{"viewport_image",viewport_image},{"viewport_transformed",viewport_transformed},{"viewport_mask",viewport_mask},{"region_row_copies",region_row_copies},{"small_source_growth",small_source_growth},{"display_resolution_growth",display_resolution_growth},{"display_resolution_parity",display_resolution_parity},{"display_resolution_gpu",display_resolution_gpu},{"display_resolution_cancel",display_resolution_cancel},{"display_resolution_limits",display_resolution_limits},{"benchmark",benchmark},{"viewport_benchmark_cpu",viewport_benchmark_cpu},{"viewport_benchmark_warp",viewport_benchmark_warp}};try{if(argc!=2||!tests.contains(argv[1]))throw std::runtime_error("Specify growing brush check");tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
