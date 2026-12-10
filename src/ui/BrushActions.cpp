@@ -238,7 +238,8 @@ bool MainWindow::updateBrush(Point point,bool finish,double pressure){
         // that whole layer for Undo. Allow it above the normal budget, as for a depth conversion, so trimming
         // keeps this step and the ones after it.
         std::size_t replacedBytes=0;
-        if(stroke_->reducedToDisplayResolution()){
+        const bool reduced=stroke_->reducedToDisplayResolution();
+        if(reduced){
             const auto replaced=std::find_if(project->document->layers.begin(),project->document->layers.end(),[&](const Layer& l){return l.id==project->brushLayerId;});
             if(replaced!=project->document->layers.end()&&replaced->raster)replacedBytes=replaced->raster->tiles.size()*sizeof(Raster::Tile);
         }
@@ -255,6 +256,7 @@ bool MainWindow::updateBrush(Point point,bool finish,double pressure){
             opacityOwner_=project;
         }
         refresh();
+        if(reduced)statusBar()->showMessage("Stroke painted beyond the layer: the layer now uses the resolution it is displayed at. Undo restores the original.",8000);
     }catch(const std::exception&e){pointerCancel();statusBar()->showMessage(e.what());}
     return true;
 }

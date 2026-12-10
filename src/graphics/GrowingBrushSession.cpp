@@ -246,10 +246,7 @@ struct GrowingBrushSession::Impl {
     std::optional<BrushSourceRect> allocated;
     GrowingBrushMetrics metrics;
     uint64_t limit{};
-    bool begun{},finished{},emptySelection{},reduced{},targetMask{};
-    int canvasWidth{},canvasHeight{};
-    uint64_t animationBudget{};
-    Layer sourceLayer;
+    bool begun{},finished{},emptySelection{},reduced{};
     std::vector<std::pair<Point,double>> log; // every accepted input, replayed on a display-resolution grid
     std::string error;
     GrowingTileCompositor compositor;
@@ -267,7 +264,6 @@ struct GrowingBrushSession::Impl {
         if(!mask){double l=0,t=0,r=w,b=h;for(auto p:std::array<Point,4>{{{0,0},{double(cw),0},{0,double(ch)},{double(cw),double(ch)}}}){auto u=initial->base.toUnit(p);l=std::min(l,std::floor(u.x*w));t=std::min(t,std::floor(u.y*h));r=std::max(r,std::ceil(u.x*w));b=std::max(b,std::ceil(u.y*h));}if(r-l>1e9||b-t>1e9||std::abs(l)>1e9||std::abs(t)>1e9)throw std::runtime_error("Growing brush virtual extent exceeds source limit");extent={int(l),int(t),int(r-l),int(b-t)};}
         initial->extent=extent;initial->phaseX=extent.x-floorDiv(extent.x,256)*256;initial->phaseY=extent.y-floorDiv(extent.y,256)*256;initial->crop={0,0,w,h};
         if(selection){if(selection->width!=cw||selection->height!=ch||!selection->validStorage())throw std::invalid_argument("Brush selection must use document coordinates");emptySelection=!selection->hasCoverage();}
-        canvasWidth=cw;canvasHeight=ch;targetMask=mask;animationBudget=animationPixelBudget;sourceLayer=initial->original;
         state=std::move(initial);published=std::shared_ptr<const GrowingBrushSnapshot>(new GrowingBrushSnapshot(state));originalSnapshot=published;
     }
     // Accepts one input sample and renders it. Throws BudgetError before any state changes.
@@ -291,7 +287,8 @@ struct GrowingBrushSession::Impl {
     // untouched layer on a grid sized to its displayed size and replay every accepted input.
     // The live state is replaced only after the whole replay succeeded.
     bool reduceToDisplay(std::optional<std::pair<Point,double>> extra){
-        if(reduced||targetMask||compositor||sourceLayer.group||sourceLayer.animation||sourceLayer.deep||!sourceLayer.raster)return false;
+        const auto& origin=*originalSnapshot->impl_;const auto& sourceLayer=origin.original;
+        if(reduced||origin.mask||compositor||sourceLayer.group||sourceLayer.animation||sourceLayer.deep||!sourceLayer.raster)return false;
         const double fx=std::min(1.,std::hypot(mapping.a,mapping.b)),fy=std::min(1.,std::hypot(mapping.c,mapping.d));
         if(std::max(fx,fy)>.75)return false;
         const auto& source=*sourceLayer.raster;
@@ -310,7 +307,7 @@ struct GrowingBrushSession::Impl {
             raster->tiles[index]=std::move(tile);
         }
         auto layer=sourceLayer;layer.raster=std::move(raster);
-        Impl fresh(std::move(layer),settings,canvasWidth,canvasHeight,accelerator,selection,false,limit,compositor,animationBudget);
+        Impl fresh(std::move(layer),settings,mapping.canvasWidth,mapping.canvasHeight,accelerator,selection,false,limit,compositor,origin.animationPixelBudget);
         for(const auto& [point,pressure]:log)fresh.accept(point,pressure);
         if(extra)fresh.accept(extra->first,extra->second);
         state=std::move(fresh.state);published=std::move(fresh.published);mapping=fresh.mapping;accelerator=std::move(fresh.accelerator);
@@ -424,7 +421,6 @@ void GrowingBrushSession::flushCoverage() {
     catch(const BudgetError&){
         if(!stroke.reduceToDisplay(std::nullopt))throw;
         const auto n=stroke.samples.size();
-        if(n<2){stroke.samples={last};return;}
         stroke.render(brushContinuousCurve(stroke.samples[n-2],stroke.samples.back(),stroke.samples[n>=3?n-3:0].point,stroke.samples.back().point,stroke.settings),{});
     }
     stroke.samples={last};

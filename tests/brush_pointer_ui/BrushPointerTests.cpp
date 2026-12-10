@@ -1,3 +1,4 @@
+#include <QStatusBar>
 #include "ui/MainWindow.h"
 #include <QApplication>
 #include <QCheckBox>
@@ -224,6 +225,7 @@ int main(int argc,char** argv){QApplication app(argc,argv);QTemporaryDir prefere
         auto& canvas=*project.canvas;
         for(double x:{300.5,550.5}){canvas.pointerDown({110.5,110.5},{});canvas.pointerMove({x,110.5},{});canvas.pointerUp({x,110.5},{});}
         require(project.history.undoCount()==2,"Both far strokes should stay undoable");
+        require(window.statusBar()->currentMessage().contains("resolution"),"A reduced stroke should say the layer changed resolution");
         historyCommand(window,"edit.undo");historyCommand(window,"edit.undo");
         require(*project.document==original,"Two undos did not restore the original layer");
     });
