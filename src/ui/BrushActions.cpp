@@ -234,8 +234,17 @@ bool MainWindow::updateBrush(Point point,bool finish,double pressure){
         finishShapeStyleEdit();
         auto* project=pointerOwner_?pointerOwner_:current();
         if(!project||!project->document)throw std::runtime_error("Brush stroke has no document");
+        // A stroke rebuilt at display resolution shares no pixels with the layer it replaces, so history holds
+        // that whole layer for Undo. Allow it above the normal budget, as for a depth conversion, so trimming
+        // keeps this step and the ones after it.
+        std::size_t replacedBytes=0;
+        if(stroke_->reducedToDisplayResolution()){
+            const auto replaced=std::find_if(project->document->layers.begin(),project->document->layers.end(),[&](const Layer& l){return l.id==project->brushLayerId;});
+            if(replaced!=project->document->layers.end()&&replaced->raster)replacedBytes=replaced->raster->tiles.size()*sizeof(Raster::Tile);
+        }
         project->history.begin(tool_==Tool::Eraser?"Erase":"Brush",project->document,project->active);
         brushHistoryOpen_=true;
+        if(replacedBytes)project->history.byteLimit=std::max(project->history.byteLimit,History::defaultByteLimit+replacedBytes);
         publishBrush(std::move(snapshot),true);
         stroke_.reset();
         project->history.end(project->document,project->active);

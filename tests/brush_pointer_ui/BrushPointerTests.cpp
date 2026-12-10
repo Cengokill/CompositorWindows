@@ -210,5 +210,22 @@ int main(int argc,char** argv){QApplication app(argc,argv);QTemporaryDir prefere
         opacity->setSliderDown(false);
         require(project.history.undoCount()==1&&project.history.undoName()=="Layer Opacity","Released opacity edit was lost");
     });
+    test("reduced_stroke_keeps_both_undo_steps_under_history_budget",[]{
+        // Another layer leaves 200 000 pixels of brush budget, so a stroke far from the 400 px layer (shown at 100 units) is rebuilt at display resolution.
+        Document d;d.id=newId();d.width=d.height=600;
+        Layer big;big.id=newId();big.transform={0,0,600,600};big.raster=Raster::filled(9990,9990,{0,0,0,0});
+        Layer shown;shown.id=newId();shown.transform={100,100,100,100};
+        auto raster=std::make_shared<Raster>(*Raster::filled(400,400));
+        for(auto& tile:raster->tiles){auto fresh=std::make_shared<Raster::Tile>();for(auto& pixel:fresh->pixels)pixel={0,0,255,255};tile=std::move(fresh);}
+        shown.raster=raster;d.layers={big,shown};
+        MainWindow window(true);auto& project=window.addProject(d);key(window,Qt::Key_B);brushTip(window)[0]->setValue(8);
+        project.active=shown.id;
+        const auto original=*project.document;project.history.byteLimit=1000000; // below the 1 MiB layer the first stroke replaces
+        auto& canvas=*project.canvas;
+        for(double x:{300.5,550.5}){canvas.pointerDown({110.5,110.5},{});canvas.pointerMove({x,110.5},{});canvas.pointerUp({x,110.5},{});}
+        require(project.history.undoCount()==2,"Both far strokes should stay undoable");
+        historyCommand(window,"edit.undo");historyCommand(window,"edit.undo");
+        require(*project.document==original,"Two undos did not restore the original layer");
+    });
     std::cout<<"{\"suite\":\"brush_pointer_ui\",\"passed\":"<<passed<<",\"failed\":"<<failed<<",\"mac_differential\":false,\"visual_acceptance\":false}\n";return failed?1:0;
 }
