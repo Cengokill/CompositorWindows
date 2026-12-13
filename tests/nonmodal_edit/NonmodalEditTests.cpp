@@ -495,6 +495,7 @@ void colorPickerTheme(bool macTitleBar){
     }
     {
         PaletteDialog dialog({100/255.,120/255.,140/255.},"Color Picker (Foreground Color)");dialog.show();QApplication::processEvents();themed(dialog);capture(dialog,"compositor-picker");
+        require(dialog.minimumSize()==dialog.maximumSize()&&dialog.size()==dialog.minimumSize(),"Compositor picker cannot be resized");
         for(const auto* text:{"Red","Green","Blue"}){auto* label=named(dialog,text);auto* spin=value(label);const int start=spin->value();drag(label,10);require(spin->value()==start+10,"Compositor picker drag right raises the value");drag(label,-10);require(spin->value()==start,"Compositor picker drag left lowers the value");}
         auto* label=named(dialog,"Red");drag(label,4000);require(value(label)->value()==255&&dialog.color().hex()=="FF788C","hex and color follow the drag");
         drag(label,-30,true);require(dialog.isVisible()&&value(label)->value()==255,"Escape keeps the Compositor picker open");

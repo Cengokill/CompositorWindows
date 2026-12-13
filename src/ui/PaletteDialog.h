@@ -12,5 +12,7 @@ public:
     effects_tools::PaletteColor color()const;
     void sample(effects_tools::PaletteColor);
     std::function<void(effects_tools::PaletteColor)> onPreview;
+protected:
+    void showEvent(QShowEvent*)override;
 };
 }

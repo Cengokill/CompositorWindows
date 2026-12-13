@@ -23,6 +23,8 @@ int main(int argc,char**argv){QApplication app(argc,argv);try{
   QObject::connect(&picker,&QDialog::finished,[&]{closed=true;});picker.show();QApplication::processEvents();
   auto*current=picker.findChild<QPushButton*>("paletteCurrent");auto*fresh=picker.findChild<QWidget*>("paletteNew");require(current&&fresh,"New and Current swatches present");
   require(fresh->geometry().bottom()<current->geometry().top(),"New swatch sits above Current");
+  require(fresh->geometry().top()==picker.findChild<QWidget*>("paletteField")->geometry().top(),"New swatch starts at the top of the color field");
+  for(const auto&[text,swatch]:{std::pair<const char*,QWidget*>{"New",fresh},{"Current",current}}){bool beside=false;for(auto*label:picker.findChildren<QLabel*>())beside|=label->text()==text&&label->geometry().left()>swatch->geometry().right()&&std::abs(label->geometry().center().y()-swatch->geometry().center().y())<=1;require(beside,"Swatch name sits beside its swatch");}
   const auto original=picker.color();picker.sample({1,0,0});require(picker.color()!=original,"sampling changed the color");
   picker.findChild<QLineEdit*>("paletteHex")->setFocus();previews=0;QTest::mouseClick(current,Qt::LeftButton);
   require(picker.color()==original,"Current click restores the original color");require(!closed&&picker.isVisible(),"Current click keeps the picker open");
