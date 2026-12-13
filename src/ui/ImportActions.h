@@ -65,6 +65,8 @@ struct ImportResult {
     bool importedDeepRaw{};
     bool importedPdf{};
     bool addedBackground{};
+    // The file that created the document. Empty for an existing document and for temporary copies of dropped data.
+    std::filesystem::path documentSource;
     bool changed() const { return !cancelled && imported != 0; }
 };
 using ImportDecoder=std::function<imaging::DecodedImage(const std::filesystem::path&,const imaging::ImportOptions&)>;

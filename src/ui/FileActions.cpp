@@ -175,7 +175,9 @@ QStringList nativeImportPaths(HWND owner,const QString& directory,bool includePd
 }
 QString nativeSavePath(HWND owner,const QString& directory,const QString& suggested,const wchar_t* filter,const wchar_t* title,const wchar_t* defExt){
     std::wstring buffer(32768,L'\0');
-    const auto name=QFileInfo(suggested).fileName().toStdWString();
+    // A full path keeps its folder: Windows may otherwise open the one used last instead of the initial directory.
+    const QFileInfo offered(suggested);
+    const auto name=(offered.isAbsolute()?QDir::toNativeSeparators(suggested):offered.fileName()).toStdWString();
     if(!name.empty()&&name.size()+1<buffer.size())std::copy(name.begin(),name.end(),buffer.begin());
     const auto initial=directory.toStdWString();
     OPENFILENAMEW dialog{};
@@ -199,6 +201,8 @@ QString nativeSavePath(HWND owner,const QString& directory,const QString& sugges
     return path;
 }
 QString chooseNativeSaveDestination(MainWindow* window,const QString& directory,const QString& suggested,const wchar_t* filter,const wchar_t* title,const wchar_t* defExt){
+    // Where the picker starts; tests read it, since they replace the picker.
+    window->setProperty("lastNativeSaveSuggestion",QDir(directory).filePath(suggested));
     const auto override=window->property("testNativeSavePath").toString();
     if(!override.isEmpty())return override;
     if(window->property("nativePickerInProgress").toBool()){
@@ -254,14 +258,19 @@ QString chooseNativeExportDestination(MainWindow* window,ExportKind kind,const Q
     if(path.isEmpty())return {};
     return withExportSuffix(path,kind);
 }
-QString chooseNativeProjectDestination(MainWindow* window,const QString& suggested){
+QString chooseNativeProjectDestination(MainWindow* window,const QString& suggested,bool keepFolder){
     static const wchar_t filter[]=L"Compositor project directory\0*.comp\0All files\0*.*\0";
     QFileInfo info(suggested.isEmpty()?"Untitled.comp":suggested);
     QString directory=info.isAbsolute()&&QDir(info.absolutePath()).exists()?info.absolutePath():MainWindow::userDownloadsDirectory();
-    auto path=chooseNativeSaveDestination(window,directory,info.fileName().isEmpty()?QString("Untitled.comp"):info.fileName(),filter,L"Save Compositor Project",L"comp");
+    auto path=chooseNativeSaveDestination(window,directory,keepFolder?suggested:info.fileName().isEmpty()?QString("Untitled.comp"):info.fileName(),filter,L"Save Compositor Project",L"comp");
     if(path.isEmpty())return {};
     if(!path.endsWith(".comp",Qt::CaseInsensitive))path+=".comp";
     return path;
+}
+// The Format entry that writes a file of this kind back out, or empty when there is none.
+QString exportFormatForSuffix(const QString& suffix){
+    const auto s=suffix.toLower();
+    return s=="png"?"PNG":s=="jpg"||s=="jpeg"?"JPEG":s=="tif"||s=="tiff"?"TIFF":s=="exr"?"OpenEXR":s=="gif"?"GIF":"";
 }
 // The folder a multi-layer export writes into. Empty when cancelled or when no picker could be shown.
 QString chooseNativeExportFolder(MainWindow* window){
@@ -328,6 +337,7 @@ ui::ImportQueue* MainWindow::ensureImportQueue(){
     host.commit=[this,project](QObject* target,const ui::ImportResult& result){
         auto*p=project(target);if(!p)throw std::runtime_error("The import destination was closed");
         const bool first=ui::commitPreparedImport(*p,result);
+        if(first&&!result.documentSource.empty())p->sourceImage=QFileInfo(QString::fromStdWString(result.documentSource.wstring())).absoluteFilePath();
         // Like Photoshop, a project still carrying its default name takes the name of the first image imported into it.
         static const QRegularExpression untitled("^Untitled( \\d+)?$");
         if(p->path.isEmpty()&&p->document&&untitled.match(p->defaultTitle).hasMatch()){
@@ -824,7 +834,7 @@ MainWindow::PhotoshopResult MainWindow::importPhotoshop(const QString& path,Cmyk
             refresh();return PhotoshopResult::Imported;
         }
         auto& project=addProject(std::move(imported.document),QFileInfo(path).fileName(),false);
-        if(project.document){project.active=project.document->layers.back().id;project.selected={project.active};}
+        if(project.document){project.active=project.document->layers.back().id;project.selected={project.active};project.sourceImage=QFileInfo(path).absoluteFilePath();}
         refresh();project.canvas->fit();
         return PhotoshopResult::Imported;
     }catch(const std::exception& error){
@@ -839,7 +849,7 @@ void MainWindow::focusStackImages(){
     if(injected.isValid()){focusStackSelectedImages(injected.toStringList());return;}
     pickNativeImages(this,userDownloadsDirectory(),false,[](MainWindow* window,QStringList paths){window->focusStackSelectedImages(paths);});
 }
-bool MainWindow::saveProject(bool saveAs){cropDraft_.reset();cropDrag_.reset();if(transformSession_&&transformSession_->persistent)applyTransformSession();auto*p=current();if(!p||!p->document||p->importing||p->projectBusy)return false;if(!p->saveJob.isNull()){statusBar()->showMessage("A save is already in progress",5000);return false;}auto path=p->path;if(path.isEmpty()||saveAs){path=chooseNativeProjectDestination(this,path.isEmpty()?"Untitled.comp":path);if(path.isEmpty())return false;}for(const auto& other:projects_)if(!other->savePath.isEmpty()&&QDir::cleanPath(other->savePath).compare(QDir::cleanPath(path),Qt::CaseInsensitive)==0){statusBar()->showMessage("Another open project is already saving to this location",5000);return false;}startProjectSave(*p,path);return true;}
+bool MainWindow::saveProject(bool saveAs){cropDraft_.reset();cropDrag_.reset();if(transformSession_&&transformSession_->persistent)applyTransformSession();auto*p=current();if(!p||!p->document||p->importing||p->projectBusy)return false;if(!p->saveJob.isNull()){statusBar()->showMessage("A save is already in progress",5000);return false;}auto path=p->path;if(path.isEmpty()||saveAs){const QFileInfo source(path.isEmpty()?p->sourceImage:QString());const bool beside=!source.filePath().isEmpty()&&source.dir().exists();path=chooseNativeProjectDestination(this,beside?source.dir().filePath(source.completeBaseName()+".comp"):path.isEmpty()?QString("Untitled.comp"):path,beside);if(path.isEmpty())return false;}for(const auto& other:projects_)if(!other->savePath.isEmpty()&&QDir::cleanPath(other->savePath).compare(QDir::cleanPath(path),Qt::CaseInsensitive)==0){statusBar()->showMessage("Another open project is already saving to this location",5000);return false;}startProjectSave(*p,path);return true;}
 void MainWindow::startProjectSave(EditorProject& project,const QString& path){
     // The snapshot is the document value and revision captured here on the UI thread. The
     // worker never reads the live project, and edits after this point stay unsaved.
@@ -938,6 +948,12 @@ void MainWindow::exportImage(){
     QCheckBox interlaced("Interlaced");interlaced.setObjectName("exportPngInterlaced");layout.addRow(QString(),&interlaced);
     // The selected background fills transparent pixels in formats or modes that do not preserve alpha.
     ui::ColorWell matte;matte.setObjectName("exportMatte");matte.setFixedSize(matte.sizeHint());QColor matteColor=Qt::white;layout.addRow("Background",&matte);
+    // Start on the format this document was last exported in, else its source image's, else the last one used anywhere.
+    const auto sourceImage=p->path.isEmpty()?p->sourceImage:QString();
+    int initialFormat=format.findText(p->exportFormat);
+    if(initialFormat<0&&!sourceImage.isEmpty())initialFormat=format.findText(exportFormatForSuffix(QFileInfo(sourceImage).suffix()));
+    if(initialFormat<0)initialFormat=format.findText(settings.value("lastExportFormat").toString());
+    if(initialFormat>0)format.setCurrentIndex(initialFormat);
     auto showMatte=[&]{
         const auto hex=matteColor.name();
         matte.setColor(matteColor);matte.setAccessibleName("Export background color");matte.setAccessibleDescription(hex);matte.setToolTip(hex);
@@ -1074,7 +1090,9 @@ void MainWindow::exportImage(){
     const auto response=dialog.exec();closed=true;stopAnimation();debounce.stop();progress.stop();cancel->store(true);watcher.waitForFinished();
     if(response!=QDialog::Accepted||readyPath.isEmpty())return;
     const auto chosen=kind();
-    const auto suggested=(p->path.isEmpty()?QString("Untitled"):QFileInfo(p->path).completeBaseName())+((chosen==ExportKind::Png||chosen==ExportKind::ChannelPack)?".png":chosen==ExportKind::Jpeg?".jpg":chosen==ExportKind::Tiff?".tif":chosen==ExportKind::Exr?".exr":chosen==ExportKind::Gif?".gif":".pdf");
+    auto suggested=(p->path.isEmpty()?QString("Untitled"):QFileInfo(p->path).completeBaseName())+((chosen==ExportKind::Png||chosen==ExportKind::ChannelPack)?".png":chosen==ExportKind::Jpeg?".jpg":chosen==ExportKind::Tiff?".tif":chosen==ExportKind::Exr?".exr":chosen==ExportKind::Gif?".gif":".pdf");
+    // A document opened from an image goes back beside it, under its name.
+    if(!sourceImage.isEmpty()){suggested=withExportSuffix(sourceImage,chosen);if(!QFileInfo(suggested).dir().exists())suggested=QFileInfo(suggested).fileName();}
     const auto destination=chooseNativeExportDestination(this,chosen,suggested);if(destination.isEmpty())return;
     ui::ExportProgressDialog saving(this,"Export Image","Saving image",1);saving.setObjectName("imageExportSaving");saving.setProgress(0,QFileInfo(destination).fileName());
     auto copyCancelled=std::make_shared<std::atomic_bool>(false);QFutureWatcher<QString> copy;
@@ -1083,6 +1101,7 @@ void MainWindow::exportImage(){
     copy.setFuture(QtConcurrent::run([readyPath,destination,copyCancelled]{try{imaging::copyEncodedAtomic(nativePath(readyPath),nativePath(destination),[copyCancelled]{return copyCancelled->load();});return QString();}catch(const imaging::ExportCancelled&){return QString();}catch(const std::exception&e){return QString::fromUtf8(e.what());}}));
     saving.exec();copy.waitForFinished();if(!copy.result().isEmpty())throw std::runtime_error(copy.result().toStdString());
     if(chosen==ExportKind::Jpeg&&!copyCancelled->load()){settings.setValue("jpegExportQuality",quality.value()/100.);settings.setValue("jpegExportMode",jpegMode.currentText());}
+    if(!copyCancelled->load()){settings.setValue("lastExportFormat",format.currentText());p->exportFormat=format.currentText();}
     // The file that produced the encoded preview is copied exactly. No project/history mutation.
 }
 void MainWindow::exportLayers(){
