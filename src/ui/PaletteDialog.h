@@ -10,7 +10,11 @@ public:
     PaletteDialog(effects_tools::PaletteColor original,const QString& title,QWidget*parent=nullptr);
     ~PaletteDialog()override;
     effects_tools::PaletteColor color()const;
+    // True from a click on Current until another color is chosen.
+    bool restored()const;
     void sample(effects_tools::PaletteColor);
     std::function<void(effects_tools::PaletteColor)> onPreview;
+protected:
+    void showEvent(QShowEvent*)override;
 };
 }

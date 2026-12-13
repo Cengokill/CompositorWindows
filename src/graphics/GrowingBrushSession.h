@@ -73,6 +73,8 @@ public:
     std::shared_ptr<const GrowingBrushSnapshot> cancel();
     GrowingBrushMetrics metrics()const;
     const std::string& acceleratorError()const;
+    // True once an over-budget stroke on a scaled-down layer was rebuilt on a display-resolution grid.
+    bool reducedToDisplayResolution()const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

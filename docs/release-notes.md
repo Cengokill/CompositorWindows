@@ -1,3 +1,21 @@
+# Compositor Windows 1.6.5
+
+## New features
+
+- Click **Current** in the Compositor color picker to go back to the color it opened with, without closing it. **New**, above it, shows the color you are choosing. For text you are editing, **Current** gives each character its own color back.
+
+## Improvements
+
+- The color picker is easier to read: a rounded color field whose marker is filled with the chosen color, a slimmer hue strip with a pointer on each side, and the sampling hint, **OK** and **Cancel** along the bottom.
+- The layer effect windows (Stroke, Drop Shadow, Color Overlay, Inner Shadow, Outer Glow and Inner Glow) use the application's style, with units on sizes, distances and angles. Drag a value's name to change it.
+
+## Fixes
+
+- A layer's **Stroke** effect is the same thickness in every direction, and sizes above 24 px are now drawn at their full size. **Inside** draws inside the edge and **Center** spreads to both sides. The edge is where the layer is at least half opaque, so existing strokes can look different: on partly transparent pixels the stroke color can show through, and pixels less than half opaque get no outside stroke.
+- Brush painting far past a layer scaled down to 75% or less in both directions no longer stops with a budget error when the stroke fits at the displayed size. The layer switches to the resolution it is displayed at, so finer source detail is lost, the status bar says so, and Undo restores the original. Painting on a mask, on animated, 16-bit or HDR layers, and the Clone, Heal and Retouch tools are unchanged.
+- Closing **Text Color** with **OK** or **Cancel** no longer removes what you typed while it was open.
+- Selected text stays visible on black and dark backgrounds: the highlight now inverts the pixels under it, letters included, instead of drawing a black block. On mid gray it stays faint.
+
 # Compositor Windows 1.6.4
 
 ## New features

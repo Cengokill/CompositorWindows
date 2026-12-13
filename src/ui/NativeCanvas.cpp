@@ -18,7 +18,7 @@
 #include <stdexcept>
 #include <vector>
 #include <d2d1_1helper.h>
-#include <d2d1effects.h>
+#include <d2d1effects_2.h> // CLSID_D2D1Invert
 #include <dwrite.h>
 #include <QString>
 
@@ -69,7 +69,7 @@ IDWriteTextFormat* rulerTextFormat(){
 }
 NativeCanvas::NativeCanvas(bool warp,QWidget*parent):QWidget(parent),warp_(warp){ui::installCanvasAccessibility();setAttribute(Qt::WA_NativeWindow);setAttribute(Qt::WA_PaintOnScreen);setAttribute(Qt::WA_NoSystemBackground);setFocusPolicy(Qt::StrongFocus);setMouseTracking(true);setAccessibleName("Image canvas");setMinimumSize(160,120);selectionTimer_=new QTimer(this);selectionTimer_->setObjectName("selectionAntsTimer");selectionTimer_->setTimerType(Qt::PreciseTimer);selectionTimer_->setInterval(120);connect(selectionTimer_,&QTimer::timeout,this,[this]{selectionPhase_=(selectionPhase_+1)%8;update();});navigatorTimer_=new QTimer(this);navigatorTimer_->setObjectName("navigatorTimer");navigatorTimer_->setSingleShot(true);navigatorTimer_->setInterval(300);connect(navigatorTimer_,&QTimer::timeout,this,[this]{refreshNavigator();});synchronizeViewport();}
 NativeCanvas::~NativeCanvas(){shutdownCmykProof();selectionTimer_->stop();navigatorTimer_->stop();if(viewportTimer_)viewportTimer_->stop();profileWatcher_.reset();if(profileWindow_)profileWindow_->removeEventFilter(this);QObject::disconnect(profileScreenConnection_);releaseDevice();}
-void NativeCanvas::releaseDevice(){checkerBrush_.Reset();checkerScale_=0;selectionGeometry_.Reset();selectionMatrix_.reset();brushPreviewBitmap_.Reset();brushPreviewSource_.reset();textBitmap_.Reset();selectedGlyphsBitmap_.Reset();selectedGlyphsSource_.reset();whiteGlyphsEffect_.Reset();textRasterSource_.reset();navigatorBitmap_.Reset();resetPresentationResources();displayTiles_.clear();image_.Reset();target_.Reset();if(context_)context_->SetTarget(nullptr);context_.Reset();d2device_.Reset();factory_.Reset();swap_.Reset();immediate_.Reset();device_.Reset();}
+void NativeCanvas::releaseDevice(){checkerBrush_.Reset();checkerScale_=0;selectionGeometry_.Reset();selectionMatrix_.reset();brushPreviewBitmap_.Reset();brushPreviewSource_.reset();textBitmap_.Reset();textRasterSource_.reset();selectedGlyphsBitmap_.Reset();selectedGlyphsSource_.reset();glyphInvert_.Reset();selectionInvert_.Reset();selectionBackdrop_.Reset();navigatorBitmap_.Reset();resetPresentationResources();displayTiles_.clear();image_.Reset();target_.Reset();if(context_)context_->SetTarget(nullptr);context_.Reset();d2device_.Reset();factory_.Reset();swap_.Reset();immediate_.Reset();device_.Reset();}
 void NativeCanvas::ensureChecker(){
     const float scale=float(devicePixelRatioF());if(checkerBrush_&&checkerScale_==scale)return;
     checkerBrush_.Reset();checkerScale_=scale;
@@ -1046,13 +1046,13 @@ void NativeCanvas::setTextOverlay(std::optional<TextCaretOverlay> value){textOve
     if(!caretBlinkTimer_){caretBlinkTimer_=new QTimer(this);connect(caretBlinkTimer_,&QTimer::timeout,this,[this]{if(!textOverlay_){caretBlinkTimer_->stop();return;}caretVisible_=!caretVisible_;update();});}
     const int flash=QGuiApplication::styleHints()->cursorFlashTime();
     if(textOverlay_&&flash>1)caretBlinkTimer_->start(flash/2);else caretBlinkTimer_->stop();
-    setAttribute(Qt::WA_InputMethodEnabled,textOverlay_.has_value());if(!textOverlay_){textBitmap_.Reset();textRasterSource_.reset();selectedGlyphsBitmap_.Reset();selectedGlyphsSource_.reset();whiteGlyphsEffect_.Reset();}
+    setAttribute(Qt::WA_InputMethodEnabled,textOverlay_.has_value());if(!textOverlay_){textBitmap_.Reset();textRasterSource_.reset();selectedGlyphsBitmap_.Reset();selectedGlyphsSource_.reset();}
     update();}
 void NativeCanvas::drawTextOverlay(bool pixelsOnly,bool decorationsOnly){
     if(!textOverlay_||!context_||!factory_||documentWidth_<=0)return;
     const auto& overlay=*textOverlay_;const auto mapping=viewMapping();
     auto viewOf=[&](double x,double y){auto point=mapping.toView({x,y});return D2D1::Point2F(float(point.x),float(point.y));};
-    ComPtr<ID2D1SolidColorBrush> fill,caret;    check(context_->CreateSolidColorBrush(D2D1::ColorF(0.f,0.f,0.f,1.f),&fill),"Text selection");check(context_->CreateSolidColorBrush(D2D1::ColorF(0.15f,0.45f,1.f),&caret),"Text caret");
+    ComPtr<ID2D1SolidColorBrush> caret;check(context_->CreateSolidColorBrush(D2D1::ColorF(0.15f,0.45f,1.f),&caret),"Text caret");
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     if(!decorationsOnly&&overlay.raster&&overlay.raster->width>0&&overlay.raster->height>0&&overlay.raster->width<=30000&&overlay.raster->height<=30000){
         if(textRasterSource_!=overlay.raster||!textBitmap_){
@@ -1065,46 +1065,60 @@ void NativeCanvas::drawTextOverlay(bool pixelsOnly,bool decorationsOnly){
         context_->DrawBitmap(textBitmap_.Get(),D2D1::RectF(origin.x,origin.y,opposite.x,opposite.y),1,D2D1_INTERPOLATION_MODE_LINEAR);
     }
     if(pixelsOnly){context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);return;}
-    // Photoshop shows a selection as white glyphs on an opaque black highlight.
-    bool whiteGlyphs=false;D2D1_POINT_2F glyphOrigin{};D2D1_SIZE_F glyphScale{};
-    if(!overlay.selection.empty()&&overlay.selectedGlyphs&&overlay.selectedGlyphs->width>0&&overlay.selectedGlyphs->height>0&&overlay.selectedGlyphs->width<=30000&&overlay.selectedGlyphs->height<=30000){
-        // The text raster already uploaded for display is shared when it is the same picture.
-        ID2D1Bitmap1* glyphs=nullptr;
-        if(overlay.selectedGlyphs==overlay.raster&&textRasterSource_==overlay.raster&&textBitmap_)glyphs=textBitmap_.Get();
-        else{
-            if(selectedGlyphsSource_!=overlay.selectedGlyphs||!selectedGlyphsBitmap_){
-                const auto& image=*overlay.selectedGlyphs;std::vector<Pixel> pixels(size_t(image.width)*image.height);
-                for(int y=0;y<image.height;++y)for(int x=0;x<image.width;++x)pixels[size_t(y)*image.width+x]=image.pixel(x,y);
-                auto properties=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
-                selectedGlyphsBitmap_.Reset();check(context_->CreateBitmap(D2D1::SizeU(UINT32(image.width),UINT32(image.height)),pixels.data(),UINT32(image.width*4),&properties,&selectedGlyphsBitmap_),"Text selection glyphs");selectedGlyphsSource_=overlay.selectedGlyphs;
-            }
-            glyphs=selectedGlyphsBitmap_.Get();
-        }
-        if(!whiteGlyphsEffect_){
-            check(context_->CreateEffect(CLSID_D2D1ColorMatrix,&whiteGlyphsEffect_),"Text selection glyphs");
-            // Keep alpha, force RGB to white (premultiplied handling is done by the effect).
-            const D2D1_MATRIX_5X4_F white{0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1, 1,1,1,0};
-            whiteGlyphsEffect_->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX,white);
-        }
-        whiteGlyphsEffect_->SetInput(0,glyphs);whiteGlyphs=true;
-        const auto origin=viewOf(overlay.originX,overlay.originY),opposite=viewOf(overlay.originX+overlay.width,overlay.originY+overlay.height);
-        const auto size=glyphs->GetSize();
-        glyphOrigin=origin;glyphScale=D2D1::SizeF((opposite.x-origin.x)/std::max(size.width,1.f),(opposite.y-origin.y)/std::max(size.height,1.f));
-    }
-    for(const auto& quad:overlay.selection){
+    if(!overlay.selection.empty()){
+        // As in Photoshop, the highlight inverts the pixels already on screen, so it stays visible on any background.
         ComPtr<ID2D1PathGeometry> path;check(factory_->CreatePathGeometry(&path),"Text selection");
-        ComPtr<ID2D1GeometrySink> sink;check(path->Open(&sink),"Text selection");
-        sink->BeginFigure(viewOf(quad.x0,quad.y0),D2D1_FIGURE_BEGIN_FILLED);
-        sink->AddLine(viewOf(quad.x1,quad.y1));sink->AddLine(viewOf(quad.x2,quad.y2));sink->AddLine(viewOf(quad.x3,quad.y3));
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);check(sink->Close(),"Text selection");
-        context_->FillGeometry(path.Get(),fill.Get());
-        if(whiteGlyphs){
-            context_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(),path.Get()),nullptr);
-            context_->SetTransform(D2D1::Matrix3x2F::Scale(glyphScale.width,glyphScale.height)*D2D1::Matrix3x2F::Translation(glyphOrigin.x,glyphOrigin.y));
-            context_->DrawImage(whiteGlyphsEffect_.Get());
-            context_->SetTransform(D2D1::Matrix3x2F::Identity());
-            context_->PopLayer();
+        ComPtr<ID2D1GeometrySink> sink;check(path->Open(&sink),"Text selection");sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+        for(const auto& quad:overlay.selection){
+            sink->BeginFigure(viewOf(quad.x0,quad.y0),D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(viewOf(quad.x1,quad.y1));sink->AddLine(viewOf(quad.x2,quad.y2));sink->AddLine(viewOf(quad.x3,quad.y3));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         }
+        check(sink->Close(),"Text selection");
+        ComPtr<ID2D1Image> current;context_->GetTarget(&current);ComPtr<ID2D1Bitmap1> target;
+        D2D1_RECT_F bounds{};check(path->GetBounds(nullptr,&bounds),"Text selection bounds");
+        bool inverted=false;
+        if(current&&SUCCEEDED(current.As(&target))){
+            inverted=true;const auto pixels=target->GetPixelSize();float dpiX{},dpiY{};target->GetDpi(&dpiX,&dpiY);const float scaleX=dpiX/96.f,scaleY=dpiY/96.f;
+            const UINT32 left=UINT32(std::clamp(std::floor(bounds.left*scaleX),0.f,float(pixels.width))),top=UINT32(std::clamp(std::floor(bounds.top*scaleY),0.f,float(pixels.height)));
+            const UINT32 right=UINT32(std::clamp(std::ceil(bounds.right*scaleX),0.f,float(pixels.width))),bottom=UINT32(std::clamp(std::ceil(bounds.bottom*scaleY),0.f,float(pixels.height)));
+            if(right>left&&bottom>top){
+                // The copy and the effects are kept between repaints (caret blink, zoom); the copy is recreated only when its size or format changes.
+                const auto backdropSize=D2D1::SizeU(right-left,bottom-top);float backdropDpiX{},backdropDpiY{};
+                if(selectionBackdrop_)selectionBackdrop_->GetDpi(&backdropDpiX,&backdropDpiY);
+                if(!selectionBackdrop_||selectionBackdrop_->GetPixelSize().width!=backdropSize.width||selectionBackdrop_->GetPixelSize().height!=backdropSize.height||selectionBackdrop_->GetPixelFormat().format!=target->GetPixelFormat().format||backdropDpiX!=dpiX||backdropDpiY!=dpiY){
+                    auto properties=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,target->GetPixelFormat(),dpiX,dpiY);
+                    selectionBackdrop_.Reset();check(context_->CreateBitmap(backdropSize,nullptr,0,&properties,&selectionBackdrop_),"Text selection backdrop");
+                }
+                const D2D1_POINT_2U origin{0,0};const D2D1_RECT_U source{left,top,right,bottom};
+                check(selectionBackdrop_->CopyFromRenderTarget(&origin,context_.Get(),&source),"Text selection backdrop copy");
+                if(!selectionInvert_)check(context_->CreateEffect(CLSID_D2D1Invert,&selectionInvert_),"Text selection invert");
+                selectionInvert_->SetInput(0,selectionBackdrop_.Get());
+                context_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(),path.Get()),nullptr);
+                const auto offset=D2D1::Point2F(float(left)/scaleX,float(top)/scaleY);
+                context_->DrawImage(selectionInvert_.Get(),&offset,nullptr,D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                // The glyphs of an edited text layer are not always in the picture copied above, so they are drawn again, inverted.
+                // When they are the raster drawn above, they are already in the copy and are not drawn twice.
+                if(overlay.selectedGlyphs&&overlay.selectedGlyphs!=overlay.raster&&overlay.selectedGlyphs->width>0&&overlay.selectedGlyphs->height>0&&overlay.selectedGlyphs->width<=30000&&overlay.selectedGlyphs->height<=30000){
+                    if(selectedGlyphsSource_!=overlay.selectedGlyphs||!selectedGlyphsBitmap_){
+                        const auto& image=*overlay.selectedGlyphs;std::vector<Pixel> glyphPixels(size_t(image.width)*image.height);
+                        for(int y=0;y<image.height;++y)for(int x=0;x<image.width;++x)glyphPixels[size_t(y)*image.width+x]=image.pixel(x,y);
+                        auto glyphProperties=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+                        selectedGlyphsBitmap_.Reset();check(context_->CreateBitmap(D2D1::SizeU(UINT32(image.width),UINT32(image.height)),glyphPixels.data(),UINT32(image.width*4),&glyphProperties,&selectedGlyphsBitmap_),"Text selection glyphs");selectedGlyphsSource_=overlay.selectedGlyphs;
+                    }
+                    ID2D1Bitmap1* glyphs=selectedGlyphsBitmap_.Get();
+                    if(!glyphInvert_)check(context_->CreateEffect(CLSID_D2D1Invert,&glyphInvert_),"Text selection glyphs");
+                    glyphInvert_->SetInput(0,glyphs);
+                    const auto from=viewOf(overlay.originX,overlay.originY),to=viewOf(overlay.originX+overlay.width,overlay.originY+overlay.height);const auto size=glyphs->GetSize();
+                    context_->SetTransform(D2D1::Matrix3x2F::Scale((to.x-from.x)/std::max(size.width,1.f),(to.y-from.y)/std::max(size.height,1.f))*D2D1::Matrix3x2F::Translation(from.x,from.y));
+                    context_->DrawImage(glyphInvert_.Get());
+                    context_->SetTransform(D2D1::Matrix3x2F::Identity());
+                }
+                context_->PopLayer();
+            }
+        }
+        // Without a bitmap target there is nothing to invert; keep the selection visible with a translucent accent fill.
+        if(!inverted){caret->SetOpacity(0.35f);context_->FillGeometry(path.Get(),caret.Get());caret->SetOpacity(1.f);}
     }
     if(overlay.showFrame){for(int i=0;i<4;++i){const auto& a=overlay.frame[size_t(i)];const auto& b=overlay.frame[size_t((i+1)%4)];context_->DrawLine(viewOf(a.x,a.y),viewOf(b.x,b.y),caret.Get(),std::max(1.f,float(pointsPerPixel())));}for(const auto& handle:overlay.handles){const auto center=viewOf(handle.x,handle.y);context_->FillRectangle(D2D1::RectF(center.x-4,center.y-4,center.x+4,center.y+4),caret.Get());}}
     if(caretVisible_&&overlay.selection.empty()&&overlay.caret>=0&&overlay.caret<int(overlay.carets.size())){const auto& line=overlay.carets[size_t(overlay.caret)];context_->DrawLine(viewOf(line.x0,line.y0),viewOf(line.x1,line.y1),caret.Get(),std::max(1.f,float(pointsPerPixel())));}
