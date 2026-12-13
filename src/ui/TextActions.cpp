@@ -480,15 +480,26 @@ void MainWindow::setupTypeControls(){
         double red=0,green=0,blue=0;text::colorAt(textSession_->style,length>0?start:std::max(0,start-1),red,green,blue);
         colorBeforePicker_=textSession_->style;
         auto* dialog=new PaletteDialog({red,green,blue},"Text Color",this);
-        dialog->onPreview=[this,dialog](effects_tools::PaletteColor color){
+        // Gives every character its own color back. Text typed or restyled while the picker is open stays.
+        auto restoreColors=[this]{
+            auto before=*colorBeforePicker_;auto& style=textSession_->style;
+            if(before.value!=style.value){
+                const auto from=QString::fromUtf8(before.value),to=QString::fromUtf8(style.value);
+                int head=0,tail=0;const int shared=int(std::min(from.size(),to.size()));
+                while(head<shared&&from[head]==to[head])++head;
+                while(tail<shared-head&&from[from.size()-1-tail]==to[to.size()-1-tail])++tail;
+                text::replaceText(before,head,int(from.size())-head-tail,to.mid(head,to.size()-head-tail).toUtf8().toStdString());
+            }
+            style.red=before.red;style.green=before.green;style.blue=before.blue;style.colorRuns=before.colorRuns;
+        };
+        dialog->onPreview=[this,dialog,restoreColors](effects_tools::PaletteColor color){
             // Current gives back every character its own color, not the one the picker opened with.
-            if(dialog->restored()&&textSession_&&colorBeforePicker_){textSession_->style=*colorBeforePicker_;publishTextEdit();}
+            if(dialog->restored()&&textSession_&&colorBeforePicker_){restoreColors();publishTextEdit();}
             else previewTextColor(color.red,color.green,color.blue);
         };
-        connect(dialog,&QDialog::finished,this,[this,dialog](int result){
+        connect(dialog,&QDialog::finished,this,[this,dialog,restoreColors](int result){
             if(textSession_&&colorBeforePicker_){
-                const auto before=*colorBeforePicker_;
-                textSession_->style=before;
+                restoreColors();
                 if(result==QDialog::Accepted&&!dialog->restored())applyTextColor(dialog->color().red,dialog->color().green,dialog->color().blue);
                 else publishTextEdit();
             }

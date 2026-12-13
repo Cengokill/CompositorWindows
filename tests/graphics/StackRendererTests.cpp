@@ -415,6 +415,13 @@ int main(){
         require(red(120,70-19)&&!red(120,70-22),"straight side reach differs from the configured size");
         require(red(70-14,70-14)&&!red(70-16,70-16),"corner is not rounded at the configured distance");
         require(red(70-19,120)&&!red(70-22,120),"vertical side reach differs from the configured size");});
+    test("outside-stroke-reaches-its-size-past-the-layer-bounds",[]{
+        auto l=layer("rect",{0,0,0,255},100,100);l.transform={270,270,100,100,0,false,false,Transform::Sampling::Nearest};
+        l.effects.specified=true;l.effects.stroke.enabled=true;l.effects.stroke.size=250;l.effects.stroke.position=0;l.effects.stroke.color={255,0,0,255};
+        Document d;d.width=d.height=640;d.layers={l};
+        auto image=StackRenderer().render(d,0,0,640,640);
+        require(image->pixel(270-240,320)==Pixel{255,0,0,255}&&image->pixel(370+239,320)==Pixel{255,0,0,255},"stroke is cut off beside the layer");
+        require(image->pixel(270-255,320).a==0,"stroke reaches past its size");});
     test("stroke-is-even-at-a-reduced-scale",[]{
         constexpr int side=240;constexpr double centre=side/2.,radius=60;
         std::vector<uint8_t> bytes(size_t(side)*side*4);
