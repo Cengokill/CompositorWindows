@@ -425,5 +425,11 @@ int main(int argc,char**argv){
         exportOnce(window);require(offered(window)==inDownloads("Untitled.png"),"A temporary dropped image became the source");});
     test("photoshop_source",[]{QTemporaryDir input;const auto path=writePsd(input,"layered.psd");
         MainWindow window(true);window.openPath(path);imported(window);require(exportOnce(window)=="PNG"&&offered(window)==beside(path,"layered.png"),"A Photoshop document does not start from its file");});
+    test("channel_pack_stays_with_its_document",[]{QTemporaryDir output;MainWindow window(true);window.addProject(blank(32,32));exportOnce(window,output.filePath("pack.png"),"Channel Pack");
+        require(exportOnce(window)=="Channel Pack","The document forgot Channel Pack");require(storedFormat().isEmpty(),"Channel Pack was remembered for other documents");
+        MainWindow next(true);next.addProject(blank(32,32));require(exportOnce(next)=="PNG","A new document starts on Channel Pack");});
+    test("missing_source_folder_keeps_the_name",[]{QTemporaryDir input;require(QDir(input.path()).mkdir("gone"),"Fixture folder");const auto source=writeImage(input,"gone/photo.png",imaging::ImageFormat::Png);MainWindow window(true);window.openPath(source);imported(window);
+        require(QDir(input.filePath("gone")).removeRecursively(),"Fixture removal");require(saveSuggestion(window)==inDownloads("photo.comp"),"Save lost the image name");
+        exportOnce(window);require(offered(window)==inDownloads("photo.png"),"Export lost the image name");});
     std::cout<<"Export UI "<<passed<<" passed, "<<failed<<" failed\n";return failed?1:0;
 }
