@@ -11,7 +11,7 @@
 #include <QLineEdit>
 #include <QLabel>
 #include <QPainterPath>
-#include <QPushButton>
+#include <QAbstractButton>
 #include "AccentColor.h"
 #include <QDialogButtonBox>
 #include <QSignalBlocker>
@@ -156,13 +156,19 @@ public:
     }
 };
 // The New swatch only displays; the Current swatch is a button that restores the color the picker opened with.
-class ColorSwatch final : public QPushButton {
+// Neither is a QPushButton, so the dialog chrome does not turn them into its capsules.
+class ColorSwatch final : public QAbstractButton {
 public:
     QColor color;
-    ColorSwatch(bool interactive,QWidget* parent):QPushButton(parent){
+    ColorSwatch(bool interactive,QWidget* parent):QAbstractButton(parent){
         setFixedSize(96,32);
         if(interactive){setFocusPolicy(Qt::StrongFocus);setCursor(Qt::PointingHandCursor);}
         else{setFocusPolicy(Qt::NoFocus);setAttribute(Qt::WA_TransparentForMouseEvents);}
+    }
+    // Enter activates the focused swatch, as on any button, instead of accepting the dialog.
+    void keyPressEvent(QKeyEvent* event)override{
+        if(event->key()==Qt::Key_Return||event->key()==Qt::Key_Enter){click();event->accept();}
+        else QAbstractButton::keyPressEvent(event);
     }
     void paintEvent(QPaintEvent*)override{
         QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
@@ -183,14 +189,15 @@ class PaletteChannel final : public QSpinBox {
 };
 }
 struct PaletteDialog::Impl {
-    PaletteDialog* owner;PickerHSB hsb;PaletteColor original;ColorField *field,*hue;std::array<QSpinBox*,3> channels{};QLineEdit*hex;ColorSwatch *newSwatch,*currentSwatch;
-    Impl(PaletteDialog*dialog,PaletteColor start):owner(dialog),original(start){hsb.setRGB(start);auto*page=new QVBoxLayout(owner);auto*row=new QHBoxLayout;page->addLayout(row);field=new ColorField(false,owner);field->setObjectName("paletteField");hue=new ColorField(true,owner);hue->setObjectName("paletteHue");row->addWidget(field);row->addWidget(hue);auto*side=new QVBoxLayout;row->addLayout(side);newSwatch=new ColorSwatch(false,owner);newSwatch->setObjectName("paletteNew");newSwatch->setAccessibleName("New color");currentSwatch=new ColorSwatch(true,owner);currentSwatch->setObjectName("paletteCurrent");currentSwatch->setAccessibleName("Current color");currentSwatch->setAccessibleDescription("Restores the color the picker opened with.");currentSwatch->setToolTip("Restore the current color");currentSwatch->color=rgb(original);auto*swatches=new QGridLayout;side->addLayout(swatches);swatches->addWidget(newSwatch,0,0);swatches->addWidget(new QLabel("New"),0,1);swatches->addWidget(currentSwatch,1,0);swatches->addWidget(new QLabel("Current"),1,1);side->addStretch(1);connect(currentSwatch,&QPushButton::clicked,owner,[this]{hsb.setRGB(original);sync();});auto*grid=new QGridLayout;side->addLayout(grid);const char*labels[]{"Red","Green","Blue"};for(int i=0;i<3;++i){auto*spin=new PaletteChannel;channels[i]=spin;spin->setRange(0,255);spin->setObjectName(QString("paletteRGB%1").arg(i));spin->setAccessibleName(labels[i]);auto*name=new QLabel(labels[i]);name->setBuddy(spin);grid->addWidget(name,i,0);grid->addWidget(spin,i,1);connect(spin,&QSpinBox::valueChanged,owner,[this,i](int v){auto color=hsb.rgb().quantized();double*component[]{&color.red,&color.green,&color.blue};*component[i]=v/255.;hsb.setRGB(color);sync();});}hex=new QLineEdit;hex->setObjectName("paletteHex");hex->setAccessibleName("Hex color");grid->addWidget(new QLabel("#"),3,0);grid->addWidget(hex,3,1);connect(hex,&QLineEdit::editingFinished,owner,[this]{if(auto color=PaletteColor::fromHex(hex->text().toStdString()))hsb.setRGB(*color);sync();});auto*footer=new QHBoxLayout;page->addLayout(footer);auto*hint=new QLabel("Click the canvas to sample");hint->setObjectName("paletteHint");footer->addWidget(hint,1);auto*buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);footer->addWidget(buttons);connect(buttons,&QDialogButtonBox::accepted,owner,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,owner,&QDialog::reject);field->changed=[this](double x,double y){hsb.saturation=x;hsb.brightness=1-y;sync();};hue->changed=[this](double,double y){hsb.hue=(1-y)*360;sync();};field->componentChanged=hue->componentChanged=[this](int component,double next){if(component==0)hsb.hue=next;else if(component==1)hsb.saturation=next;else hsb.brightness=next;sync();};}
-    void sync(){auto color=hsb.rgb().quantized();const double values[]{color.red,color.green,color.blue};for(int i=0;i<3;++i){QSignalBlocker block(channels[i]);channels[i]->setValue(int(std::round(values[i]*255)));}if(!hex->hasFocus()){QSignalBlocker block(hex);hex->setText(QString::fromStdString(color.hex()));}field->changedValues(hsb);hue->changedValues(hsb);newSwatch->color=rgb(color);newSwatch->update();if(owner->onPreview)owner->onPreview(color);}
+    PaletteDialog* owner;PickerHSB hsb;PaletteColor original;bool restored{};ColorField *field,*hue;std::array<QSpinBox*,3> channels{};QLineEdit*hex;ColorSwatch *newSwatch,*currentSwatch;
+    Impl(PaletteDialog*dialog,PaletteColor start):owner(dialog),original(start){hsb.setRGB(start);auto*page=new QVBoxLayout(owner);auto*row=new QHBoxLayout;page->addLayout(row);field=new ColorField(false,owner);field->setObjectName("paletteField");hue=new ColorField(true,owner);hue->setObjectName("paletteHue");row->addWidget(field);row->addWidget(hue);auto*side=new QVBoxLayout;row->addLayout(side);newSwatch=new ColorSwatch(false,owner);newSwatch->setObjectName("paletteNew");newSwatch->setAccessibleName("New color");currentSwatch=new ColorSwatch(true,owner);currentSwatch->setObjectName("paletteCurrent");currentSwatch->setAccessibleName("Current color");currentSwatch->setAccessibleDescription("Restores the color the picker opened with.");currentSwatch->setToolTip("Restore the current color");currentSwatch->color=rgb(original);auto*swatches=new QGridLayout;side->addLayout(swatches);swatches->addWidget(newSwatch,0,0);swatches->addWidget(new QLabel("New"),0,1);swatches->addWidget(currentSwatch,1,0);swatches->addWidget(new QLabel("Current"),1,1);side->addStretch(1);connect(currentSwatch,&QAbstractButton::clicked,owner,[this]{hsb.setRGB(original);restored=true;sync();});auto*grid=new QGridLayout;side->addLayout(grid);const char*labels[]{"Red","Green","Blue"};for(int i=0;i<3;++i){auto*spin=new PaletteChannel;channels[i]=spin;spin->setRange(0,255);spin->setObjectName(QString("paletteRGB%1").arg(i));spin->setAccessibleName(labels[i]);auto*name=new QLabel(labels[i]);name->setBuddy(spin);grid->addWidget(name,i,0);grid->addWidget(spin,i,1);connect(spin,&QSpinBox::valueChanged,owner,[this,i](int v){auto color=hsb.rgb().quantized();double*component[]{&color.red,&color.green,&color.blue};*component[i]=v/255.;hsb.setRGB(color);sync();});}hex=new QLineEdit;hex->setObjectName("paletteHex");hex->setAccessibleName("Hex color");grid->addWidget(new QLabel("#"),3,0);grid->addWidget(hex,3,1);connect(hex,&QLineEdit::editingFinished,owner,[this]{if(auto color=PaletteColor::fromHex(hex->text().toStdString()))hsb.setRGB(*color);sync();});auto*footer=new QHBoxLayout;page->addLayout(footer);auto*hint=new QLabel("Click the canvas to sample");hint->setObjectName("paletteHint");footer->addWidget(hint,1);auto*buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);footer->addWidget(buttons);connect(buttons,&QDialogButtonBox::accepted,owner,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,owner,&QDialog::reject);field->changed=[this](double x,double y){hsb.saturation=x;hsb.brightness=1-y;sync();};hue->changed=[this](double,double y){hsb.hue=(1-y)*360;sync();};field->componentChanged=hue->componentChanged=[this](int component,double next){if(component==0)hsb.hue=next;else if(component==1)hsb.saturation=next;else hsb.brightness=next;sync();};}
+    void sync(){auto color=hsb.rgb().quantized();if(color!=original.quantized())restored=false;const double values[]{color.red,color.green,color.blue};for(int i=0;i<3;++i){QSignalBlocker block(channels[i]);channels[i]->setValue(int(std::round(values[i]*255)));}if(!hex->hasFocus()){QSignalBlocker block(hex);hex->setText(QString::fromStdString(color.hex()));}field->changedValues(hsb);hue->changedValues(hsb);newSwatch->color=rgb(color);newSwatch->update();if(owner->onPreview)owner->onPreview(color);}
 };
 PaletteDialog::PaletteDialog(PaletteColor original,const QString&title,QWidget*parent):QDialog(parent,Qt::Tool),impl_(std::make_unique<Impl>(this,original)){impl_->sync();setWindowTitle(title);setModal(false);setSizeGripEnabled(false);}
 // The studio chrome wraps the layout when the window is polished, so the fixed size is set on the layout in place at show time.
 void PaletteDialog::showEvent(QShowEvent*event){layout()->setSizeConstraint(QLayout::SetFixedSize);QDialog::showEvent(event);}
 PaletteDialog::~PaletteDialog()=default;
 PaletteColor PaletteDialog::color()const{return impl_->hsb.rgb().quantized();}
+bool PaletteDialog::restored()const{return impl_->restored;}
 void PaletteDialog::sample(PaletteColor color){impl_->hsb.setRGB(color);impl_->sync();}
 }

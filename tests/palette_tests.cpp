@@ -3,6 +3,7 @@
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QAbstractButton>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTest>
@@ -21,7 +22,7 @@ int main(int argc,char**argv){QApplication app(argc,argv);try{
  {
   PaletteDialog picker({.2,.4,.6},"Current swatch");bool closed=false;int previews=0;effects_tools::PaletteColor last{};picker.onPreview=[&](effects_tools::PaletteColor c){++previews;last=c;};
   QObject::connect(&picker,&QDialog::finished,[&]{closed=true;});picker.show();QApplication::processEvents();
-  auto*current=picker.findChild<QPushButton*>("paletteCurrent");auto*fresh=picker.findChild<QWidget*>("paletteNew");require(current&&fresh,"New and Current swatches present");
+  auto*current=picker.findChild<QAbstractButton*>("paletteCurrent");auto*fresh=picker.findChild<QWidget*>("paletteNew");require(current&&fresh,"New and Current swatches present");
   require(fresh->geometry().bottom()<current->geometry().top(),"New swatch sits above Current");
   require(fresh->geometry().top()==picker.findChild<QWidget*>("paletteField")->geometry().top(),"New swatch starts at the top of the color field");
   for(const auto&[text,swatch]:{std::pair<const char*,QWidget*>{"New",fresh},{"Current",current}}){bool beside=false;for(auto*label:picker.findChildren<QLabel*>())beside|=label->text()==text&&label->geometry().left()>swatch->geometry().right()&&std::abs(label->geometry().center().y()-swatch->geometry().center().y())<=1;require(beside,"Swatch name sits beside its swatch");}
@@ -33,6 +34,8 @@ int main(int argc,char**argv){QApplication app(argc,argv);try{
   require(picker.findChild<QLineEdit*>("paletteHex")->text()==QString::fromStdString(original.hex()),"Hex follows Current click");
   picker.sample({0,1,0});current->setFocus();QTest::keyClick(current,Qt::Key_Space);require(picker.color()==original,"Space on Current restores the original color");
   picker.sample({0,1,0});QTest::mouseClick(fresh,Qt::LeftButton);require(picker.color()!=original,"New swatch is not a button");
+  require(current->size()==QSize(96,32)&&fresh->size()==QSize(96,32)&&fresh->focusPolicy()==Qt::NoFocus,"Swatch size and focus");
+  for(const auto key:{Qt::Key_Return,Qt::Key_Enter}){picker.sample({0,1,0});require(!picker.restored(),"Another color ends the restored state");QTest::keyClick(current,key);require(picker.color()==original&&picker.restored()&&picker.isVisible(),"Enter on Current restores and keeps the picker open");}
   auto*hint=picker.findChild<QLabel*>("paletteHint");auto*buttons=picker.findChild<QDialogButtonBox*>();require(hint&&buttons&&hint->isVisible()&&buttons->isVisible(),"Footer hint and buttons visible");
   const QRect inside=picker.rect();require(inside.contains(hint->geometry())&&inside.contains(buttons->geometry()),"Footer fits inside the picker");
   require(hint->geometry().right()<buttons->geometry().left()&&hint->geometry().top()>=picker.findChild<QWidget*>("paletteField")->geometry().bottom(),"Footer sits below the fields, hint left of buttons");
@@ -40,7 +43,7 @@ int main(int argc,char**argv){QApplication app(argc,argv);try{
  }
  {
   PaletteDialog picker({.2,.4,.6},"OK");bool accepted=false;QObject::connect(&picker,&QDialog::accepted,[&]{accepted=true;});picker.show();QApplication::processEvents();
-  picker.sample({1,0,0});QTest::mouseClick(picker.findChild<QPushButton*>("paletteCurrent"),Qt::LeftButton);QTest::mouseClick(picker.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok),Qt::LeftButton);
+  picker.sample({1,0,0});QTest::mouseClick(picker.findChild<QAbstractButton*>("paletteCurrent"),Qt::LeftButton);QTest::mouseClick(picker.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok),Qt::LeftButton);
   require(accepted&&picker.color()==effects_tools::PaletteColor{.2,.4,.6}.quantized(),"OK commits the restored color");
  }
  {
