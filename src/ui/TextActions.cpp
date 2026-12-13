@@ -480,12 +480,16 @@ void MainWindow::setupTypeControls(){
         double red=0,green=0,blue=0;text::colorAt(textSession_->style,length>0?start:std::max(0,start-1),red,green,blue);
         colorBeforePicker_=textSession_->style;
         auto* dialog=new PaletteDialog({red,green,blue},"Text Color",this);
-        dialog->onPreview=[this](effects_tools::PaletteColor color){previewTextColor(color.red,color.green,color.blue);};
+        dialog->onPreview=[this,dialog](effects_tools::PaletteColor color){
+            // Current gives back every character its own color, not the one the picker opened with.
+            if(dialog->restored()&&textSession_&&colorBeforePicker_){textSession_->style=*colorBeforePicker_;publishTextEdit();}
+            else previewTextColor(color.red,color.green,color.blue);
+        };
         connect(dialog,&QDialog::finished,this,[this,dialog](int result){
             if(textSession_&&colorBeforePicker_){
                 const auto before=*colorBeforePicker_;
                 textSession_->style=before;
-                if(result==QDialog::Accepted)applyTextColor(dialog->color().red,dialog->color().green,dialog->color().blue);
+                if(result==QDialog::Accepted&&!dialog->restored())applyTextColor(dialog->color().red,dialog->color().green,dialog->color().blue);
                 else publishTextEdit();
             }
             colorBeforePicker_.reset();dialog->deleteLater();focusTextCanvas();
