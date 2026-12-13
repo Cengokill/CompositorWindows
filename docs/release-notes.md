@@ -13,6 +13,7 @@
 
 - A layer's **Stroke** effect is the same thickness in every direction, and sizes above 24 px are now drawn at their full size. **Inside** draws inside the edge and **Center** spreads to both sides. The edge is where the layer is at least half opaque, so existing strokes can look different: on partly transparent pixels the stroke color can show through, and pixels less than half opaque get no outside stroke.
 - Brush painting far past a layer scaled down to 75% or less in both directions no longer stops with a budget error when the stroke fits at the displayed size. The layer switches to the resolution it is displayed at, so finer source detail is lost, the status bar says so, and Undo restores the original. Painting on a mask, on animated, 16-bit or HDR layers, and the Clone, Heal and Retouch tools are unchanged.
+- Closing **Text Color** with **OK** or **Cancel** no longer removes what you typed while it was open.
 - Selected text stays visible on black and dark backgrounds: the highlight now inverts the pixels under it, letters included, instead of drawing a black block. On mid gray it stays faint.
 
 # Compositor Windows 1.6.4
