@@ -482,8 +482,11 @@ void MainWindow::setupTypeControls(){
         auto* dialog=new PaletteDialog({red,green,blue},"Text Color",this);
         dialog->onPreview=[this,dialog](effects_tools::PaletteColor color){
             // Current gives back every character its own color, not the one the picker opened with.
-            if(dialog->restored()&&textSession_&&colorBeforePicker_){textSession_->style=*colorBeforePicker_;publishTextEdit();}
-            else previewTextColor(color.red,color.green,color.blue);
+            // Only the colors come back: text typed while the picker is open stays.
+            if(dialog->restored()&&textSession_&&colorBeforePicker_&&textSession_->style.value==colorBeforePicker_->value){
+                auto& style=textSession_->style;const auto& before=*colorBeforePicker_;
+                style.red=before.red;style.green=before.green;style.blue=before.blue;style.colorRuns=before.colorRuns;publishTextEdit();
+            }else previewTextColor(color.red,color.green,color.blue);
         };
         connect(dialog,&QDialog::finished,this,[this,dialog](int result){
             if(textSession_&&colorBeforePicker_){
