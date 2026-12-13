@@ -66,7 +66,8 @@ std::vector<float> strokeRing(const std::vector<float>& levels,int width,int hei
 }
 EffectSample shadeLayer(const Layer& layer,Point p,Pixel content,double coverage,const std::function<Pixel(Point)>& shaped,std::optional<double> strokeEdge){
     EffectSample out;out.content=content;if(!layer.effects.active())return out;
-    if(!near(layer.transform,p,80)&&content.a==0)return out;
+    // A stroke can be wider than the margin the other effects stay within.
+    if(!near(layer.transform,p,80)&&content.a==0&&!(strokeEdge&&*strokeEdge>0))return out;
     const auto& fx=layer.effects;coverage=std::clamp(coverage,0.,1.);
     if(fx.dropShadow.enabled){auto delta=offsetOf(fx.dropShadow.angle,fx.dropShadow.distance);double a=blurredAlpha(shaped,{p.x-delta.x,p.y-delta.y},fx.dropShadow.size)*fx.dropShadow.opacity*coverage;out.under=colored(fx.dropShadow.color,a);out.underBlend=fx.dropShadow.blend;out.hasUnder=out.under.a>0;}
     if(fx.outerGlow.enabled){double outside=1-content.a/255.;double a=blurredAlpha(shaped,p,fx.outerGlow.size)*fx.outerGlow.opacity*coverage*outside;out.glow=colored(fx.outerGlow.color,a);out.glowBlend=fx.outerGlow.blend;out.hasGlow=out.glow.a>0;}
