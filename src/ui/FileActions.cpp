@@ -397,7 +397,7 @@ ui::WorkspaceDropQueue* MainWindow::ensureWorkspaceDropQueue(){
         return true;
     };
     host.reviewBatch=[this](const QStringList& paths,ui::RawSettings& settings){return reviewCmykImports(paths,settings);};
-    host.standalone=[this](const QString& path,const ui::RawSettings& settings)->std::optional<bool>{const auto ext=QFileInfo(path).suffix().toLower();if(ext!="psd"&&ext!="psb")return {};auto profile=settings.cmykProfiles.find(nativePath(path));return importPhotoshop(path,profile==settings.cmykProfiles.end()?nullptr:profile->second)!=PhotoshopResult::Cancelled;};
+    host.standalone=[this](const QString& path,const ui::RawSettings& settings)->std::optional<bool>{const auto ext=QFileInfo(path).suffix().toLower();if(ext!="psd"&&ext!="psb")return {};auto profile=settings.cmykProfiles.find(nativePath(path));const QScopedValueRollback<const QObject*> keepDestination(importDestination_,workspaceDrops_->imagesDestination());return importPhotoshop(path,profile==settings.cmykProfiles.end()?nullptr:profile->second)!=PhotoshopResult::Cancelled;};
     host.imageTarget=[this,project](QObject* captured,bool hasDestination)->QObject*{
         QScopedValueRollback<bool> selecting(selectingProjectForOpen_,true);
         // A captured destination that was closed takes its images with it; they must not land in another document.
@@ -744,6 +744,7 @@ void MainWindow::importSelectedImages(const QStringList& paths,QObject* destinat
     const auto pdfDestination = target && (destination || photoshop.isEmpty()) ? target->document : std::nullopt;
     if (!ui::preparePdfImports(this, files, pdfDestination, pdfs, prepared)) return;
     if (target && !captured) return;
+    const QScopedValueRollback<const QObject*> keepDestination(importDestination_,destination&&target&&!images.isEmpty()?target->canvas:nullptr);
     for(const auto& path:photoshop){auto profile=rawSettings.cmykProfiles.find(nativePath(path));const auto result=importPhotoshop(path,profile==rawSettings.cmykProfiles.end()?nullptr:profile->second);if(result==PhotoshopResult::Cancelled)return;if(result==PhotoshopResult::Imported&&!destination)target=current();}
     if(images.isEmpty())return;
     QStringList pdfErrors;

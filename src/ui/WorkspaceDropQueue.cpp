@@ -19,6 +19,12 @@ WorkspaceDropQueue::~WorkspaceDropQueue(){impl_->retry.stop();}
 WorkspaceDropQueue* WorkspaceDropQueue::find(QObject* parent){if(parent)for(auto* child:parent->children())if(auto* queue=dynamic_cast<WorkspaceDropQueue*>(child))return queue;return nullptr;}
 bool WorkspaceDropQueue::idle()const{return !impl_->running&&impl_->pending.empty()&&!impl_->completing;}
 bool WorkspaceDropQueue::waitingFor(QObject* target)const{return target&&impl_->waitingActive&&impl_->waiting==target;}
+const QObject* WorkspaceDropQueue::imagesDestination()const{
+    if(!impl_->running)return nullptr;
+    const auto& paths=impl_->running->paths;
+    for(auto i=impl_->index;i<paths.size();++i){const auto suffix=QFileInfo(paths[i]).suffix().toLower();if(suffix!="psd"&&suffix!="psb"&&suffix!="comp")return impl_->running->destination;}
+    return nullptr;
+}
 std::optional<Pixel> WorkspaceDropQueue::background()const{return impl_->running?impl_->running->background:std::nullopt;}
 void WorkspaceDropQueue::enqueue(WorkspaceDropRequest request){if(request.paths.isEmpty()&&!request.completed)return;impl_->pending.push_back(std::move(request));drain();}
 void WorkspaceDropQueue::finish(){

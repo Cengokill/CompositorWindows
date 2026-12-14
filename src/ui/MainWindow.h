@@ -99,6 +99,8 @@ public:
 private:
     bool warp_,refreshing_{};
     bool managingProjectOpen_{},selectingProjectForOpen_{};
+    // The tab images are headed to while a Photoshop file of the same import or drop opens.
+    const QObject* importDestination_{};
     QTabWidget* tabs_{};
     QTreeWidget* layers_{};
     QDockWidget* gifTimeline_{};
