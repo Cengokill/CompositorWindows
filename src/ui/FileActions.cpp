@@ -175,9 +175,7 @@ QStringList nativeImportPaths(HWND owner,const QString& directory,bool includePd
 }
 QString nativeSavePath(HWND owner,const QString& directory,const QString& suggested,const wchar_t* filter,const wchar_t* title,const wchar_t* defExt){
     std::wstring buffer(32768,L'\0');
-    // A full path keeps its folder: Windows may otherwise open the one used last instead of the initial directory.
-    const QFileInfo offered(suggested);
-    const auto name=(offered.isAbsolute()?QDir::toNativeSeparators(suggested):offered.fileName()).toStdWString();
+    const auto name=ui::saveFieldText(suggested).toStdWString();
     if(!name.empty()&&name.size()+1<buffer.size())std::copy(name.begin(),name.end(),buffer.begin());
     const auto initial=directory.toStdWString();
     OPENFILENAMEW dialog{};
@@ -266,6 +264,17 @@ QString chooseNativeProjectDestination(MainWindow* window,const QString& suggest
     if(path.isEmpty())return {};
     if(!path.endsWith(".comp",Qt::CaseInsensitive))path+=".comp";
     return path;
+}
+// Where Save starts for a document opened from an image: beside it, or in Downloads once its folder is gone, under its
+// name. An existing project is numbered past: the picker steps into a .comp folder instead of offering to replace it.
+QString imageProjectSuggestion(const QString& sourceImage){
+    const QFileInfo source(sourceImage);
+    const bool beside=source.dir().exists();
+    const QDir folder=beside?source.dir():QDir(MainWindow::userDownloadsDirectory());
+    const auto stem=source.completeBaseName();
+    auto name=stem+".comp";
+    for(int number=2;folder.exists(name);++number)name=stem+' '+QString::number(number)+".comp";
+    return beside?folder.filePath(name):name;
 }
 // The Format entry that writes a file of this kind back out, or empty when there is none.
 QString exportFormatForSuffix(const QString& suffix){
@@ -849,7 +858,7 @@ void MainWindow::focusStackImages(){
     if(injected.isValid()){focusStackSelectedImages(injected.toStringList());return;}
     pickNativeImages(this,userDownloadsDirectory(),false,[](MainWindow* window,QStringList paths){window->focusStackSelectedImages(paths);});
 }
-bool MainWindow::saveProject(bool saveAs){cropDraft_.reset();cropDrag_.reset();if(transformSession_&&transformSession_->persistent)applyTransformSession();auto*p=current();if(!p||!p->document||p->importing||p->projectBusy)return false;if(!p->saveJob.isNull()){statusBar()->showMessage("A save is already in progress",5000);return false;}auto path=p->path;if(path.isEmpty()||saveAs){const QFileInfo source(path.isEmpty()?p->sourceImage:QString());const bool named=!source.filePath().isEmpty(),beside=named&&source.dir().exists();const QString offered=named?source.completeBaseName()+".comp":path.isEmpty()?QString("Untitled.comp"):path;path=chooseNativeProjectDestination(this,beside?source.dir().filePath(offered):offered,beside);if(path.isEmpty())return false;}for(const auto& other:projects_)if(!other->savePath.isEmpty()&&QDir::cleanPath(other->savePath).compare(QDir::cleanPath(path),Qt::CaseInsensitive)==0){statusBar()->showMessage("Another open project is already saving to this location",5000);return false;}startProjectSave(*p,path);return true;}
+bool MainWindow::saveProject(bool saveAs){cropDraft_.reset();cropDrag_.reset();if(transformSession_&&transformSession_->persistent)applyTransformSession();auto*p=current();if(!p||!p->document||p->importing||p->projectBusy)return false;if(!p->saveJob.isNull()){statusBar()->showMessage("A save is already in progress",5000);return false;}auto path=p->path;if(path.isEmpty()||saveAs){const auto offered=!path.isEmpty()?path:p->sourceImage.isEmpty()?QString("Untitled.comp"):imageProjectSuggestion(p->sourceImage);path=chooseNativeProjectDestination(this,offered,path.isEmpty()&&QDir::isAbsolutePath(offered));if(path.isEmpty())return false;}for(const auto& other:projects_)if(!other->savePath.isEmpty()&&QDir::cleanPath(other->savePath).compare(QDir::cleanPath(path),Qt::CaseInsensitive)==0){statusBar()->showMessage("Another open project is already saving to this location",5000);return false;}startProjectSave(*p,path);return true;}
 void MainWindow::startProjectSave(EditorProject& project,const QString& path){
     // The snapshot is the document value and revision captured here on the UI thread. The
     // worker never reads the live project, and edits after this point stay unsaved.

@@ -431,5 +431,8 @@ int main(int argc,char**argv){
     test("missing_source_folder_keeps_the_name",[]{QTemporaryDir input;require(QDir(input.path()).mkdir("gone"),"Fixture folder");const auto source=writeImage(input,"gone/photo.png",imaging::ImageFormat::Png);MainWindow window(true);window.openPath(source);imported(window);
         require(QDir(input.filePath("gone")).removeRecursively(),"Fixture removal");require(saveSuggestion(window)==inDownloads("photo.comp"),"Save lost the image name");
         exportOnce(window);require(offered(window)==inDownloads("photo.png"),"Export lost the image name");});
+    test("existing_project_is_not_offered",[]{QTemporaryDir input;const auto source=writeImage(input,"photo.png",imaging::ImageFormat::Png);require(QDir(input.path()).mkdir("photo.comp"),"Fixture folder");MainWindow window(true);window.openPath(source);imported(window);
+        require(saveSuggestion(window)==beside(source,"photo 2.comp"),"Save offers an existing project");require(QDir(input.path()).mkdir("photo 2.comp"),"Fixture folder");require(saveSuggestion(window)==beside(source,"photo 3.comp"),"Save offers an existing numbered project");});
+    test("save_picker_text_keeps_an_absolute_folder",[]{require(ui::saveFieldText("C:/pictures/photo.png")=="C:\\pictures\\photo.png","The picker loses the suggested folder");require(ui::saveFieldText("photo.comp")=="photo.comp"&&ui::saveFieldText("folder/photo.comp")=="photo.comp"&&ui::saveFieldText(QString()).isEmpty(),"A relative suggestion is not reduced to its name");});
     std::cout<<"Export UI "<<passed<<" passed, "<<failed<<" failed\n";return failed?1:0;
 }

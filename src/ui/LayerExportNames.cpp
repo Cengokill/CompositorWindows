@@ -1,4 +1,6 @@
 #include "LayerExportNames.h"
+#include <QDir>
+#include <QFileInfo>
 #include <QRegularExpression>
 
 namespace compositor::ui {
@@ -10,5 +12,9 @@ QString layerExportStem(QString name){
     if(name.isEmpty()||name.startsWith(QLatin1Char('.'))||reserved.match(name).hasMatch())name=name.isEmpty()?QStringLiteral("Layer"):QStringLiteral("Layer ")+name;
     if(name.size()>120){name.truncate(120);if(name.back().isHighSurrogate())name.chop(1);trim(name);}
     return name;
+}
+QString saveFieldText(const QString& suggested){
+    const QFileInfo offered(suggested);
+    return offered.isAbsolute()?QDir::toNativeSeparators(suggested):offered.fileName();
 }
 }
