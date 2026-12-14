@@ -80,6 +80,9 @@ struct EditorProject {
     std::string brushLayerId;
     QString path;
     QString defaultTitle{"Untitled"};
+    // The image the document was opened from and the format it was last exported in. Session only, never saved in a
+    // project. Undo never empties a tab again, so both stay with the document.
+    QString sourceImage,exportFormat;
     // Save activity is separate from projectBusy: edits remain allowed while the snapshot is written.
     QPointer<ui::ProjectSaveJob> saveJob;
     QString saveError;
