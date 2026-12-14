@@ -1,6 +1,8 @@
 #include "ui/MainWindow.h"
 #include "ui/ExportProgressDialog.h"
 #include "ui/LayerExportNames.h"
+#include "ui/ImportActions.h"
+#include "ui/WorkspaceDropQueue.h"
 #include "imaging/cmyk.h"
 #include "../cmyk/Fixtures.h"
 #include "../cmyk/ProfileFixture.h"
@@ -17,15 +19,19 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPushButton>
 #include <QSettings>
 #include <QSlider>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -91,12 +97,32 @@ bool isBlue(const QColor& color){return color.blue()>=150&&color.red()<=60&&colo
 QPoint inDialog(QWidget* dialog,QWidget* child,QPoint at){return child->mapTo(dialog,at);}
 QMessageBox* shown(MainWindow& window,const char* name){auto* box=window.findChild<QMessageBox*>(name);return box&&box->isVisible()?box:nullptr;}
 void press(QMessageBox* box,const char* text){for(auto* button:box->buttons())if(button->text()==text){button->click();return;}throw std::runtime_error(std::string("Message box has no button ")+text);}
+void until(const std::function<bool()>& ready,const char* text){QElapsedTimer waited;waited.start();while(!ready()){QApplication::processEvents();require(waited.elapsed()<15000,text);QThread::msleep(5);}}
+void imported(MainWindow& window){QApplication::processEvents();until([&]{auto* drops=ui::WorkspaceDropQueue::find(&window);auto* queue=ui::ImportQueue::find(&window);return (!drops||drops->idle())&&(!queue||queue->idle());},"Import did not finish");QApplication::processEvents();}
+QString writeImage(const QTemporaryDir& directory,const QString& name,imaging::ImageFormat format){const auto path=directory.filePath(name);imaging::RgbaImage image{8,6,32,std::vector<uint8_t>(8*6*4,255)};imaging::ExportOptions options;options.format=format;imaging::WicCodec::encode(std::filesystem::path(path.toStdWString()),image,options);return path;}
+QString writePsd(const QTemporaryDir& directory,const QString& name){std::vector<uint8_t> bytes{'8','B','P','S',0,1,0,0,0,0,0,0,0,3,0,0,0,1,0,0,0,1,0,8,0,3};bytes.insert(bytes.end(),14,0);bytes.insert(bytes.end(),{255,0,0});const auto path=directory.filePath(name);QFile file(path);require(file.open(QIODevice::WriteOnly)&&file.write(reinterpret_cast<const char*>(bytes.data()),qint64(bytes.size()))==qint64(bytes.size()),"PSD fixture");return path;}
+QString tabTitle(MainWindow& window){auto* tabs=window.findChild<QTabWidget*>();require(tabs,"Project tabs exist");return tabs->tabText(tabs->currentIndex());}
+QAction* command(MainWindow& window,const char* id){for(auto* action:window.findChildren<QAction*>())if(action->property("commandId").toString()==id)return action;throw std::runtime_error(std::string("Command absent ")+id);}
+QString offered(MainWindow& window){return QDir::cleanPath(window.property("lastNativeSaveSuggestion").toString());}
+QString inDownloads(const QString& name){return QDir::cleanPath(QDir(MainWindow::userDownloadsDirectory()).filePath(name));}
+QString beside(const QString& source,const QString& name){return QDir::cleanPath(QFileInfo(source).dir().filePath(name));}
+// Opens Export Image, returns the format it starts on, then saves as `pick` to `destination`. An empty destination
+// cancels at the native picker, which still records where it would have started.
+QString exportOnce(MainWindow& window,const QString& destination={},const char* pick=nullptr){
+    window.setProperty("lastNativeSaveSuggestion",QString());window.setProperty("testNativeSavePath",destination);window.setProperty("nativePickerInProgress",destination.isEmpty());
+    QString started;int stage=0;
+    drive(window,[&]{auto* dialog=window.findChild<QDialog*>("imageExportDialog");if(!dialog)return;auto* format=control<QComboBox>(dialog,"exportFormat");auto* save=control<QDialogButtonBox>(dialog,"exportButtons")->button(QDialogButtonBox::Save);
+        if(stage==0){started=format->currentText();if(pick)format->setCurrentIndex(format->findText(pick));stage=1;}else if(stage==1&&save->isEnabled()){stage=2;save->click();}});
+    require(stage==2,"Export did not reach the destination picker");window.setProperty("nativePickerInProgress",false);window.setProperty("testNativeSavePath",QString());return started;
+}
+QString saveSuggestion(MainWindow& window){window.setProperty("lastNativeSaveSuggestion",QString());window.setProperty("testNativeSavePath",QString());window.setProperty("nativePickerInProgress",true);command(window,"file.save")->trigger();window.setProperty("nativePickerInProgress",false);return offered(window);}
+QString storedFormat(){return QSettings().value("lastExportFormat").toString();}
 }
 int main(int argc,char**argv){
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);QApplication app(argc,argv);QTemporaryDir settings;
     QCoreApplication::setOrganizationName("CompositorExportTests");QCoreApplication::setApplicationName("IsolatedExportUi");
     QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings.path());
-    int passed=0,failed=0;auto test=[&](const char* name,const std::function<void()>& run){try{run();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&error){++failed;std::cout<<"FAIL "<<name<<": "<<error.what()<<'\n';}};
+    int passed=0,failed=0;auto test=[&](const char* name,const std::function<void()>& run){QSettings().remove("lastExportFormat");try{run();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&error){++failed;std::cout<<"FAIL "<<name<<": "<<error.what()<<'\n';}};
     test("channel_pack_cancel",[]{MainWindow window(true);auto& project=window.addProject(blank(32,32));const auto before=project.document;int stage=0;drive(window,[&]{auto* dialog=window.findChild<QDialog*>("imageExportDialog");if(!dialog)return;auto* format=control<QComboBox>(dialog,"exportFormat");auto* buttons=control<QDialogButtonBox>(dialog,"exportButtons");if(stage==0){format->setCurrentIndex(format->findText("Channel Pack"));control<QComboBox>(dialog,"exportChannelRed")->setCurrentIndex(1);stage=1;}else if(stage==1&&buttons->button(QDialogButtonBox::Save)->isEnabled()){require(dialog->property("readyExportPath").toString().endsWith(".png"),"Channel Pack did not prepare PNG");stage=2;buttons->button(QDialogButtonBox::Cancel)->click();}});require(stage==2&&project.document==before&&!project.projectBusy&&project.history.undoCount()==0,"Channel Pack cancel changed project");});
     test("png_settings_and_channel_pack",[]{MainWindow window(true);auto& project=window.addProject(blank(32,32));const auto before=project.document;int stage=0;drive(window,[&]{auto* dialog=window.findChild<QDialog*>("imageExportDialog");if(!dialog)return;auto* format=control<QComboBox>(dialog,"exportFormat");auto* alpha=control<QCheckBox>(dialog,"exportPngTransparency");auto* interlace=control<QCheckBox>(dialog,"exportPngInterlaced");auto* matte=well(dialog);auto* buttons=control<QDialogButtonBox>(dialog,"exportButtons");auto* save=buttons->button(QDialogButtonBox::Save);
         if(stage==0){require(alpha->isChecked()&&!interlace->isChecked()&&!alpha->isHidden()&&!interlace->isHidden()&&!matte->isHidden()&&!matte->isEnabled()&&matte->color()==QColor(Qt::white),"Incorrect default PNG settings");alpha->setChecked(false);interlace->setChecked(true);require(!matte->isHidden()&&matte->isEnabled()&&!save->isEnabled(),"PNG settings did not activate the swatch and invalidate preview");stage=1;}
@@ -371,5 +397,42 @@ int main(int argc,char**argv){
         const auto pair=stem(QString(119,QLatin1Char('x'))+QString(QChar(0xD83D))+QChar(0xDE00));
         require(pair==QString(119,QLatin1Char('x')),"A surrogate pair is cut in half");
     });
+    test("source_image_names_export_and_save",[]{QTemporaryDir input;const auto source=writeImage(input,QString::fromUtf8("été 画像.jpeg"),imaging::ImageFormat::Jpeg);MainWindow window(true);window.openPath(source);imported(window);
+        require(tabTitle(window).contains(QString::fromUtf8("été 画像")),"The tab is not named after the image");
+        require(exportOnce(window)=="JPEG","Export does not start on the source format");require(offered(window)==beside(source,QString::fromUtf8("été 画像.jpeg")),"Export does not start on the source file");
+        exportOnce(window,{},"PNG");require(offered(window)==beside(source,QString::fromUtf8("été 画像.png")),"Another format does not keep the source name and folder");
+        require(storedFormat().isEmpty(),"A cancelled export changed the remembered format");
+        require(saveSuggestion(window)==beside(source,QString::fromUtf8("été 画像.comp")),"Save does not start beside the source image");});
+    test("export_format_remembered_after_success",[]{QTemporaryDir input;const auto png=writeImage(input,"first.png",imaging::ImageFormat::Png);const auto other=writeImage(input,"second.png",imaging::ImageFormat::Png);const auto psd=writePsd(input,"third.psd");
+        MainWindow window(true);window.openPath(png);imported(window);require(exportOnce(window,input.filePath("out.tif"),"TIFF")=="PNG","A PNG source does not start on PNG");
+        require(storedFormat()=="TIFF","A completed export was not remembered");require(exportOnce(window)=="TIFF","The document forgot the format it was exported in");
+        MainWindow next(true);next.addProject(blank(32,32));require(exportOnce(next)=="TIFF"&&offered(next)==inDownloads("Untitled.tif"),"A new document does not start on the remembered format");
+        MainWindow fromPng(true);fromPng.openPath(other);imported(fromPng);require(exportOnce(fromPng)=="PNG","The source format does not win over the remembered one");
+        MainWindow fromPsd(true);fromPsd.openPath(psd);imported(fromPsd);require(exportOnce(fromPsd)=="TIFF"&&offered(fromPsd)==beside(psd,"third.tif"),"An unsupported source format does not fall back to the remembered one");});
+    test("saved_project_takes_over_naming",[]{QTemporaryDir input,output;const auto source=writeImage(input,"photo.png",imaging::ImageFormat::Png);const auto project=output.filePath("poster.comp");MainWindow window(true);window.openPath(source);imported(window);
+        window.setProperty("testNativeSavePath",project);command(window,"file.save")->trigger();until([&]{return QFileInfo(project).isDir()&&tabTitle(window)=="poster.comp";},"Project save did not finish");
+        exportOnce(window);require(offered(window)==inDownloads("poster.png"),"The saved project does not name the export");
+        MainWindow reopened(true);reopened.openPath(project);exportOnce(reopened);require(offered(reopened)==inDownloads("poster.png"),"A reopened project kept the image source");});
+    test("importing_keeps_the_document_source",[]{QTemporaryDir input;const auto first=writeImage(input,"first.png",imaging::ImageFormat::Png);const auto second=writeImage(input,"second.jpg",imaging::ImageFormat::Jpeg);
+        MainWindow window(true);window.importSelectedImages({first,second});imported(window);require(exportOnce(window)=="PNG"&&offered(window)==beside(first,"first.png"),"A multi-file open does not start from its first image");
+        window.importSelectedImages({second});imported(window);require(exportOnce(window)=="PNG"&&offered(window)==beside(first,"first.png"),"A later import replaced the source");
+        MainWindow blankDocument(true);blankDocument.addProject(blank(32,32));blankDocument.importSelectedImages({second});imported(blankDocument);require(exportOnce(blankDocument)=="PNG"&&offered(blankDocument)==inDownloads("Untitled.png"),"An import into an existing document became its source");
+        MainWindow dropped(true);dropped.receiveDropPaths({second});imported(dropped);require(exportOnce(dropped)=="JPEG"&&offered(dropped)==beside(second,"second.jpg"),"A dropped or command-line image was not remembered");});
+    test("source_survives_editing",[]{QTemporaryDir input;const auto source=writeImage(input,"photo.jpg",imaging::ImageFormat::Jpeg);MainWindow window(true);window.openPath(source);imported(window);
+        command(window,"layer.new")->trigger();command(window,"edit.undo")->trigger();command(window,"edit.redo")->trigger();require(exportOnce(window)=="JPEG"&&offered(window)==beside(source,"photo.jpg"),"Editing, undo or redo lost the source");});
+    test("temporary_dropped_image_has_no_source",[]{MainWindow window(true);window.show();QApplication::processEvents();QImage image(7,5,QImage::Format_RGBA8888);image.fill(Qt::green);QMimeData mime;mime.setImageData(image);
+        const QPoint middle(window.width()/2,window.height()/2);QDragEnterEvent enter(middle,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(&window,&enter);QDropEvent drop(middle,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(&window,&drop);require(drop.isAccepted(),"Image drop refused");imported(window);
+        exportOnce(window);require(offered(window)==inDownloads("Untitled.png"),"A temporary dropped image became the source");});
+    test("photoshop_source",[]{QTemporaryDir input;const auto path=writePsd(input,"layered.psd");
+        MainWindow window(true);window.openPath(path);imported(window);require(exportOnce(window)=="PNG"&&offered(window)==beside(path,"layered.png"),"A Photoshop document does not start from its file");});
+    test("channel_pack_stays_with_its_document",[]{QTemporaryDir output;MainWindow window(true);window.addProject(blank(32,32));exportOnce(window,output.filePath("pack.png"),"Channel Pack");
+        require(exportOnce(window)=="Channel Pack","The document forgot Channel Pack");require(storedFormat().isEmpty(),"Channel Pack was remembered for other documents");
+        MainWindow next(true);next.addProject(blank(32,32));require(exportOnce(next)=="PNG","A new document starts on Channel Pack");});
+    test("missing_source_folder_keeps_the_name",[]{QTemporaryDir input;require(QDir(input.path()).mkdir("gone"),"Fixture folder");const auto source=writeImage(input,"gone/photo.png",imaging::ImageFormat::Png);MainWindow window(true);window.openPath(source);imported(window);
+        require(QDir(input.filePath("gone")).removeRecursively(),"Fixture removal");require(saveSuggestion(window)==inDownloads("photo.comp"),"Save lost the image name");
+        exportOnce(window);require(offered(window)==inDownloads("photo.png"),"Export lost the image name");});
+    test("existing_project_is_not_offered",[]{QTemporaryDir input;const auto source=writeImage(input,"photo.png",imaging::ImageFormat::Png);require(QDir(input.path()).mkdir("photo.comp"),"Fixture folder");MainWindow window(true);window.openPath(source);imported(window);
+        require(saveSuggestion(window)==beside(source,"photo 2.comp"),"Save offers an existing project");require(QDir(input.path()).mkdir("photo 2.comp"),"Fixture folder");require(saveSuggestion(window)==beside(source,"photo 3.comp"),"Save offers an existing numbered project");});
+    test("save_picker_text_keeps_an_absolute_folder",[]{require(ui::saveFieldText("C:/pictures/photo.png")=="C:\\pictures\\photo.png","The picker loses the suggested folder");require(ui::saveFieldText("photo.comp")=="photo.comp"&&ui::saveFieldText("folder/photo.comp")=="photo.comp"&&ui::saveFieldText(QString()).isEmpty(),"A relative suggestion is not reduced to its name");});
     std::cout<<"Export UI "<<passed<<" passed, "<<failed<<" failed\n";return failed?1:0;
 }

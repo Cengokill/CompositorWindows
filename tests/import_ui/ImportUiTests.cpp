@@ -765,6 +765,17 @@ int main(int argc,char**argv){QApplication app(argc,argv);int passed=0,failed=0;
         require(other.document&&other.document->layers.empty(),"File import followed the tab selected while the picker was open");
         require(window.findChildren<QFileDialog*>().isEmpty(),"Pinned File import used a Qt file dialog");
     });
+    // Opening the PSD replaces the empty welcome tab the import started from; the image must still arrive.
+    for(const bool dropped:{false,true})test(dropped?"welcome_drop_photoshop_with_image_keeps_both":"welcome_import_photoshop_with_image_keeps_both",[&,dropped]{
+        QTemporaryDir input;const auto psd=input.filePath("mixed.psd");{const QByteArray bytes("8BPS\0\1\0\0\0\0\0\0\0\3\0\0\0\1\0\0\0\1\0\10\0\3\0\0\0\0\0\0\0\0\0\0\0\0\0\0\377\0\0",43);QFile file(psd);require(file.open(QIODevice::WriteOnly)&&file.write(bytes)==bytes.size(),"PSD fixture");}
+        MainWindow window(true);window.show();QApplication::processEvents();
+        if(dropped){QMimeData mime;mime.setUrls({QUrl::fromLocalFile(psd),QUrl::fromLocalFile(first)});require(drop(window,mime,QPoint(window.width()/2,window.height()/2)),"Drop refused");}
+        else{window.setProperty("testNativeImportPaths",QStringList{psd,first});for(auto* action:window.findChildren<QAction*>())if(action->property("commandId").toString()=="file.import")action->trigger();}
+        until([&]{return ui::ImportQueue::find(&window)!=nullptr;});finish(window);
+        auto* tabs=window.findChild<QTabWidget*>();require(tabs,"Tabs missing");
+        QStringList titles;for(int i=0;i<tabs->count();++i)titles<<tabs->tabText(i);
+        require(tabs->count()==2&&titles.join('|').contains("mixed.psd")&&titles.join('|').contains(QFileInfo(first).completeBaseName()),("The PSD and the image did not each open: "+titles.join('|').toStdString()).c_str());
+    });
     test("save_project_as_uses_native_path_without_qt_dialog",[&]{
         const auto dest=temporary.filePath("saved-native.comp");
         MainWindow window(true);auto& project=window.addProject(document(32,24),"Untitled");window.show();QApplication::processEvents();

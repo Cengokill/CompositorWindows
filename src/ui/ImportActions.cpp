@@ -263,6 +263,7 @@ ImportResult prepareImportBatch(ImportState state,const ImportBatch& batch,const
             }
             options.remainingPixels=budget-used;
             if (isPdfImport(path)) {
+                const bool createsDocument = !result.after.document;
                 const auto prepared = batch.pdfs.find(path);
                 if (prepared != batch.pdfs.end()) {
                     if (!prepared->second.error.isEmpty()) {
@@ -279,6 +280,7 @@ ImportResult prepareImportBatch(ImportState state,const ImportBatch& batch,const
                     appendPdfPages(result, pdf, path, point, options);
                     for (const auto& page : pdf.pages) workingBytes -= page->retainedBytes();
                 }
+                if (createsDocument) result.documentSource = path;
                 continue;
             }
             const auto adjustments=batch.rawAdjustments.find(path);
@@ -335,7 +337,7 @@ ImportResult prepareImportBatch(ImportState state,const ImportBatch& batch,const
                     Layer under;under.id=newId();under.name="Background";under.raster=Raster::filled(document.width,document.height,*batch.background);under.transform={0,0,double(document.width),double(document.height)};
                     document.layers.push_back(std::move(under));result.addedBackground=true;
                 }
-                result.after.document=std::move(document);
+                result.after.document=std::move(document);result.documentSource=path;
             }
             auto& document=*result.after.document;
             const Point center=point.value_or(Point{document.width/2.,document.height/2.});
@@ -354,6 +356,7 @@ ImportResult prepareImportBatch(ImportState state,const ImportBatch& batch,const
         }
     }
     if(cancelled())result.cancelled=true;
+    if(batch.lifetime)result.documentSource.clear();
     if(result.cancelled){result.after=result.before;result.imported=0;result.cameraRawLayer.clear();result.expandedGroups.clear();result.errors.clear();}
     if(result.after.document)validateDocument(*result.after.document);
     return result;
