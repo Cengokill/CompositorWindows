@@ -49,6 +49,8 @@ public:
     bool idle()const;
     std::optional<Pixel> background()const;
     bool waitingFor(QObject*)const;
+    // The running request's destination while images are still to be placed in it, else null.
+    const QObject* imagesDestination()const;
     static WorkspaceDropQueue* find(QObject* parent);
 private:
     struct Impl;
