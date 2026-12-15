@@ -23,10 +23,10 @@ Bounds bounds(const Transform& transform,double x,double y,double width,double h
 }
 std::vector<Bounds> paintedBounds(const Document& doc,double units=1,const LayerRenderPreview* preview=nullptr){
     std::unordered_map<std::string,const Layer*> byId;for(const auto& layer:doc.layers)byId.emplace(layer.id,&layer);
-    std::vector<Bounds> result;
+    std::vector<Bounds> result;const auto shown=shownLayerIds(doc);
     for(const auto& layer:doc.layers){
         const Layer& visual=preview&&preview->layer.id==layer.id?preview->layer:layer;
-        if(!visual.raster||!visual.visible||visual.opacity==0)continue;bool visible=true;auto parent=visual.parentId;while(!parent.empty()){auto ancestor=byId.at(parent);if(!ancestor->visible){visible=false;break;}parent=ancestor->parentId;}if(visible){auto source=preview&&preview->layer.id==layer.id&&preview->imageSource?preview->imageSource:graphics::samplingSource(visual.raster);const int level=visual.transform.sampling==Transform::Sampling::Nearest?0:graphics::DownsampleCache::levelFor(visual.transform.width/(units*source->width));auto grid=graphics::samplingGrid(*source,level);result.push_back(bounds(visual.transform,double(grid.x)/source->width,double(grid.y)/source->height,double(grid.width*grid.step)/source->width,double(grid.height*grid.step)/source->height));}}
+        if(!visual.raster||!visual.visible||visual.opacity==0||(!shown.contains(layer.id)&&!(preview&&preview->layer.id==layer.id&&layer.maskSourceId.empty())))continue;bool visible=true;auto parent=visual.parentId;while(!parent.empty()){auto ancestor=byId.at(parent);if(!ancestor->visible){visible=false;break;}parent=ancestor->parentId;}if(visible){auto source=preview&&preview->layer.id==layer.id&&preview->imageSource?preview->imageSource:graphics::samplingSource(visual.raster);const int level=visual.transform.sampling==Transform::Sampling::Nearest?0:graphics::DownsampleCache::levelFor(visual.transform.width/(units*source->width));auto grid=graphics::samplingGrid(*source,level);result.push_back(bounds(visual.transform,double(grid.x)/source->width,double(grid.y)/source->height,double(grid.width*grid.step)/source->width,double(grid.height*grid.step)/source->height));}}
     return result;
 }
 bool touches(const std::vector<Bounds>& painted,double x,double y,double width,double height){return std::any_of(painted.begin(),painted.end(),[&](Bounds b){return b.right>x&&b.bottom>y&&b.left<x+width&&b.top<y+height;});}

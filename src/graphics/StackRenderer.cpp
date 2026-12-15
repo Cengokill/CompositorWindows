@@ -575,7 +575,8 @@ public:
             if(!l.parentId.empty())info.parent=ids.at(l.parentId);if(!l.maskSourceId.empty())info.source=ids.at(l.maskSourceId);
             children[size_t(info.parent+1)].push_back(int(i));}
         for(size_t i=0;i<layers.size();++i){auto parent=layers[i].parent;while(parent>=0){layers[i].ancestors.push_back(parent);parent=layers[size_t(parent)].parent;}}
-        auto visit=[&](auto&& self,int parent)->void{for(int index:children[size_t(parent+1)]){const auto& l=layers[size_t(index)].layer;if(!l.visible)continue;
+        const auto shown=shownLayerIds(d);
+        auto visit=[&](auto&& self,int parent)->void{for(int index:children[size_t(parent+1)]){const auto& l=layers[size_t(index)].layer;if(!shown.contains(l.id))continue;
                 if(l.group)self(self,index);else order.push_back(index);}};visit(visit,-1);
         for(size_t i=0;i<order.size();++i){int base=order[i];const auto& b=layers[size_t(base)];if(b.source>=0||!b.layer.adjustmentJson.empty())continue;
             for(size_t j=i+1;j<order.size();++j){int child=order[j];const auto& c=layers[size_t(child)];if(c.source!=base||c.parent!=b.parent)break;

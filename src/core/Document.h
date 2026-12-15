@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace compositor {
@@ -223,6 +224,7 @@ inline constexpr std::uint64_t maxRasterPixels = 100'000'000;
 // One imported raster plus four Split to Layers channel copies of a max-size image.
 inline constexpr std::uint64_t maxDocumentImagePixels = 5 * maxRasterPixels;
 void validateDocument(const Document&);
+std::unordered_set<std::string> shownLayerIds(const Document&);
 Pixel blendPixel(Pixel destination,Pixel source,Blend mode);
 class IRasterBackend {
 public:

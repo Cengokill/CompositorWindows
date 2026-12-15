@@ -230,6 +230,24 @@ void validateDocument(const Document& d) {
         if (guide.id.empty() || !guideIds.insert(guide.id).second || !std::isfinite(guide.position) || std::abs(guide.position) > 1000000)
             throw std::runtime_error("Invalid guide");
 }
+std::unordered_set<std::string> shownLayerIds(const Document& d) {
+    std::unordered_map<std::string, std::vector<const Layer*>> children;
+    for (const auto& layer : d.layers) children[layer.parentId].push_back(&layer);
+    std::unordered_set<std::string> shown;
+    const auto visit = [&](const auto& self, const std::string& parent, int depth) -> void {
+        if (depth > 64) return;
+        std::unordered_set<std::string> below;
+        for (const auto* layer : children[parent]) {
+            const bool baseHidden = !layer->maskSourceId.empty() && below.contains(layer->maskSourceId) && !shown.contains(layer->maskSourceId);
+            below.insert(layer->id);
+            if (!layer->visible || baseHidden) continue;
+            shown.insert(layer->id);
+            if (layer->group) self(self, layer->id, depth + 1);
+        }
+    };
+    visit(visit, {}, 0);
+    return shown;
+}
 Pixel blendPixel(Pixel dst,Pixel src,Blend mode){double da=dst.a/255.,sa=src.a/255.;if(sa==0)return dst;if(da==0)return src;Color b{dst.r/(255.*da),dst.g/(255.*da),dst.b/(255.*da)},s{src.r/(255.*sa),src.g/(255.*sa),src.b/(255.*sa)},v{};switch(mode){case Blend::Hue:v=setLum(setSat(s,sat(b)),lum(b));break;case Blend::Saturation:v=setLum(setSat(b,sat(s)),lum(b));break;case Blend::Color:v=setLum(s,lum(b));break;case Blend::Luminosity:v=setLum(b,lum(s));break;default:for(int i=0;i<3;++i)v[i]=separable(b[i],s[i],mode);}Pixel out;out.a=byte((sa+da-sa*da)*255);out.r=std::min(out.a,byte(255*(sa*(1-da)*s[0]+da*(1-sa)*b[0]+sa*da*v[0])));out.g=std::min(out.a,byte(255*(sa*(1-da)*s[1]+da*(1-sa)*b[1]+sa*da*v[1])));out.b=std::min(out.a,byte(255*(sa*(1-da)*s[2]+da*(1-sa)*b[2]+sa*da*v[2])));return out;}
 
 void History::begin(std::string name,const std::optional<Document>& d,const std::string& active) {
