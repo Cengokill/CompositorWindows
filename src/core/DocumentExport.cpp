@@ -255,6 +255,7 @@ Document isolateLayerForExport(const Document& document, const std::string& id) 
     }
     Document isolated = document;
     isolated.layers.clear();
+    isolated.hiddenBasesClip = true;
     for (std::size_t i = 0; i < document.layers.size(); ++i) {
         if (!keep[i]) continue;
         isolated.layers.push_back(document.layers[i]);
@@ -333,6 +334,7 @@ imaging::StreamingExportResult exportChannelPackAtomic(const Document& document,
         const auto find = [&](const std::string& key) { return std::find_if(document.layers.begin(), document.layers.end(), [&](const Layer& l) { return l.id == key; }); };
         if (find(id) == document.layers.end()) throw std::invalid_argument("Channel source layer is missing");
         isolated[c] = document;
+        isolated[c].hiddenBasesClip = true;
         for (auto& layer : isolated[c].layers) {
             bool ancestor = false, descendant = false;
             auto current = find(id);

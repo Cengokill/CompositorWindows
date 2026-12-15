@@ -319,6 +319,22 @@ int main(){
         d.layers[1].opacity=1;auto third=alphaLayer("third",{0,255,255,255},false);third.visible=false;d.layers[1].maskSourceId="third";d.layers.push_back(third);alphas(*StackRenderer().render(d,0,0,2,2),{0,0,128,255});});
     test("G-R-004-moving-source-and-own-mask",[]{Document d;auto target=alphaLayer("target",{255,255,255,255},true),source=alphaLayer("source",{255,0,128,255},false);source.visible=false;source.transform.x=1;target.maskSourceId="source";d.layers={target,source};
         alphas(*StackRenderer().render(d,0,0,2,2),{0,255,0,128});d.layers[1].transform.x=0;d.layers[1].mask=mask(128);d.layers[0].mask=mask(128);alphas(*StackRenderer().render(d,0,0,2,2),{64,0,32,64});});
+    test("G-R-004b-hidden-base-hides-clipping-stack",[]{
+        Document d;d.width=4;d.height=1;
+        auto base=layer("base",{255,0,0,255},1,1),first=layer("first",{0,255,0,255},1,1),second=layer("second",{0,0,255,255},1,1),other=layer("other",{255,255,0,255},1,1);
+        first.maskSourceId="base";second.maskSourceId="base";other.transform.x=2;
+        d.layers={base,first,second,other};
+        const auto at=[&](int x){return StackRenderer().render(d,0,0,4,1)->pixel(x,0);};
+        require(at(0)==Pixel{0,0,255,255}&&at(2)==Pixel{255,255,0,255},"stack shows");
+        d.layers[0].visible=false;
+        require(at(0)==Pixel{}&&at(2)==Pixel{255,255,0,255},"hidden base hides its stack only");
+        d.layers[0].visible=true;d.layers[2].visible=false;
+        require(at(0)==Pixel{0,255,0,255},"hidden clipped layer leaves siblings");
+        d.layers[2].visible=true;d.layers[1].visible=false;
+        require(at(0)==Pixel{0,0,255,255},"base and other clipped layer stay");
+        d.layers[0].visible=false;
+        require(at(0)==Pixel{},"hidden base wins over individual flags");
+    });
     test("G-R-005-noncontiguous-links-independent",[]{Document d;auto base=layer("base",{128,0,0,128}),between=layer("between",{0,255,0,255}),child=layer("child",{0,0,255,255});child.maskSourceId="base";d.layers={base,between,child};
         require(StackRenderer().render(d,0,0,1,1)->pixel(0,0)==Pixel{0,127,128,255},"noncontiguous link converted to stack");});
     test("G-R-006-hierarchy-order-and-hidden-parent",[]{Document d;auto bottom=layer("bottom",{255,0,0,255}),top=layer("top",{0,0,255,255}),child=layer("child",{0,255,0,255});Layer folder;folder.id="folder";folder.group=true;child.parentId="folder";

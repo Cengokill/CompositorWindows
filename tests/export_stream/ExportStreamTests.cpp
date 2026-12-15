@@ -370,6 +370,7 @@ void layer_png_isolation(){
     rejects([&]{exportedLayer(d,"missing");});
     // The isolated document keeps only what the export needs. Hidden clipping sources stay, hidden and clipping.
     const auto isolated=isolateLayerForExport(d,green.id);
+    REQUIRE(isolated.hiddenBasesClip);
     REQUIRE(isolated.layers.size()==2&&isolated.layers[0].id==red.id&&!isolated.layers[0].visible&&isolated.layers[1].id==green.id&&isolated.layers[1].visible&&isolated.layers[1].maskSourceId==red.id);
     const auto folderOnly=isolateLayerForExport(d,blue.id);
     REQUIRE(folderOnly.layers.size()==2&&folderOnly.layers[0].id==half.id&&folderOnly.layers[0].visible&&folderOnly.layers[1].id==blue.id&&folderOnly.layers[1].visible);
