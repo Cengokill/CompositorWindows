@@ -199,6 +199,7 @@ struct Document {
     std::optional<Selection> selection;
     std::vector<Guide> guides;
     CmykProfilePtr cmykProfile;
+    bool hiddenBasesClip{};
     bool operator==(const Document&) const = default;
 };
 // Immutable render-only source override. It is never part of Document, history,

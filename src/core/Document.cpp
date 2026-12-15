@@ -238,7 +238,7 @@ std::unordered_set<std::string> shownLayerIds(const Document& d) {
         if (depth > 64) return;
         std::unordered_set<std::string> below;
         for (const auto* layer : children[parent]) {
-            const bool baseHidden = !layer->maskSourceId.empty() && below.contains(layer->maskSourceId) && !shown.contains(layer->maskSourceId);
+            const bool baseHidden = !d.hiddenBasesClip && !layer->maskSourceId.empty() && below.contains(layer->maskSourceId) && !shown.contains(layer->maskSourceId);
             below.insert(layer->id);
             if (!layer->visible || baseHidden) continue;
             shown.insert(layer->id);

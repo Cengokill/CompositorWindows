@@ -414,7 +414,7 @@ void LayerPanelController::syncVisibilityChrome(const std::string& id, bool visi
         QSignalBlocker block(tree_);
         item->setCheckState(0,visible?Qt::Checked:Qt::Unchecked);
         item->setForeground(0,visible?QBrush():QBrush(QColor(125,125,125)));
-        if(const auto state=host_.state();state.document)for(const auto& entry:layers::entries(*state.document,true))if(auto* row=itemWithId(tree_,entry.id);row)row->setForeground(0,entry.visible?QBrush():QBrush(QColor(125,125,125)));
+        if(const auto state=host_.state();state.document){std::unordered_map<std::string,bool> shown;for(const auto& entry:layers::entries(*state.document,true))shown.emplace(entry.id,entry.visible);for(QTreeWidgetItemIterator it(tree_);*it;++it)if(const auto found=shown.find(idOf(*it));found!=shown.end())(*it)->setForeground(0,found->second?QBrush():QBrush(QColor(125,125,125)));}
     }
     tree_->viewport()->update();
     updateLayerVisibilityAccessibility(tree_,id);
