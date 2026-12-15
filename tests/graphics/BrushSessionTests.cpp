@@ -86,7 +86,6 @@ void benchmark(const std::shared_ptr<D3D11BrushCoverage>& accelerator,const char
         std::cout<<"{\"performance_gate\":\"WARP_session_p95\",\"target_ms\":16.7,\"observed_ms\":"<<frameTimes[228]<<",\"met\":"<<(targetMet?"true":"false")<<"}"<<std::endl;}
 }
 }
-// Anti-alias off: every painted pixel is painted fully (up to stroke opacity and selection), and the chosen hardness is ignored.
 void pencil(const std::shared_ptr<D3D11BrushCoverage>& gpu){
     auto settings=red(8.5,0.3);settings.antialiased=false;
     auto alphas=[](const Raster& raster,int low,int high){bool hasHigh=false;for(int y=0;y<raster.height;++y)for(int x=0;x<raster.width;++x){const int a=raster.pixel(x,y).a;require(a==low||a==high,"pencil left a soft pixel");hasHigh|=a==high;}require(hasHigh,"pencil painted nothing");};

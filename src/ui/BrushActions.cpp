@@ -120,7 +120,6 @@ void MainWindow::refreshBrushControls(){
     const double values[]{brushSettings_.radius*2,brushSettings_.hardness*100,brushSettings_.opacity*100};
     for(size_t i=0;i<brushTip_.size();++i)if(brushTip_[i]){QSignalBlocker block(brushTip_[i]);ui::synchronizeNumber(brushTip_[i],values[i]);brushTip_[i]->setEnabled(enabled);}
     for(size_t i=0;i<brushSliders_.size();++i)if(auto* slider=brushSliders_[i]){const QSignalBlocker block(slider);slider->setValue(int(std::lround(values[i+1]*100)));slider->setEnabled(enabled);}
-    // A pencil is always hard: Hardness keeps its value but has nothing to do.
     const bool hardnessEnabled=enabled&&brushSettings_.antialiased;
     if(brushTip_[1])brushTip_[1]->setEnabled(hardnessEnabled);
     if(brushSliders_[0])brushSliders_[0]->setEnabled(hardnessEnabled);

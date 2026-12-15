@@ -22,7 +22,7 @@ struct BrushUniforms {
     std::array<float,4> geometry{0,0,10,0}; // document tile origin x,y,radius,hardness
     std::array<float,4> canvas{256,256,1,0.5f}; // document width,height,AA width,deposition spacing
     std::array<uint32_t,4> counts{}; // populated by render: width,height,settled,total
-    std::array<uint32_t,4> options{}; // soft opacity cap, dynamic segment coverage, aliased (pencil) edges
+    std::array<uint32_t,4> options{}; // soft opacity cap, dynamic segment coverage
 };
 static_assert(sizeof(BrushUniforms)==80 && sizeof(BrushSegment)==32);
 struct BrushTile {

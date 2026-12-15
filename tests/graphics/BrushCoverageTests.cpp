@@ -97,7 +97,6 @@ void softPressureSizeSpacing(D3D11BrushCoverage* warp) {
         }
     }
 }
-// Anti-alias off: a pixel is covered when its center is inside the swept tip, whatever the hardness.
 void pencilCoverage(D3D11BrushCoverage* warp) {
     struct Case {float x0,y0,x1,y1,size0,size1,radius;};
     for(const auto& c:{Case{20.3f,20.7f,20.3f,20.7f,1,1,7},Case{6.3f,9.2f,70.8f,41.6f,1,1,4.5f},Case{8.3f,30.6f,80.7f,33.1f,.25f,1,12}}){
@@ -112,7 +111,6 @@ void pencilCoverage(D3D11BrushCoverage* warp) {
                 const auto value=cpu.preview[size_t(y)*96+x];
                 require(value==0||value==255,"Pencil left a partial pixel");
                 covered+=value==255;
-                // Independent reference: the deepest the center lies inside any disc along the segment.
                 double inside=-1e9;
                 for(int step=0;step<=4000;++step){const double t=step/4000.;
                     const double dx=x+.5-(c.x0+(c.x1-c.x0)*t),dy=y+.5-(c.y0+(c.y1-c.y0)*t);
@@ -122,7 +120,6 @@ void pencilCoverage(D3D11BrushCoverage* warp) {
             require(covered>0,"Pencil painted nothing");
         }
     }
-    // Centers lying exactly on the circle stay unpainted on both backends.
     auto u=settings(2,1);u.options[2]=1;const std::array<BrushSegment,1> click{{{4.5f,4.5f,4.5f,4.5f}}};
     BrushTile cpu(16,16),gpu(16,16);renderBrushCpu(cpu,u,click);
     require(cpu.preview[4*16+5]==255&&cpu.preview[4*16+6]==0,"Pencil boundary rule");

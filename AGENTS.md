@@ -61,6 +61,7 @@ The project uses C++20, Qt Widgets, and Direct3D 11. `docs/architecture.md` iden
 - Validate sizes, indices, arithmetic, paths, encoded data, and external inputs before allocation or decoding. Report malformed or oversized input explicitly rather than returning a plausible but incomplete image.
 - Keep dependency inputs pinned and maintain `dependencies.lock.json` accurately when an upstream or dependency baseline changes. Preserve provenance for shared upstream C code and third-party components.
 - Avoid speculative refactors, duplicate verification frameworks, and work unrelated to the user's request.
+- Do not write comments in code (C++, HLSL, CMake or tests): no line comments, block comments or trailing comments. The code is written and read by coding agents, so names, structure and tests carry the intent. Do not delete existing comments unless the change touches them.
 
 ## 3. Editing behavior and UI
 
