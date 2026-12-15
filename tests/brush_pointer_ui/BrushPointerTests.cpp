@@ -45,7 +45,7 @@ int main(int argc,char** argv){QApplication app(argc,argv);QTemporaryDir prefere
     int passed=0,failed=0;auto test=[&](const char* name,const std::function<void()>& run){try{run();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception& error){++failed;std::cout<<"FAIL "<<name<<": "<<error.what()<<'\n';}};
     test("brush_pointer_right_drag_size_hardness_original_baseline",[]{MainWindow window(true);auto& project=window.addProject(example());auto& canvas=*project.canvas;callbacks(canvas);key(window,Qt::Key_B);auto tip=brushTip(window);tip[0]->setValue(40);tip[1]->setValue(25);canvas.zoomAt(canvas.devicePixelRatioF()*2,{200,150});const auto original=project.document;require(canvas.rightPointerDown({100,100},{}),"Brush right drag refused");canvas.rightPointerMove({120,900},{},false);closeEnough(tip[0]->value(),60,"Size did not follow pointer in DIPs");closeEnough(tip[1]->value(),25,"Vertical movement changed hardness");canvas.rightPointerMove({140,100},Qt::ShiftModifier,false);closeEnough(tip[0]->value(),40,"Shift failed to restore press diameter");closeEnough(tip[1]->value(),45,"Hardness not original plus dx/200");canvas.rightPointerMove({140,-900},{},false);closeEnough(tip[0]->value(),80,"Modifier switch accumulated previous diameter");closeEnough(tip[1]->value(),25,"Size mode failed to restore press hardness");canvas.rightPointerMove({150,100},{},true);require(project.document==original&&project.history.undoCount()==0,"Tip gesture changed document/history");});
     test("brush_pointer_limits_and_tool_tip_families",[]{MainWindow window(true);auto& project=window.addProject(example());auto& canvas=*project.canvas;callbacks(canvas);key(window,Qt::Key_B);auto tip=brushTip(window);tip[0]->setValue(40);canvas.zoomAt(canvas.devicePixelRatioF(),{200,150});require(canvas.rightPointerDown({100,100},{}),"Size press refused");canvas.rightPointerMove({-10000,100},{},false);closeEnough(tip[0]->value(),1,"Minimum diameter");canvas.rightPointerMove({10000,100},{},false);closeEnough(tip[0]->value(),2000,"Maximum diameter");canvas.rightPointerMove({10000,100},{},true);control<QAction>(window,"retouchClone")->trigger();control<QDoubleSpinBox>(window,"retouchDiameter")->setValue(18);require(canvas.rightPointerDown({100,100},{}),"Clone tip press refused");canvas.rightPointerMove({108,100},{},false);closeEnough(control<QDoubleSpinBox>(window,"retouchDiameter")->value(),34,"Clone family tip unchanged");canvas.rightPointerMove({108,100},{},true);key(window,Qt::Key_B);closeEnough(tip[0]->value(),2000,"Clone tip contaminated Brush family");});
-    test("brush_pointer_hover_leave_space_and_interruption",[]{MainWindow window(true);auto& project=window.addProject(example());auto& canvas=*project.canvas;callbacks(canvas);key(window,Qt::Key_B);canvas.pointerHover({100,100},{});require(canvas.cursor().shape()==Qt::BlankCursor,"Brush native pointer not hidden behind circle");canvas.pointerLeave();require(canvas.cursor().shape()!=Qt::BlankCursor,"Brush cursor survived leave");canvas.pointerHover({100,100},{});key(window,Qt::Key_Space);require(!canvas.rightPointerDown({100,100},{}),"Space allowed a tip edit");canvas.pointerInterrupted();require(canvas.rightPointerDown({100,100},{}),"Interruption did not clear Space");canvas.pointerInterrupted();require(canvas.cursor().shape()!=Qt::BlankCursor,"Interrupted brush cursor remained hidden");});
+    test("brush_pointer_hover_leave_space_and_interruption",[]{MainWindow window(true);auto& project=window.addProject(example());auto& canvas=*project.canvas;callbacks(canvas);QCursor::setPos(canvas.mapToGlobal(QPoint(-1000,-1000)));key(window,Qt::Key_B);canvas.pointerHover({100,100},{});require(canvas.cursor().shape()==Qt::BlankCursor,"Brush native pointer not hidden behind circle");canvas.pointerLeave();require(canvas.cursor().shape()!=Qt::BlankCursor,"Brush cursor survived leave");canvas.pointerHover({100,100},{});key(window,Qt::Key_Space);require(!canvas.rightPointerDown({100,100},{}),"Space allowed a tip edit");canvas.pointerInterrupted();require(canvas.rightPointerDown({100,100},{}),"Interruption did not clear Space");canvas.pointerInterrupted();require(canvas.cursor().shape()!=Qt::BlankCursor,"Interrupted brush cursor remained hidden");});
     test("brush_pointer_busy_raster_and_transform_navigation_guard",[]{MainWindow window(true);auto& project=window.addProject(example());auto& canvas=*project.canvas;callbacks(canvas);key(window,Qt::Key_B);project.canvas->pointerDown({20,20},{});require(!canvas.navigationAllowed(),"Navigation allowed during brush");require(!canvas.rightPointerDown({100,100},{}),"Tip changed during captured brush");project.canvas->pointerCancel();require(canvas.navigationAllowed(),"Brush cancellation retained navigation lock");key(window,Qt::Key_V);canvas.zoomAt(10,{200,150});control<QCheckBox>(window,"transformSnapping")->setChecked(false);canvas.pointerDown({32,24},{});require(!canvas.navigationAllowed(),"Navigation allowed during transform drag");canvas.pointerCancel();require(canvas.navigationAllowed(),"Transform cancel retained navigation lock");});
     test("animated_layer_brush_origin",[]{
         for(bool warp:{false,true}){
@@ -103,6 +103,53 @@ int main(int argc,char** argv){QApplication app(argc,argv);QTemporaryDir prefere
         reopened.addProject(example());
         require(control<QToolButton>(reopened,"brushPressureSize")->isChecked()&&
                 control<QToolButton>(reopened,"brushPressureOpacity")->isChecked(),"Pressure preferences were not restored");
+    });
+    test("pencil_mode_controls_history_and_project_isolation",[]{
+        MainWindow window(true);
+        auto& project=window.addProject(example());
+        auto& canvas=*project.canvas;callbacks(canvas);
+        key(window,Qt::Key_B);
+        auto* box=control<QCheckBox>(window,"brushAntialias");
+        auto* slider=control<QSlider>(window,"brushHardnessSlider");
+        auto tip=brushTip(window);
+        require(box->isChecked()&&tip[1]->isEnabled()&&slider->isEnabled(),"Anti-alias must default to on");
+        tip[0]->setValue(9);tip[1]->setValue(50);
+        box->click();
+        require(!box->isChecked()&&!tip[1]->isEnabled()&&!slider->isEnabled(),"Hardness stayed available without anti-aliasing");
+        key(window,Qt::Key_BraceRight,Qt::ShiftModifier);
+        closeEnough(tip[1]->value(),50,"Keyboard changed the unavailable hardness");
+        canvas.zoomAt(canvas.devicePixelRatioF(),{200,150});
+        require(canvas.rightPointerDown({100,100},Qt::ShiftModifier),"Brush right drag refused");
+        canvas.rightPointerMove({140,100},Qt::ShiftModifier,false);
+        closeEnough(tip[1]->value(),50,"Drag changed the unavailable hardness");
+        canvas.rightPointerMove({100,100},Qt::ShiftModifier,true);
+        tip[0]->setValue(9);
+        const auto original=project.document;
+        canvas.pointerDown({20.3,20.6},{});
+        require(!box->isEnabled(),"Anti-alias remained editable during the stroke");
+        canvas.pointerMove({40.7,31.2},{});
+        canvas.pointerUp({40.7,31.2},{});
+        require(project.history.undoCount()==1,"Pencil stroke was not one undo step");
+        const auto painted=project.document;
+        bool black=false;
+        for(int y=0;y<48;++y)for(int x=0;x<64;++x){
+            const auto pixel=painted->layers[0].raster->pixel(x,y);
+            require(pixel==Pixel{0,0,0,255}||pixel==Pixel{0,0,255,255},"Committed pencil stroke has a soft pixel");
+            black|=pixel.b==0;
+        }
+        require(black,"Pencil painted nothing");
+        historyCommand(window,"edit.undo");
+        require(project.document==original,"Undo did not restore the original pixels");
+        historyCommand(window,"edit.redo");
+        require(project.document==painted,"Redo did not restore the pencil pixels");
+        key(window,Qt::Key_E);
+        require(!box->isChecked(),"Eraser did not share the pencil mode");
+        window.addProject(example());
+        key(window,Qt::Key_B);
+        require(box->isChecked()&&tip[1]->isEnabled(),"Pencil mode leaked into another project");
+        box->click();box->click();
+        require(box->isChecked()&&tip[1]->isEnabled()&&slider->isEnabled(),"Hardness did not come back");
+        closeEnough(tip[1]->value(),100,"Second project hardness differs from its default");
     });
     test("mouse_strokes_undo_redo_eraser_escape_and_noop",[]{
         MainWindow window(true);

@@ -13,6 +13,7 @@ namespace {
 struct Vec { float x,y; Vec operator-(Vec b)const{return{x-b.x,y-b.y};} Vec operator+(Vec b)const{return{x+b.x,y+b.y};} Vec operator*(float s)const{return{x*s,y*s};} };
 float dot(Vec a,Vec b){return a.x*b.x+a.y*b.y;}
 float coverage(float squared,float radius,const BrushUniforms& u) {
+    if(u.options[2]!=0) return squared<radius*radius ? 1.0f : 0.0f;
     const float distance=std::sqrt(squared),hardness=u.geometry[3];
     if(hardness>=1) return std::clamp((radius-distance)/u.canvas[2]+0.5f,0.0f,1.0f);
     const float t=std::clamp((distance/radius-hardness)/(1-hardness),0.0f,1.0f);

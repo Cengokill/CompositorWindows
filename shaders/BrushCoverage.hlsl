@@ -22,6 +22,7 @@ float segmentDistanceSquared(float2 p,float4 segment,out float t) {
     float2 delta=p-(segment.xy+t*v);return dot(delta,delta);
 }
 float brushCoverage(float squared,float radius) {
+    if(options.z!=0)return squared<radius*radius ? 1.0f : 0.0f;
     float distance=sqrt(squared);
     if(geometry.w>=1.0f)return clamp((radius-distance)/canvas.z+0.5f,0.0f,1.0f);
     float t=clamp((distance/radius-geometry.w)/(1.0f-geometry.w),0.0f,1.0f);
