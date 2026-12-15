@@ -393,6 +393,8 @@ private:
     bool beginPalette(Point,Qt::KeyboardModifiers);
     bool updatePalette(Point,bool finish);
     void refreshBrushControls();
+    // Brush or Eraser with Anti-alias off: hardness does not apply.
+    bool pencilTool() const{return (tool_==Tool::Brush||tool_==Tool::Eraser)&&!brushSettings_.antialiased;}
     void updateBrushPointer(QPointF,Qt::KeyboardModifiers);
     void clearBrushPointer();
     void refreshBrushPointer();

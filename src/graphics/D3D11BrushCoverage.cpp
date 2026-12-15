@@ -137,7 +137,7 @@ void D3D11BrushCoverage::renderBatch(std::span<const BrushTileRender> requests,s
             D3D11_BOX box{0,0,0,static_cast<UINT>(tile.permanent.size()*sizeof(float)),1,1};
             context->UpdateSubresource(slot.permanent.Get(),0,&box,tile.permanent.data(),0,0);
             const bool capped=!tile.pressureCap.empty();
-            job.uniforms.options={capped?1u:0u,dynamicTip?1u:0u,0,0};
+            job.uniforms.options={capped?1u:0u,dynamicTip?1u:0u,job.uniforms.options[2],0};
             if(capped){
                 impl_->ensureCap(slot);
                 context->UpdateSubresource(slot.cap.Get(),0,&box,tile.pressureCap.data(),0,0);

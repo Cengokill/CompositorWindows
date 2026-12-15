@@ -35,6 +35,7 @@ constexpr const char* pressureSizeKey="brush/pressureSize";
 constexpr const char* pressureOpacityKey="brush/pressureOpacity";
 constexpr const char* pressureSizeControl="brushPressureSize";
 constexpr const char* pressureOpacityControl="brushPressureOpacity";
+constexpr const char* antialiasControl="brushAntialias";
 }
 void MainWindow::applyRememberedBrushPressure(graphics::BrushSessionSettings& settings) {
     const QSettings preferences;
@@ -74,6 +75,17 @@ void MainWindow::setupBrushControls(){
     auto*size=ui::makeNumberField(1,2000,40,"Brush diameter");options->addGroup({ui::makeCaption("Size"),size,ui::makeCaption("px"),sizePressure});
     auto*hardness=ui::makeNumberField(0,100,100,"Brush hardness");options->addGroup({ui::makeCaption("Hardness"),slider(0),hardness,ui::makeCaption("%")});
     auto*opacity=ui::makeNumberField(1,100,100,"Brush opacity");options->addGroup({ui::makeCaption("Opacity"),slider(1),opacity,ui::makeCaption("%"),opacityPressure});
+    auto* antialias=ui::makeOptionCheck("Anti-alias");antialias->setObjectName(antialiasControl);antialias->setAccessibleName("Brush anti-alias");
+    antialias->setToolTip("Smooth edges; turn off for hard pixel edges, like a pencil");antialias->setChecked(brushSettings_.antialiased);options->addControl(antialias);
+    connect(antialias,&QCheckBox::toggled,this,[this,antialias](bool checked){
+        if(refreshing_||stroke_||retouch_){
+            const QSignalBlocker block(antialias);
+            antialias->setChecked(brushSettings_.antialiased);
+            return;
+        }
+        brushSettings_.antialiased=checked;
+        refreshBrushControls();
+    });
     const graphics::BrushSessionSettings factory;ui::setScrubDefault(size,factory.radius*2);ui::setScrubDefault(hardness,factory.hardness*100);ui::setScrubDefault(opacity,factory.opacity*100);
     auto* colorWell=new ui::ColorWell;colorWell->setObjectName("brushColor");colorWell->setAccessibleName("Brush color");options->addGroup({ui::makeCaption("Color"),colorWell});
     connect(colorWell,&QAbstractButton::clicked,this,[this]{
@@ -108,6 +120,15 @@ void MainWindow::refreshBrushControls(){
     const double values[]{brushSettings_.radius*2,brushSettings_.hardness*100,brushSettings_.opacity*100};
     for(size_t i=0;i<brushTip_.size();++i)if(brushTip_[i]){QSignalBlocker block(brushTip_[i]);ui::synchronizeNumber(brushTip_[i],values[i]);brushTip_[i]->setEnabled(enabled);}
     for(size_t i=0;i<brushSliders_.size();++i)if(auto* slider=brushSliders_[i]){const QSignalBlocker block(slider);slider->setValue(int(std::lround(values[i+1]*100)));slider->setEnabled(enabled);}
+    // A pencil is always hard: Hardness keeps its value but has nothing to do.
+    const bool hardnessEnabled=enabled&&brushSettings_.antialiased;
+    if(brushTip_[1])brushTip_[1]->setEnabled(hardnessEnabled);
+    if(brushSliders_[0])brushSliders_[0]->setEnabled(hardnessEnabled);
+    if(auto* box=findChild<QCheckBox*>(antialiasControl)){
+        const QSignalBlocker block(box);
+        box->setChecked(brushSettings_.antialiased);
+        box->setEnabled(enabled);
+    }
     for(auto [name,checked]:{std::pair{pressureSizeControl,brushSettings_.pressureSize},
                             std::pair{pressureOpacityControl,brushSettings_.pressureOpacity}}){
         if(auto* button=findChild<QToolButton*>(name)){
@@ -269,7 +290,7 @@ void MainWindow::keyPressEvent(QKeyEvent*e){
     if(brushTool&&!stroke_&&!retouch_&&(e->modifiers()==Qt::NoModifier||e->modifiers()==Qt::ShiftModifier)){
         double*radius=&brushSettings_.radius,*hardness=&brushSettings_.hardness;if(tool_==Tool::CloneStamp){radius=&cloneSettings_.radius;hardness=&cloneSettings_.hardness;}else if(tool_==Tool::Blur){radius=&blurSettings_.radius;hardness=&blurSettings_.hardness;}
         const int key=ui::brushSizeKey(*e);
-        if(key!=-1){bool up=key==Qt::Key_BracketRight||key==Qt::Key_BraceRight;if(e->modifiers()==Qt::ShiftModifier||key==Qt::Key_BraceLeft||key==Qt::Key_BraceRight){double quarter=*hardness*4;*hardness=std::clamp(up?std::floor(quarter+.001)+1:std::ceil(quarter-.001)-1,0.,4.)/4;}else{double diameter=*radius*2;*radius=std::clamp(up?std::max(diameter+1,std::round(diameter*1.2)):std::min(diameter-1,std::round(diameter/1.2)),1.,2000.)/2;}refresh(false,false);return;}
+        if(key!=-1){bool up=key==Qt::Key_BracketRight||key==Qt::Key_BraceRight;if(e->modifiers()==Qt::ShiftModifier||key==Qt::Key_BraceLeft||key==Qt::Key_BraceRight){if(pencilTool())return;double quarter=*hardness*4;*hardness=std::clamp(up?std::floor(quarter+.001)+1:std::ceil(quarter-.001)-1,0.,4.)/4;}else{double diameter=*radius*2;*radius=std::clamp(up?std::max(diameter+1,std::round(diameter*1.2)):std::min(diameter-1,std::round(diameter/1.2)),1.,2000.)/2;}refresh(false,false);return;}
     }
     const bool selectionTool=tool_==Tool::Marquee||tool_==Tool::Lasso||tool_==Tool::Polygon||tool_==Tool::Wand;
     const int typedDigit=ui::plainDigit(e);

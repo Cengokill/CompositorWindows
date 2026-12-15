@@ -45,14 +45,14 @@ bool MainWindow::beginBrushTip(QPointF logical,Qt::KeyboardModifiers modifiers){
     if(!brush||stroke_||retouch_||spaceHeld_||spaceDragging_)return false;
     const double radius=tool_==Tool::CloneStamp?cloneSettings_.radius:tool_==Tool::Blur?blurSettings_.radius:brushSettings_.radius;
     const double hardness=tool_==Tool::CloneStamp?cloneSettings_.hardness:tool_==Tool::Blur?blurSettings_.hardness:brushSettings_.hardness;
-    brushTipDrag_=BrushTipDrag{logical,radius,hardness,modifiers.testFlag(Qt::ShiftModifier)};
+    brushTipDrag_=BrushTipDrag{logical,radius,hardness,modifiers.testFlag(Qt::ShiftModifier)&&!pencilTool()};
     updateBrushPointer(logical,modifiers);return true;
 }
 bool MainWindow::updateBrushTip(QPointF logical,Qt::KeyboardModifiers modifiers,bool finish){
     if(!brushTipDrag_)return false;
     if(finish){brushTipDrag_.reset();updateBrushPointer(logical,modifiers);return true;}
     if(!canvas())return true;
-    auto& drag=*brushTipDrag_;drag.hardnessShown=modifiers.testFlag(Qt::ShiftModifier);
+    auto& drag=*brushTipDrag_;drag.hardnessShown=modifiers.testFlag(Qt::ShiftModifier)&&!pencilTool();
     const double delta=logical.x()-drag.start.x();
     double* radius=tool_==Tool::CloneStamp?&cloneSettings_.radius:tool_==Tool::Blur?&blurSettings_.radius:&brushSettings_.radius;
     double* hardness=tool_==Tool::CloneStamp?&cloneSettings_.hardness:tool_==Tool::Blur?&blurSettings_.hardness:&brushSettings_.hardness;

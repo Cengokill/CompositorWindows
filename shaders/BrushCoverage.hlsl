@@ -6,7 +6,7 @@ cbuffer BrushUniforms : register(b0) {
     float4 geometry; // document origin, radius, hardness
     float4 canvas; // dimensions, antialias width, deposition spacing
     uint4 counts; // tile width,height,newly settled count,total count
-    uint4 options; // soft opacity cap, dynamic segment coverage
+    uint4 options; // soft opacity cap, dynamic segment coverage, aliased (pencil) edges
 };
 RWStructuredBuffer<float> permanent : register(u0);
 RWStructuredBuffer<uint> preview : register(u1); // D3D11 typed store: one uint per gray8 value
@@ -22,6 +22,8 @@ float segmentDistanceSquared(float2 p,float4 segment,out float t) {
     float2 delta=p-(segment.xy+t*v);return dot(delta,delta);
 }
 float brushCoverage(float squared,float radius) {
+    // Pencil: the pixel center is inside the tip or it is not. Comparing squares keeps CPU and GPU ties equal.
+    if(options.z!=0)return squared<radius*radius ? 1.0f : 0.0f;
     float distance=sqrt(squared);
     if(geometry.w>=1.0f)return clamp((radius-distance)/canvas.z+0.5f,0.0f,1.0f);
     float t=clamp((distance/radius-geometry.w)/(1.0f-geometry.w),0.0f,1.0f);

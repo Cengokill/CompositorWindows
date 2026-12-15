@@ -10,6 +10,7 @@ struct BrushSessionSettings {
     std::array<uint8_t,3> color{0,0,0}; // straight sRGB, opaque paint color
     bool erase{};
     bool pressureSize{},pressureOpacity{};
+    bool antialiased{true}; // off paints hard pixel edges, like a pencil, whatever hardness says
     bool capsSoftOpacity() const { return pressureOpacity && hardness < 1; }
 };
 struct BrushSample {

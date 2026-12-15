@@ -97,6 +97,37 @@ void softPressureSizeSpacing(D3D11BrushCoverage* warp) {
         }
     }
 }
+// Anti-alias off: a pixel is covered when its center is inside the swept tip, whatever the hardness.
+void pencilCoverage(D3D11BrushCoverage* warp) {
+    struct Case {float x0,y0,x1,y1,size0,size1,radius;};
+    for(const auto& c:{Case{20.3f,20.7f,20.3f,20.7f,1,1,7},Case{6.3f,9.2f,70.8f,41.6f,1,1,4.5f},Case{8.3f,30.6f,80.7f,33.1f,.25f,1,12}}){
+        for(const float hardness:{0.f,1.f}){
+            auto u=settings(c.radius,hardness);u.geometry[3]=1;u.options[2]=1;
+            const std::array<BrushSegment,1> segment{{{c.x0,c.y0,c.x1,c.y1,c.size0,c.size1}}};
+            BrushTile cpu(96,64),gpu(96,64);
+            renderBrushCpu(cpu,u,segment);
+            if(warp){warp->render(gpu,u,segment);require(cpu.preview==gpu.preview,"CPU/HLSL pencil pixels differ");}
+            size_t covered=0;
+            for(int y=0;y<64;++y)for(int x=0;x<96;++x){
+                const auto value=cpu.preview[size_t(y)*96+x];
+                require(value==0||value==255,"Pencil left a partial pixel");
+                covered+=value==255;
+                // Independent reference: the deepest the center lies inside any disc along the segment.
+                double inside=-1e9;
+                for(int step=0;step<=4000;++step){const double t=step/4000.;
+                    const double dx=x+.5-(c.x0+(c.x1-c.x0)*t),dy=y+.5-(c.y0+(c.y1-c.y0)*t);
+                    inside=std::max(inside,c.radius*(c.size0+(c.size1-c.size0)*t)-std::sqrt(dx*dx+dy*dy));}
+                if(std::abs(inside)>.01)require((value==255)==(inside>0),"Pencil disagrees with the tip geometry");
+            }
+            require(covered>0,"Pencil painted nothing");
+        }
+    }
+    // Centers lying exactly on the circle stay unpainted on both backends.
+    auto u=settings(2,1);u.options[2]=1;const std::array<BrushSegment,1> click{{{4.5f,4.5f,4.5f,4.5f}}};
+    BrushTile cpu(16,16),gpu(16,16);renderBrushCpu(cpu,u,click);
+    require(cpu.preview[4*16+5]==255&&cpu.preview[4*16+6]==0,"Pencil boundary rule");
+    if(warp){warp->render(gpu,u,click);require(cpu.preview==gpu.preview,"CPU/HLSL pencil boundary differs");}
+}
 void pgm(const std::filesystem::path& path,const BrushTile& tile){std::ofstream out(path,std::ios::binary);out<<"P5\n"<<tile.width<<' '<<tile.height<<"\n255\n";out.write(reinterpret_cast<const char*>(tile.preview.data()),std::streamsize(tile.preview.size()));}
 }
 int main(int argc,char**argv){
@@ -120,12 +151,14 @@ int main(int argc,char**argv){
     test("G-B-006-canvas-clipping-and-30k",[]{BrushTile t;auto u=settings(100,0,-100,-100);u.canvas={30000,30000,1,5};std::array<BrushSegment,1> line{{{-100,0,300,0}}};renderBrushCpu(t,u,line);
         for(unsigned y=0;y<100;++y)for(unsigned x=0;x<256;++x)require(t.preview[y*256+x]==0,"outside canvas leaked");BrushTile end;u.geometry={29744,0,60,0};std::array<BrushSegment,1> wide{{{29700,50,30000,50}}};renderBrushCpu(end,u,wide);require(end.preview[50*256+255]>0,"30k canvas truncated");});
     test("G-B-007-invalid-state-rejected-without-mutation",[]{BrushTile t;auto u=settings();u.geometry[2]=0;auto before=t.preview;bool threw=false;try{renderBrushCpu(t,u,{});}catch(const std::invalid_argument&){threw=true;}require(threw&&before==t.preview,"invalid brush mutated state");});
+    test("pencil-coverage-cpu",[]{pencilCoverage(nullptr);});
     if(argc<2){std::cout<<"SKIP WARP: shader path required\n";return failed?1:0;}
     try{
         D3D11BrushCoverage warp(argv[1],true);std::cout<<"ADAPTER "<<warp.adapterName()<<'\n';
         test("pen-pressure-coverage-and-tail-warp",[&]{pressureCoverage(&warp);});
         test("pen-pressure-taper-sampling-warp",[&]{pressureTaperSampling(&warp);});
         test("soft-size-pressure-spacing-warp",[&]{softPressureSizeSpacing(&warp);});
+        test("pencil-coverage-warp",[&]{pencilCoverage(&warp);});
         test("G-W-001-HLSL-quadrature-permanent-tail",[&]{for(float hardness:{0.0f,0.35f,1.0f}){BrushTile cpu,gpu;auto u=settings(60,hardness);
             std::array<BrushSegment,2> committed{{{10,40,240,180},{80,240,140,10}}};std::array<BrushSegment,1> tail{{{140,10,240,50}}};
             renderBrushCpu(cpu,u,committed,tail);warp.render(gpu,u,committed,tail);compare(cpu,gpu);auto snapshot=gpu.preview;

@@ -104,6 +104,53 @@ int main(int argc,char** argv){QApplication app(argc,argv);QTemporaryDir prefere
         require(control<QToolButton>(reopened,"brushPressureSize")->isChecked()&&
                 control<QToolButton>(reopened,"brushPressureOpacity")->isChecked(),"Pressure preferences were not restored");
     });
+    test("pencil_mode_controls_history_and_project_isolation",[]{
+        MainWindow window(true);
+        auto& project=window.addProject(example());
+        auto& canvas=*project.canvas;callbacks(canvas);
+        key(window,Qt::Key_B);
+        auto* box=control<QCheckBox>(window,"brushAntialias");
+        auto* slider=control<QSlider>(window,"brushHardnessSlider");
+        auto tip=brushTip(window);
+        require(box->isChecked()&&tip[1]->isEnabled()&&slider->isEnabled(),"Anti-alias must default to on");
+        tip[0]->setValue(9);tip[1]->setValue(50);
+        box->click();
+        require(!box->isChecked()&&!tip[1]->isEnabled()&&!slider->isEnabled(),"Hardness stayed available without anti-aliasing");
+        key(window,Qt::Key_BraceRight,Qt::ShiftModifier);
+        closeEnough(tip[1]->value(),50,"Keyboard changed the unavailable hardness");
+        canvas.zoomAt(canvas.devicePixelRatioF(),{200,150});
+        require(canvas.rightPointerDown({100,100},Qt::ShiftModifier),"Brush right drag refused");
+        canvas.rightPointerMove({140,100},Qt::ShiftModifier,false);
+        closeEnough(tip[1]->value(),50,"Drag changed the unavailable hardness");
+        canvas.rightPointerMove({100,100},Qt::ShiftModifier,true);
+        tip[0]->setValue(9);
+        const auto original=project.document;
+        canvas.pointerDown({20.3,20.6},{});
+        require(!box->isEnabled(),"Anti-alias remained editable during the stroke");
+        canvas.pointerMove({40.7,31.2},{});
+        canvas.pointerUp({40.7,31.2},{});
+        require(project.history.undoCount()==1,"Pencil stroke was not one undo step");
+        const auto painted=project.document;
+        bool black=false;
+        for(int y=0;y<48;++y)for(int x=0;x<64;++x){
+            const auto pixel=painted->layers[0].raster->pixel(x,y);
+            require(pixel==Pixel{0,0,0,255}||pixel==Pixel{0,0,255,255},"Committed pencil stroke has a soft pixel");
+            black|=pixel.b==0;
+        }
+        require(black,"Pencil painted nothing");
+        historyCommand(window,"edit.undo");
+        require(project.document==original,"Undo did not restore the original pixels");
+        historyCommand(window,"edit.redo");
+        require(project.document==painted,"Redo did not restore the pencil pixels");
+        key(window,Qt::Key_E);
+        require(!box->isChecked(),"Eraser did not share the pencil mode");
+        window.addProject(example());
+        key(window,Qt::Key_B);
+        require(box->isChecked()&&tip[1]->isEnabled(),"Pencil mode leaked into another project");
+        box->click();box->click();
+        require(box->isChecked()&&tip[1]->isEnabled()&&slider->isEnabled(),"Hardness did not come back");
+        closeEnough(tip[1]->value(),100,"Second project hardness differs from its default");
+    });
     test("mouse_strokes_undo_redo_eraser_escape_and_noop",[]{
         MainWindow window(true);
         auto& project=window.addProject(example());

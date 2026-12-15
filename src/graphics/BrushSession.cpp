@@ -78,6 +78,7 @@ BrushSession::BrushSession(std::shared_ptr<const Raster> original,BrushSessionSe
         !std::isfinite(settings.hardness)||settings.hardness<0||settings.hardness>1 ||
         !std::isfinite(settings.opacity)||settings.opacity<0.01||settings.opacity>1)
         throw std::invalid_argument("Invalid brush settings");
+    if(!settings_.antialiased)settings_.hardness=1;
     if(!geometry_.canvasWidth)geometry_.canvasWidth=original_->width;
     if(!geometry_.canvasHeight)geometry_.canvasHeight=original_->height;
     if(geometry_.canvasWidth<1||geometry_.canvasHeight<1||geometry_.canvasWidth>30000||geometry_.canvasHeight>30000)
@@ -147,6 +148,7 @@ void BrushSession::render(std::span<const BrushSegment> settled,std::span<const 
         u.geometry={float(geometry_.tx+x*geometry_.a+y*geometry_.c),float(geometry_.ty+x*geometry_.b+y*geometry_.d),float(settings_.radius),float(settings_.hardness)};
         u.canvas={float(geometry_.canvasWidth),float(geometry_.canvasHeight),float(std::max(0.001,std::min(std::hypot(geometry_.a,geometry_.b),std::hypot(geometry_.c,geometry_.d)))),
             float(std::max(0.25,settings_.radius*2*(settings_.hardness>=1?0.015:0.025)))};
+        u.options[2]=settings_.antialiased?0u:1u;
         work.push_back({key,std::move(tile),u});
     }
     const auto coverageStart=std::chrono::steady_clock::now();

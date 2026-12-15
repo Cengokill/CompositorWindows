@@ -1,4 +1,5 @@
 #include "graphics/BrushSession.h"
+#include "graphics/GrowingBrushSession.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -85,10 +86,32 @@ void benchmark(const std::shared_ptr<D3D11BrushCoverage>& accelerator,const char
         std::cout<<"{\"performance_gate\":\"WARP_session_p95\",\"target_ms\":16.7,\"observed_ms\":"<<frameTimes[228]<<",\"met\":"<<(targetMet?"true":"false")<<"}"<<std::endl;}
 }
 }
+// Anti-alias off: every painted pixel is painted fully (up to stroke opacity and selection), and the chosen hardness is ignored.
+void pencil(const std::shared_ptr<D3D11BrushCoverage>& gpu){
+    auto settings=red(8.5,0.3);settings.antialiased=false;
+    auto alphas=[](const Raster& raster,int low,int high){bool hasHigh=false;for(int y=0;y<raster.height;++y)for(int x=0;x<raster.width;++x){const int a=raster.pixel(x,y).a;require(a==low||a==high,"pencil left a soft pixel");hasHigh|=a==high;}require(hasHigh,"pencil painted nothing");};
+    auto draw=[](BrushSession& s){s.begin({20.3,25.7});s.append({95.2,70.4});s.append({140.6,30.1});return s.commit();};
+    auto base=Raster::filled(300,120);
+    test("pencil-paint-has-hard-edges",[&]{BrushSession s(base,settings,gpu);auto result=draw(s);alphas(*result,0,255);
+        auto hard=settings;hard.hardness=1;BrushSession same(base,hard,gpu);samePixels(*result,*draw(same));
+        auto smooth=hard;smooth.antialiased=true;BrushSession brush(base,smooth,gpu);auto edged=draw(brush);bool partial=false;for(int y=0;y<120;++y)for(int x=0;x<300;++x){const int a=edged->pixel(x,y).a;partial|=a>0&&a<255;}require(partial,"100% hardness lost its anti-aliasing");});
+    test("pencil-erase-and-cancel",[&]{auto filled=Raster::filled(300,120,Pixel{0,0,255,255});auto erase=settings;erase.erase=true;BrushSession s(filled,erase,gpu);auto result=draw(s);
+        bool erased=false;for(int y=0;y<120;++y)for(int x=0;x<300;++x){const int a=result->pixel(x,y).a;require(a==0||a==255,"pencil eraser left a soft pixel");erased|=a==0;}require(erased,"pencil eraser erased nothing");
+        BrushSession cancelled(filled,erase,gpu);cancelled.begin({50,50});require(cancelled.cancel()==filled,"cancel changed the pencil base");});
+    test("pencil-selection-and-rotated-layer",[&]{auto mask=std::make_shared<GrayRaster>();mask->width=300;mask->height=120;mask->pixels.assign(300*120,128);BrushSession selected(base,settings,gpu,mask);alphas(*draw(selected),0,128);
+        Transform t{25,-50,50,200,30,false,false,Transform::Sampling::Nearest};auto square=Raster::filled(100,100);BrushSession rotated(square,settings,gpu,{},BrushSessionGeometry::forLayer(t,100,100,100,100));rotated.begin({30.3,40.7});rotated.append({70.2,61.4});alphas(*rotated.commit(),0,255);});
+    test("pencil-growing-layer-and-mask",[&]{Layer layer;layer.id=newId();layer.transform={0,0,120,100};layer.raster=Raster::filled(120,100);
+        GrowingBrushSession image(layer,settings,200,160,gpu);image.begin({20.3,25.7});image.append({150.6,130.2});auto snapshot=image.commit();const auto painted=snapshot->materializeLayer();alphas(*painted.raster,0,255);
+        auto masked=layer;auto gray=std::make_shared<GrayRaster>();gray->width=120;gray->height=100;gray->pixels.assign(120*100,255);masked.mask=Mask{};masked.mask->raster=gray;
+        auto hide=settings;hide.color={0,0,0};GrowingBrushSession coverage(masked,hide,120,100,gpu,{},true);coverage.begin({20.3,25.7});coverage.append({90.6,70.2});const auto edited=coverage.commit()->materializeLayer();
+        bool hidden=false;for(auto value:edited.mask->raster->pixels){require(value==0||value==255,"pencil mask stroke left a soft pixel");hidden|=value==0;}require(hidden,"pencil painted nothing on the mask");});
+}
 int main(int argc,char**argv){
-    std::cout<<"BACKEND CPU"<<std::endl;functional({});
+    std::cout<<"BACKEND CPU"<<std::endl;functional({});pencil({});
     std::shared_ptr<D3D11BrushCoverage> warp;
-    if(argc>=2){try{warp=std::make_shared<D3D11BrushCoverage>(argv[1],true);std::cout<<"BACKEND "<<warp->adapterName()<<std::endl;functional(warp);
+    if(argc>=2){try{warp=std::make_shared<D3D11BrushCoverage>(argv[1],true);std::cout<<"BACKEND "<<warp->adapterName()<<std::endl;functional(warp);pencil(warp);
+        test("pencil-CPU-WARP-session-agreement",[&]{auto base=Raster::filled(520,360,Pixel{10,20,30,64});auto s=red(27,0.3,0.47);s.antialiased=false;BrushSession cpu(base,s),gpu(base,s,warp);
+            cpu.begin({20,40});gpu.begin({20,40});for(Point p:{Point{210,160},{320,30},{490,260},{40,310}}){cpu.append(p);gpu.append(p);}samePixels(*cpu.commit(),*gpu.commit());require(gpu.metrics().acceleratorFallbacks==0,"WARP pencil fell back to CPU");});
         test("G-S-009-CPU-WARP-session-agreement",[&]{auto base=Raster::filled(520,360,Pixel{10,20,30,64});BrushSession cpu(base,red(27,0.3,0.47)),gpu(base,red(27,0.3,0.47),warp);
             cpu.begin({20,40});gpu.begin({20,40});for(Point p:{Point{210,160},{320,30},{490,260},{40,310}}){cpu.append(p);gpu.append(p);}samePixels(*cpu.commit(),*gpu.commit(),1);});
     }catch(const std::exception&e){++failed;std::cout<<"FAIL WARP session initialization: "<<e.what()<<std::endl;}}
