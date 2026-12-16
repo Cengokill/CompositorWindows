@@ -18,6 +18,11 @@ Point subtract(Point a,Point b){return {a.x-b.x,a.y-b.y};}
 void checkHandle(int index){if(index<0||index>=8)throw std::invalid_argument("Transform handle must be in 0..7");}
 double safeZoom(double zoom){if(!std::isfinite(zoom)||zoom<=0)throw std::invalid_argument("View scale must be finite and positive");return zoom;}
 Transform checked(Transform t,const Transform& previous){return t.valid()?t:previous;}
+bool inside(const Corners& quad,Point p){
+    bool left=false,right=false;
+    for(size_t i=0;i<4;++i){const auto a=quad[i],b=quad[(i+1)%4];const double side=(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);left|=side<0;right|=side>0;}
+    return !(left&&right);
+}
 struct Affine {
     double a,b,c,d,tx,ty;
     Point apply(Point p) const{return {a*p.x+c*p.y+tx,b*p.x+d*p.y+ty};}
@@ -89,28 +94,34 @@ OverlayGeometry OverlayGeometry::fromTransform(const Transform& t,const ViewMapp
     if(!t.valid())throw std::invalid_argument("Invalid transform overlay");
     OverlayGeometry out;for(size_t i=0;i<8;++i)out.handles[i]=view.toView(outlinePoint(t,handleUnits[i]));
     for(size_t i=0;i<4;++i)out.outline[i]=out.handles[i*2];
-    out.rotationHandle={out.handles[1].x+std::sin(radians(t))*28,out.handles[1].y-std::cos(radians(t))*28};return out;
+    return out;
 }
 OverlayGeometry OverlayGeometry::fromCorners(const Corners& c,const ViewMapping& view){
     OverlayGeometry out;out.showsRotation=false;
     for(size_t i=0;i<4;++i){out.outline[i]=view.toView(c[i]);out.handles[2*i]=out.outline[i];out.handles[2*i+1]=view.toView({(c[i].x+c[(i+1)%4].x)/2,(c[i].y+c[(i+1)%4].y)/2});}
-    out.rotationHandle=out.handles[1];return out;
+    return out;
 }
 std::optional<Mode> OverlayGeometry::hit(Point p) const{
     if(!finite(p))return {};
     const auto near=[p](Point q){return std::hypot(p.x-q.x,p.y-q.y)<=10;};
-    if(showsRotation&&near(rotationHandle))return Mode{ModeKind::Rotate};
     for(int i=0;i<8;++i)if(near(handles[static_cast<size_t>(i)]))return Mode{ModeKind::Resize,i};
     for(size_t side=0;side<4;++side){const auto a=handles[side*2],b=handles[(side*2+2)%8];const auto d=subtract(b,a);const double square=d.x*d.x+d.y*d.y;
         if(square<=0)continue;const double t=((p.x-a.x)*d.x+(p.y-a.y)*d.y)/square;
         if(t>=0&&t<=1&&std::hypot(p.x-a.x-t*d.x,p.y-a.y-t*d.y)<=10)return Mode{ModeKind::Resize,static_cast<int>(side*2+1)};
-    }return {};
+    }
+    if(showsRotation&&!inside(outline,p))for(const auto corner:outline)if(std::hypot(p.x-corner.x,p.y-corner.y)<=rotationReach)return Mode{ModeKind::Rotate};
+    return {};
 }
 Cursor OverlayGeometry::resizeCursor(int index) const{
     checkHandle(index);const double angle=std::atan2(handles[2].y-handles[0].y,handles[2].x-handles[0].x);
     constexpr std::array<double,8> offsets{pi/4,pi/2,3*pi/4,0,pi/4,pi/2,3*pi/4,0};
     const int direction=(static_cast<int>(std::round((angle+offsets[static_cast<size_t>(index)])/(pi/4)))%4+4)%4;
     constexpr std::array<Cursor,4> cursors{Cursor::Horizontal,Cursor::DiagonalDown,Cursor::Vertical,Cursor::DiagonalUp};return cursors[static_cast<size_t>(direction)];
+}
+double OverlayGeometry::rotationAngle(Point p) const{
+    const auto distance=[p](Point q){return std::hypot(p.x-q.x,p.y-q.y);};
+    const auto corner=*std::min_element(outline.begin(),outline.end(),[&](Point a,Point b){return distance(a)<distance(b);});
+    return std::atan2(corner.y-(outline[0].y+outline[2].y)/2,corner.x-(outline[0].x+outline[2].x)/2);
 }
 Cursor OverlayGeometry::cursor(Mode m,Modifiers flags,bool distorted) const{
     switch(m.kind){case ModeKind::Move:return flags.option?Cursor::Duplicate:Cursor::Move;case ModeKind::Rotate:return Cursor::Rotate;case ModeKind::Distort:return Cursor::Distort;case ModeKind::Resize:return flags.command||distorted?Cursor::Distort:resizeCursor(m.handle);}return Cursor::Move;
@@ -121,7 +132,7 @@ Transform Drag::updated(Point point,bool lockRatio,Modifiers flags) const{
     switch(mode.kind){
     case ModeKind::Distort:break;
     case ModeKind::Move:{auto d=delta;if(flags.shift){if(std::abs(d.x)>=std::abs(d.y))d.y=0;else d.x=0;}out.x+=d.x;out.y+=d.y;break;}
-    case ModeKind::Rotate:{const auto c=center(original);out.rotation+=(std::atan2(point.y-c.y,point.x-c.x)-std::atan2(start.y-c.y,start.x-c.x))*180/pi;if(flags.shift)out.rotation=std::round(out.rotation/15)*15;break;}
+    case ModeKind::Rotate:{const auto c=center(original);out.rotation+=std::remainder((std::atan2(point.y-c.y,point.x-c.x)-std::atan2(start.y-c.y,start.x-c.x))*180/pi,360.);if(flags.shift)out.rotation=std::round(out.rotation/15)*15;break;}
     case ModeKind::Resize:{
         checkHandle(mode.handle);const auto h=handleUnits[static_cast<size_t>(mode.handle)];
         const Point anchorUnit=flags.option?Point{.5,.5}:Point{1-h.x,1-h.y};const auto anchor=outlinePoint(original,anchorUnit);
