@@ -123,6 +123,10 @@ std::optional<DragOutSize> marqueeDragOutSize(const std::optional<LassoDraft>& d
 DragOutSize resizeDragOutSize(double width,double height,Point pointer){
     return {std::to_string(std::lround(std::abs(width)))+" × "+std::to_string(std::lround(std::abs(height)))+" px",pointer};
 }
+DragOutSize rotationDragOutSize(double degrees,Point pointer){
+    const long whole=std::lround(std::fmod(degrees,360));
+    return {std::to_string(((whole+180)%360+360)%360-180)+"°",pointer};
+}
 Rect dragOutLabelBox(Point corner,double width,double height,Rect view){
     Rect label{corner.x+14,corner.y-14-height,width,height};
     if(label.x+label.width>view.x+view.width-4)label.x=corner.x-14-width;

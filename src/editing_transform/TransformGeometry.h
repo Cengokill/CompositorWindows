@@ -38,14 +38,15 @@ struct Mode { ModeKind kind{ModeKind::Move}; int handle{-1}; bool operator==(con
 struct Modifiers { bool shift{},option{},command{},control{}; };
 enum class Cursor { Move,Duplicate,Horizontal,DiagonalDown,Vertical,DiagonalUp,Rotate,Distort };
 struct OverlayGeometry {
+    static constexpr double rotationReach=26;
     std::array<Point,8> handles{};
     Corners outline{};
-    Point rotationHandle{};
     bool showsRotation{true};
     static OverlayGeometry fromTransform(const Transform&,const ViewMapping&);
     static OverlayGeometry fromCorners(const Corners&,const ViewMapping&);
     std::optional<Mode> hit(Point viewPoint) const;
     Cursor resizeCursor(int handle) const;
+    double rotationAngle(Point viewPoint) const;
     Cursor cursor(Mode,Modifiers={},bool distorted=false) const;
 };
 struct Drag {

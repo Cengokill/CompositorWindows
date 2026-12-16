@@ -77,6 +77,42 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
     QTemporaryDir preferences;if(!preferences.isValid())return 2;
     QCoreApplication::setOrganizationName("CompositorFixture");QCoreApplication::setApplicationName("TransformUi");QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
     auto test=[&](const char* name,const std::function<void()>& run){try{QSettings().clear();run();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception& error){++failed;std::cout<<"FAIL "<<name<<": "<<error.what()<<'\n';}};
+    test("ui_dragging_outside_each_corner_rotates_and_shows_the_angle",[]{
+        for(const Point side:{Point{-1,-1},Point{1,-1},Point{1,1},Point{-1,1}}){
+            MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);
+            const auto before=project.document->layers.back().transform;const double reach=10+12/project.canvas->viewMapping().pointsPerPixel;const Point start{30+side.x*reach,30+side.y*reach},end{30-side.y*reach,30+side.x*reach};
+            down(project,start);require(!project.canvas->dragSize(),"A press showed an angle");move(project,end);
+            const auto rotated=project.document->layers.back().transform;require(std::remainder(rotated.rotation-90,360.)==0&&rotated.x==before.x&&rotated.width==before.width,"The corner drag did not rotate in place");
+            const auto& label=project.canvas->dragSize();require(label&&label->text=="90°"&&label->corner==end,"The angle did not follow the draft and pointer");
+            up(project,end);require(!project.canvas->dragSize()&&project.history.undoCount()==1,"The rotation did not end as one step");
+            historyAction(window,QKeySequence::Undo,"Undo missing")->trigger();require(project.document->layers.back().transform==before,"Undo did not restore the rotation");
+            historyAction(window,QKeySequence::Redo,"Redo missing")->trigger();require(project.document->layers.back().transform==rotated,"Redo lost the rotation");
+        }
+    });
+    test("ui_rotation_angle_wraps_and_clears_however_the_drag_ends",[]{
+        auto document=distanceExample();document.layers.back().transform.rotation=180;
+        MainWindow window(true);auto& project=window.addProject(document);setup(window,project);showCanvas(window);
+        const double reach=10+12/project.canvas->viewMapping().pointsPerPixel;const auto turn=[&]{down(project,{30+reach,30+reach});move(project,{30-reach,30+reach});require(project.canvas->dragSize().has_value(),"A rotation showed no angle");};
+        turn();require(project.canvas->dragSize()->text=="-90°","The angle was not kept within a half turn");
+        project.canvas->pointerCancel();require(!project.canvas->dragSize()&&project.document->layers.back().transform.rotation==180&&project.history.undoCount()==0,"Cancel kept the rotation");
+        action(window,"freeTransform");turn();project.canvas->pointerInterrupted();require(!project.canvas->dragSize(),"The angle stayed after an interrupted drag");
+        turn();action(window,"cancelTransform");require(!project.canvas->dragSize()&&project.document->layers.back().transform.rotation==180&&project.history.undoCount()==0,"Cancel Transform kept the rotation");
+        project.canvas->pointerCancel();action(window,"freeTransform");turn();action(window,"applyTransform");require(!project.canvas->dragSize()&&project.history.undoCount()==1,"Apply did not keep one rotation step");
+    });
+    test("ui_click_outside_a_corner_changes_nothing",[]{
+        auto document=distanceExample();document.layers.back().transform={20.5,20.25,20,20,10.5};const auto before=document.layers.back().transform;
+        MainWindow window(true);auto& project=window.addProject(document);setup(window,project);showCanvas(window);
+        const auto corner=editing_transform::corners(before)[2];const double past=12/project.canvas->viewMapping().pointsPerPixel;const Point at{corner.x+past,corner.y+past};
+        down(project,at);up(project,at);require(project.document->layers.back().transform==before&&project.history.undoCount()==0,"A click moved or rounded the layer");
+    });
+    test("ui_rotation_pointer_appears_only_outside_a_corner",[]{
+        MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);project.canvas->zoom=2;
+        const auto shape=[&](double offset){const auto at=project.canvas->viewMapping().toView({40,40});project.canvas->updateHoverCursor({at.x+offset,at.y+offset},Qt::NoModifier);return project.canvas->cursor().shape();};
+        require(shape(0)==Qt::SizeFDiagCursor,"The corner handle lost its resize pointer");
+        require(shape(12)==Qt::BitmapCursor,"No rotation pointer outside the corner");
+        require(shape(30)==Qt::SizeAllCursor,"The rotation pointer reaches too far");
+        action(window,"distortTransform");require(shape(12)==Qt::SizeAllCursor,"A distortion offered rotation");
+    });
     test("ui_distances_need_a_document",[]{
         {MainWindow empty(true);require(!control<QAction>(empty,"viewDistances")->isEnabled(),"Distances was enabled without a document");}
         {MainWindow window(true);window.addProject(distanceExample());require(control<QAction>(window,"viewDistances")->isEnabled(),"Distances was disabled with a document");}
