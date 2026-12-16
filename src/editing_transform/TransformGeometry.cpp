@@ -132,7 +132,7 @@ Transform Drag::updated(Point point,bool lockRatio,Modifiers flags) const{
     switch(mode.kind){
     case ModeKind::Distort:break;
     case ModeKind::Move:{auto d=delta;if(flags.shift){if(std::abs(d.x)>=std::abs(d.y))d.y=0;else d.x=0;}out.x+=d.x;out.y+=d.y;break;}
-    case ModeKind::Rotate:{const auto c=center(original);out.rotation+=(std::atan2(point.y-c.y,point.x-c.x)-std::atan2(start.y-c.y,start.x-c.x))*180/pi;if(flags.shift)out.rotation=std::round(out.rotation/15)*15;break;}
+    case ModeKind::Rotate:{const auto c=center(original);out.rotation+=std::remainder((std::atan2(point.y-c.y,point.x-c.x)-std::atan2(start.y-c.y,start.x-c.x))*180/pi,360.);if(flags.shift)out.rotation=std::round(out.rotation/15)*15;break;}
     case ModeKind::Resize:{
         checkHandle(mode.handle);const auto h=handleUnits[static_cast<size_t>(mode.handle)];
         const Point anchorUnit=flags.option?Point{.5,.5}:Point{1-h.x,1-h.y};const auto anchor=outlinePoint(original,anchorUnit);

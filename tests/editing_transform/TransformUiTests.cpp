@@ -1,5 +1,6 @@
 #include "editing/Shapes.h"
 #include "ui/MainWindow.h"
+#include "ui/SelectionCursors.h"
 #include "ui/ViewportCompositeJob.h"
 #include <QApplication>
 #include <QAction>
@@ -13,6 +14,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <numbers>
 #include <stdexcept>
 
 using namespace compositor;
@@ -82,7 +84,7 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
             MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);
             const auto before=project.document->layers.back().transform;const double reach=10+12/project.canvas->viewMapping().pointsPerPixel;const Point start{30+side.x*reach,30+side.y*reach},end{30-side.y*reach,30+side.x*reach};
             down(project,start);require(!project.canvas->dragSize(),"A press showed an angle");move(project,end);
-            const auto rotated=project.document->layers.back().transform;require(std::remainder(rotated.rotation-90,360.)==0&&rotated.x==before.x&&rotated.width==before.width,"The corner drag did not rotate in place");
+            const auto rotated=project.document->layers.back().transform;require(rotated.rotation==90&&rotated.x==before.x&&rotated.width==before.width,"The corner drag did not rotate in place");
             const auto& label=project.canvas->dragSize();require(label&&label->text=="90°"&&label->corner==end,"The angle did not follow the draft and pointer");
             up(project,end);require(!project.canvas->dragSize()&&project.history.undoCount()==1,"The rotation did not end as one step");
             historyAction(window,QKeySequence::Undo,"Undo missing")->trigger();require(project.document->layers.back().transform==before,"Undo did not restore the rotation");
@@ -112,6 +114,16 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
         require(shape(12)==Qt::BitmapCursor,"No rotation pointer outside the corner");
         require(shape(30)==Qt::SizeAllCursor,"The rotation pointer reaches too far");
         action(window,"distortTransform");require(shape(12)==Qt::SizeAllCursor,"A distortion offered rotation");
+    });
+    test("ui_rotation_pointer_turns_toward_its_corner",[]{
+        std::vector<QImage> images;
+        for(int corner=0;corner<4;++corner){
+            const double angle=(corner*2+1)*std::numbers::pi/4;const auto image=ui::rotationCursor(angle,1).pixmap().toImage();
+            double x=0,y=0,weight=0;for(int row=0;row<image.height();++row)for(int column=0;column<image.width();++column){const double alpha=qAlpha(image.pixel(column,row));x+=(column+.5-image.width()/2.)*alpha;y+=(row+.5-image.height()/2.)*alpha;weight+=alpha;}
+            require(weight>0&&std::abs(std::remainder(std::atan2(y,x)-angle,2*std::numbers::pi))<std::numbers::pi/8,"The pointer does not face its corner");
+            for(const auto& other:images)require(image!=other,"Two corners share a pointer");
+            require(image==ui::rotationCursor(angle-2*std::numbers::pi,1).pixmap().toImage(),"A full turn changed the pointer");images.push_back(image);
+        }
     });
     test("ui_distances_need_a_document",[]{
         {MainWindow empty(true);require(!control<QAction>(empty,"viewDistances")->isEnabled(),"Distances was enabled without a document");}
