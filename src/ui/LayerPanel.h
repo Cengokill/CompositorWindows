@@ -86,7 +86,7 @@ public:
     void scrollSelectionToTop();
     void setFilter(const QString& search, bool selectedOnly);
     void syncVisibilityChrome(const std::string& id, bool visible);
-    QMimeData* dragMime(bool maskCopy=false) const;
+    QMimeData* dragMime(bool maskCopy=false,bool copy=false) const;
     bool accepts(const QMimeData*,const QPoint&,Qt::KeyboardModifiers) const;
     bool performDrop(const QMimeData*,const QPoint&,Qt::KeyboardModifiers);
     std::optional<DropCue> dropCue() const;
@@ -101,6 +101,7 @@ public:
     std::optional<LayerActionControl> actionControl(const std::string&,LayerControlKind) const;
     void invokeActionControl(std::string,LayerControlKind);
     uint64_t thumbnailRenderCount()const{return thumbnailRenderCount_;}
+    std::function<void(QDrag&,Qt::DropActions,Qt::DropAction)> runDrag;
 protected:
     bool eventFilter(QObject*,QEvent*) override;
 private:
@@ -111,7 +112,7 @@ private:
     std::string pressId_;
     int pressColumn_{};
     Qt::KeyboardModifiers pressModifiers_{};
-    bool rebuilding_{},pressed_{},dragging_{},deferSingle_{};
+    bool rebuilding_{},pressed_{},dragging_{},deferSingle_{},clipOnRelease_{};
     QString search_;
     bool selectedOnly_{};
     bool filtering() const;
