@@ -41,6 +41,8 @@ namespace {
 constexpr auto layerMime="application/x-compositor-layer-ids";
 constexpr auto maskMime="application/x-compositor-mask-id";
 constexpr auto ownerMime="application/x-compositor-panel-owner";
+constexpr auto copyMime="application/x-compositor-layer-copy";
+bool copyRequested(const QMimeData* mime,Qt::KeyboardModifiers modifiers){return mime->hasFormat(copyMime)||modifiers.testFlag(Qt::AltModifier);}
 const Layer* findLayer(const Document& d,const std::string& id){for(const auto& l:d.layers)if(l.id==id)return &l;return nullptr;}
 std::string idOf(const QTreeWidgetItem* item){return item?item->data(0,Qt::UserRole).toString().toStdString():std::string{};}
 void clearLayerHover(QTreeWidget* tree){if(auto* layers=dynamic_cast<LayerTree*>(tree))layers->clearHover();}
@@ -219,6 +221,7 @@ struct LayerPanelController::DragFeedback {
     std::optional<DropCue> cue;
     std::unordered_map<std::string,int> targetShift,startShift;
     std::unordered_set<std::string> dimmed;
+    bool copy{};
     std::unordered_map<std::string,QPixmap> pixmaps;
     std::vector<std::string> ids;
     std::string maskId;
@@ -433,9 +436,9 @@ void LayerPanelController::rebuild(){clearDragFeedback();finishMiddleScroll();re
     std::erase_if(thumbnailCache_->entries,[&](const auto&entry){const auto*l=state.document?findLayer(*state.document,entry.first.first):nullptr;return !l||(entry.first.second&&!l->mask);});
     updateSelection();rebuilding_=false;updateLayerAccessibility(tree_);
 }
-QMimeData* LayerPanelController::dragMime(bool maskCopy)const{const auto state=host_.state();std::vector<std::string> ordered;if(state.document){const std::unordered_set<std::string> selected(state.selection.ids.begin(),state.selection.ids.end());for(const auto& entry:layers::entries(*state.document,true,filtering()?std::unordered_set<std::string>{}:state.collapsed))if(selected.contains(entry.id))ordered.push_back(entry.id);}QMimeData* mime=!maskCopy&&host_.dragOwner?new ProjectLayerMimeData(host_.dragOwner(),ordered):new QMimeData;if(auto* project=dynamic_cast<ProjectLayerMimeData*>(mime))project->setTransfer([document=state.document?std::optional<Document>(*state.document):std::nullopt,ordered]{return document?packageLayerTransfer(*document,ordered):QByteArray();});mime->setData(ownerMime,token_);if(maskCopy)mime->setData(maskMime,QByteArray::fromStdString(pressId_.empty()?state.selection.primary:pressId_));else{QJsonArray ids;for(const auto&id:state.selection.ids)ids.append(QString::fromStdString(id));mime->setData(layerMime,QJsonDocument(ids).toJson(QJsonDocument::Compact));}return mime;}
-bool LayerPanelController::accepts(const QMimeData* mime,const QPoint& point,Qt::KeyboardModifiers modifiers)const{if(filtering()&&!tree_->itemAt(point))return false;if(host_.canEdit&&!host_.canEdit())return false;try{const auto state=host_.state();if(!state.document||mime->data(ownerMime)!=token_)return false;if(mime->hasFormat(projectLayerMime)&&host_.dragOwner){const auto payload=projectLayerPayload(mime);if(!payload||projectLayerIdentity(host_.dragOwner())!=payload->session)return false;}const auto dest=destination(tree_,*state.document,point,mime->hasFormat(maskMime));if(mime->hasFormat(maskMime)){const auto* source=findLayer(*state.document,mime->data(maskMime).toStdString());const auto* target=findLayer(*state.document,dest.id);return source&&source->mask&&target&&!target->group&&source!=target;}if(!mime->hasFormat(layerMime))return false;const auto ids=idsOf(mime);if(ids.empty())return false;std::string parent;if(dest.zone==DropZone::IntoGroup)parent=dest.id;else if(dest.zone==DropZone::Above)parent=findLayer(*state.document,dest.id)->parentId;else parent=dest.id;for(const auto&id:ids){const auto*l=findLayer(*state.document,id);if(!l||!layers::canPlace(*state.document,id,parent)||(modifiers.testFlag(Qt::AltModifier)&&l->group))return false;}return true;}catch(...){return false;}}
-bool LayerPanelController::performDrop(const QMimeData* mime,const QPoint& point,Qt::KeyboardModifiers modifiers){if(!accepts(mime,point,modifiers))return false;bool changed=false;invoke([&]{const auto state=host_.state();const auto dest=destination(tree_,*state.document,point,mime->hasFormat(maskMime));auto result=mime->hasFormat(maskMime)?copyMask(*state.document,state.selection,mime->data(maskMime).toStdString(),dest.id):dropLayers(*state.document,state.selection,idsOf(mime),dest.id,dest.zone,modifiers.testFlag(Qt::AltModifier));changed=result.changed;if(changed){host_.commit(std::move(result),mime->hasFormat(maskMime));if(dest.zone==DropZone::IntoGroup)host_.collapse(dest.id,false);}});return changed;}
+QMimeData* LayerPanelController::dragMime(bool maskCopy,bool copy)const{const auto state=host_.state();std::vector<std::string> ordered;if(state.document){const std::unordered_set<std::string> selected(state.selection.ids.begin(),state.selection.ids.end());for(const auto& entry:layers::entries(*state.document,true,filtering()?std::unordered_set<std::string>{}:state.collapsed))if(selected.contains(entry.id))ordered.push_back(entry.id);}QMimeData* mime=!maskCopy&&host_.dragOwner?new ProjectLayerMimeData(host_.dragOwner(),ordered):new QMimeData;if(auto* project=dynamic_cast<ProjectLayerMimeData*>(mime))project->setTransfer([document=state.document?std::optional<Document>(*state.document):std::nullopt,ordered]{return document?packageLayerTransfer(*document,ordered):QByteArray();});mime->setData(ownerMime,token_);if(copy)mime->setData(copyMime,QByteArray());if(maskCopy)mime->setData(maskMime,QByteArray::fromStdString(pressId_.empty()?state.selection.primary:pressId_));else{QJsonArray ids;for(const auto&id:state.selection.ids)ids.append(QString::fromStdString(id));mime->setData(layerMime,QJsonDocument(ids).toJson(QJsonDocument::Compact));}return mime;}
+bool LayerPanelController::accepts(const QMimeData* mime,const QPoint& point,Qt::KeyboardModifiers modifiers)const{if(filtering()&&!tree_->itemAt(point))return false;if(host_.canEdit&&!host_.canEdit())return false;try{const auto state=host_.state();if(!state.document||mime->data(ownerMime)!=token_)return false;if(mime->hasFormat(projectLayerMime)&&host_.dragOwner){const auto payload=projectLayerPayload(mime);if(!payload||projectLayerIdentity(host_.dragOwner())!=payload->session)return false;}const auto dest=destination(tree_,*state.document,point,mime->hasFormat(maskMime));if(mime->hasFormat(maskMime)){const auto* source=findLayer(*state.document,mime->data(maskMime).toStdString());const auto* target=findLayer(*state.document,dest.id);return source&&source->mask&&target&&!target->group&&source!=target;}if(!mime->hasFormat(layerMime))return false;const auto ids=idsOf(mime);if(ids.empty())return false;std::string parent;if(dest.zone==DropZone::IntoGroup)parent=dest.id;else if(dest.zone==DropZone::Above)parent=findLayer(*state.document,dest.id)->parentId;else parent=dest.id;for(const auto&id:ids){const auto*l=findLayer(*state.document,id);if(!l||!layers::canPlace(*state.document,id,parent)||(copyRequested(mime,modifiers)&&l->group))return false;}return true;}catch(...){return false;}}
+bool LayerPanelController::performDrop(const QMimeData* mime,const QPoint& point,Qt::KeyboardModifiers modifiers){if(!accepts(mime,point,modifiers))return false;bool changed=false;invoke([&]{const auto state=host_.state();const auto dest=destination(tree_,*state.document,point,mime->hasFormat(maskMime));auto result=mime->hasFormat(maskMime)?copyMask(*state.document,state.selection,mime->data(maskMime).toStdString(),dest.id):dropLayers(*state.document,state.selection,idsOf(mime),dest.id,dest.zone,copyRequested(mime,modifiers));changed=result.changed;if(changed){host_.commit(std::move(result),mime->hasFormat(maskMime));if(dest.zone==DropZone::IntoGroup)host_.collapse(dest.id,false);}});return changed;}
 std::optional<DropCue> LayerPanelController::dropCue() const {return drag_?drag_->cue:std::nullopt;}
 int LayerPanelController::layerDragShift(const std::string& id) const {
     if(!drag_)return 0;
@@ -545,6 +548,7 @@ void LayerPanelController::autoScrollDrag(){
     if(drag_->incomingMime){updateDragFeedback(drag_->incomingMime,point,drag_->modifiers,true);return;}
     QMimeData mime;
     mime.setData(ownerMime,token_);
+    if(drag_->copy)mime.setData(copyMime,QByteArray());
     if(!drag_->maskId.empty())mime.setData(maskMime,QByteArray::fromStdString(drag_->maskId));
     else{
         QJsonArray ids;
@@ -566,6 +570,7 @@ void LayerPanelController::updateDragFeedback(const QMimeData* mime,const QPoint
     drag_->session=true;
     drag_->incomingMime=incoming?const_cast<QMimeData*>(mime):nullptr;
     drag_->modifiers=modifiers;
+    drag_->copy=mime->hasFormat(copyMime);
     if(mime->hasFormat(maskMime)){drag_->maskId=mime->data(maskMime).toStdString();drag_->ids.clear();}
     else{drag_->maskId.clear();drag_->ids=mime->hasFormat(layerMime)?idsOf(mime):std::vector<std::string>{};}
     const bool edge=point.y()<24||point.y()>=tree_->viewport()->height()-24;
@@ -586,13 +591,13 @@ void LayerPanelController::updateDragFeedback(const QMimeData* mime,const QPoint
                 dest=destination(tree_,*state.document,point,mime->hasFormat(maskMime));
                 changed=mime->hasFormat(maskMime)
                     ?copyMask(*state.document,state.selection,mime->data(maskMime).toStdString(),dest.id).changed
-                    :dropLayers(*state.document,state.selection,idsOf(mime),dest.id,dest.zone,modifiers.testFlag(Qt::AltModifier)).changed;
+                    :dropLayers(*state.document,state.selection,idsOf(mime),dest.id,dest.zone,copyRequested(mime,modifiers)).changed;
             }
         }catch(...){changed=false;}
     }
     if(!changed){dismissDragCue();return;}
     const bool mask=!incoming&&mime->hasFormat(maskMime);
-    const bool copy=incoming||modifiers.testFlag(Qt::AltModifier);
+    const bool copy=incoming||copyRequested(mime,modifiers);
     const auto rows=visibleRows(tree_);
     std::unordered_set<std::string> carried,roots,block;
     if(!mask&&host_.state&&host_.state().document){
@@ -879,20 +884,20 @@ bool LayerPanelController::eventFilter(QObject* watched,QEvent* event){
             return true;
         }
     }
-    if(event->type()==QEvent::DragEnter||event->type()==QEvent::DragMove){auto* e=static_cast<QDragMoveEvent*>(event);const auto point=e->position().toPoint();updateDragFeedback(e->mimeData(),point,e->modifiers());if(accepts(e->mimeData(),point,e->modifiers())){e->setDropAction(e->mimeData()->hasFormat(maskMime)||e->modifiers().testFlag(Qt::AltModifier)?Qt::CopyAction:Qt::MoveAction);e->accept();}else e->ignore();return true;}
-    if(event->type()==QEvent::Drop){auto* e=static_cast<QDropEvent*>(event);clearDragFeedback();if(performDrop(e->mimeData(),e->position().toPoint(),e->modifiers())){e->setDropAction(e->mimeData()->hasFormat(maskMime)||e->modifiers().testFlag(Qt::AltModifier)?Qt::CopyAction:Qt::MoveAction);e->accept();}else e->ignore();return true;}
+    if(event->type()==QEvent::DragEnter||event->type()==QEvent::DragMove){auto* e=static_cast<QDragMoveEvent*>(event);const auto point=e->position().toPoint();updateDragFeedback(e->mimeData(),point,e->modifiers());if(accepts(e->mimeData(),point,e->modifiers())){e->setDropAction(e->mimeData()->hasFormat(maskMime)||copyRequested(e->mimeData(),e->modifiers())?Qt::CopyAction:Qt::MoveAction);e->accept();}else e->ignore();return true;}
+    if(event->type()==QEvent::Drop){auto* e=static_cast<QDropEvent*>(event);clearDragFeedback();if(performDrop(e->mimeData(),e->position().toPoint(),e->modifiers())){e->setDropAction(e->mimeData()->hasFormat(maskMime)||copyRequested(e->mimeData(),e->modifiers())?Qt::CopyAction:Qt::MoveAction);e->accept();}else e->ignore();return true;}
     if(event->type()==QEvent::DragLeave){clearDragFeedback();event->accept();return true;}
-    if(event->type()==QEvent::MouseButtonPress){auto* e=static_cast<QMouseEvent*>(event);if(e->button()!=Qt::LeftButton)return false;auto* item=tree_->itemAt(e->position().toPoint());if(!item)return false;press_=e->position().toPoint();pressId_=idOf(item);pressColumn_=tree_->columnAt(press_.x());pressModifiers_=e->modifiers();pressed_=true;dragging_=false;deferSingle_=false;const auto state=host_.state();const auto*l=state.document?findLayer(*state.document,pressId_):nullptr;if(!l)return false;const auto id=pressId_;const bool mask=pressColumn_==3&&l->mask.has_value();
+    if(event->type()==QEvent::MouseButtonPress){auto* e=static_cast<QMouseEvent*>(event);if(e->button()!=Qt::LeftButton)return false;auto* item=tree_->itemAt(e->position().toPoint());if(!item)return false;press_=e->position().toPoint();pressId_=idOf(item);pressColumn_=tree_->columnAt(press_.x());pressModifiers_=e->modifiers();pressed_=true;dragging_=false;deferSingle_=false;clipOnRelease_=false;const auto state=host_.state();const auto*l=state.document?findLayer(*state.document,pressId_):nullptr;if(!l)return false;const auto id=pressId_;const bool mask=pressColumn_==3&&l->mask.has_value();
         if((pressColumn_==1||mask)&&e->modifiers().testFlag(Qt::ControlModifier)){pressed_=false;invoke([&]{host_.loadSelection(id,mask,e->modifiers());});return true;}
         if(pressColumn_==2&&l->mask){pressed_=false;invoke([&]{host_.commit(editMask(*state.document,state.selection,id,MaskCommand::ToggleLink),state.maskSelected);});return true;}
         if(mask&&e->modifiers().testFlag(Qt::ShiftModifier)&&!e->modifiers().testFlag(Qt::AltModifier)){pressed_=false;invoke([&]{host_.select({{id},id},true);host_.maskCommand(int(MaskCommand::ToggleEnabled));});return true;}
-        if(e->modifiers().testFlag(Qt::AltModifier)&&!e->modifiers().testFlag(Qt::ControlModifier)&&!mask&&press_.y()>=tree_->visualItemRect(item).bottom()-tree_->visualItemRect(item).height()/4){pressed_=false;invoke([&]{host_.commit(layers::toggleClipping(*state.document,state.selection,id),state.maskSelected);});return true;}
+        if(e->modifiers().testFlag(Qt::AltModifier)&&!e->modifiers().testFlag(Qt::ControlModifier)&&!mask&&press_.y()>=tree_->visualItemRect(item).bottom()-tree_->visualItemRect(item).height()/4){clipOnRelease_=true;return true;}
         if(mask&&e->modifiers().testFlag(Qt::AltModifier))return true;
         if((pressColumn_==1||mask)&&!e->modifiers().testFlag(Qt::ShiftModifier)){if(host_.selectTarget)invokeActionControl(id,mask?LayerControlKind::Mask:LayerControlKind::Image);else invoke([&]{host_.select({{id},id},mask);});return true;}
         if(state.selection.ids.size()>1&&item->isSelected()&&!(e->modifiers()&(Qt::ControlModifier|Qt::ShiftModifier))){deferSingle_=true;return true;}
     }
-    if(event->type()==QEvent::MouseMove&&pressed_){auto* e=static_cast<QMouseEvent*>(event);if((e->buttons()&Qt::LeftButton)&&(e->position().toPoint()-press_).manhattanLength()>=QApplication::startDragDistance()){pressed_=false;if(filtering()&&hasHiddenSelection())return true;dragging_=true;clearLayerHover(tree_);const bool maskCopy=pressColumn_==3&&pressModifiers_.testFlag(Qt::AltModifier);QDrag drag(tree_);drag.setMimeData(dragMime(maskCopy));armDragGhost(drag,maskCopy);drag.exec(Qt::MoveAction|Qt::CopyAction,pressModifiers_.testFlag(Qt::AltModifier)?Qt::CopyAction:Qt::MoveAction);dragging_=false;clearDragFeedback();return true;}}
-    if(event->type()==QEvent::MouseButtonRelease&&pressed_){pressed_=false;const auto id=pressId_;if(deferSingle_||(pressColumn_==3&&pressModifiers_.testFlag(Qt::AltModifier))){invoke([&]{host_.select({{id},id},pressColumn_==3);});return true;}}
+    if(event->type()==QEvent::MouseMove&&pressed_){auto* e=static_cast<QMouseEvent*>(event);if((e->buttons()&Qt::LeftButton)&&(e->position().toPoint()-press_).manhattanLength()>=QApplication::startDragDistance()){pressed_=false;if(clipOnRelease_){const auto id=pressId_;const auto selected=host_.state().selection.ids;if(std::find(selected.begin(),selected.end(),id)==selected.end())invoke([&]{host_.select({{id},id},false);});}if(filtering()&&hasHiddenSelection())return true;dragging_=true;clearLayerHover(tree_);const auto pressedState=host_.state();const auto* pressedLayer=pressedState.document?findLayer(*pressedState.document,pressId_):nullptr;const bool maskCopy=pressColumn_==3&&pressedLayer&&pressedLayer->mask&&pressModifiers_.testFlag(Qt::AltModifier);const bool copy=(pressModifiers_|e->modifiers()).testFlag(Qt::AltModifier);QDrag drag(tree_);drag.setMimeData(dragMime(maskCopy,copy&&!maskCopy));armDragGhost(drag,maskCopy);const Qt::DropActions actions=Qt::MoveAction|Qt::CopyAction;const auto preferred=copy?Qt::CopyAction:Qt::MoveAction;if(runDrag)runDrag(drag,actions,preferred);else drag.exec(actions,preferred);dragging_=false;clearDragFeedback();return true;}}
+    if(event->type()==QEvent::MouseButtonRelease&&pressed_&&static_cast<QMouseEvent*>(event)->button()==Qt::LeftButton){pressed_=false;const auto id=pressId_;if(clipOnRelease_){if(!host_.canEdit||host_.canEdit())invoke([&]{const auto state=host_.state();if(state.document)host_.commit(layers::toggleClipping(*state.document,state.selection,id),state.maskSelected);});return true;}if(deferSingle_||(pressColumn_==3&&pressModifiers_.testFlag(Qt::AltModifier))){invoke([&]{host_.select({{id},id},pressColumn_==3);});return true;}}
     return QObject::eventFilter(watched,event);
 }
 
