@@ -12,6 +12,7 @@
 #include <QImage>
 #include <QMimeData>
 #include <QUrl>
+#include <QSettings>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTemporaryDir>
@@ -26,7 +27,9 @@ template<class T>T* control(QObject*object,const char*name){auto*p=object->findC
 void action(MainWindow&w,const char*text){for(auto*a:w.findChildren<QAction*>())if(a->text()==text){a->trigger();return;}throw std::runtime_error("Action missing");}
 }
 int main(int argc,char**argv){QApplication app(argc,argv);std::cout<<std::unitbuf;int passed=0,failed=0;
-auto test=[&](const char*name,std::function<void()>fn){try{fn();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}};
+QTemporaryDir preferences;if(!preferences.isValid())return 2;
+QCoreApplication::setOrganizationName("CompositorFixture");QCoreApplication::setApplicationName("Workspace");QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
+auto test=[&](const char*name,std::function<void()>fn){try{QSettings().clear();QApplication::clipboard()->clear();fn();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}};
 test("initial_empty_tab_create_undo_redo_same_tab",[]{
  MainWindow w(true);auto&p=w.addEmptyProject();auto*tabs=w.findChild<QTabWidget*>();check(tabs->count()==1&&!p.document&&p.page->currentWidget()==p.welcome,"Initial window is not one empty welcome tab");
  control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->setValue(91);control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->setValue(67);control<QPushButton>(p.welcome,"createCanvas")->click();
@@ -250,6 +253,53 @@ test("first_import_names_untitled_project",[]{
  const auto waitFor=[&](const char* text){for(int i=0;i<100&&!tabs->tabText(0).contains(text);++i)QTest::qWait(50);return tabs->tabText(0).contains(text);};
  w.importSelectedImages({first});check(waitFor("Sunset"),"First import did not name the project after the image");
  w.importSelectedImages({second});QTest::qWait(500);check(tabs->tabText(0).contains("Sunset")&&!tabs->tabText(0).contains("Harbor"),"A later import renamed the project again");
+});
+test("new_canvas_remembers_last_created_size_in_a_new_window",[]{
+ {MainWindow w(true);auto&p=w.addEmptyProject();control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->setValue(91);control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->setValue(67);control<QComboBox>(p.welcome,"newCanvasBackground")->setCurrentIndex(1);control<QPushButton>(p.welcome,"createCanvas")->click();check(p.document.has_value(),"Canvas was not created");}
+ MainWindow w(true);auto&p=w.addEmptyProject();
+ check(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->value()==91&&control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->value()==67,"Last created size was not restored");
+ check(control<QComboBox>(p.welcome,"newCanvasPreset")->currentIndex()==0&&control<QComboBox>(p.welcome,"newCanvasUnit")->currentData().toInt()==int(editing::PrintUnit::Pixels)&&control<QSpinBox>(p.welcome,"newCanvasResolution")->value()==72&&control<QComboBox>(p.welcome,"newCanvasBackground")->currentIndex()==0,"Restored card did not use Custom, Pixels, 72 DPI and Transparent");
+});
+test("new_canvas_remembers_print_sizes_as_pixels",[]{
+ MainWindow w(true);auto&p=w.addEmptyProject();
+ control<QComboBox>(p.welcome,"newCanvasUnit")->setCurrentIndex(1);control<QSpinBox>(p.welcome,"newCanvasResolution")->setValue(300);control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->setValue(4);auto*height=control<QDoubleSpinBox>(p.welcome,"newCanvasHeight");height->setValue(6);QTest::keyClick(height,Qt::Key_Return);
+ auto&q=w.addEmptyProject(false);
+ check(control<QDoubleSpinBox>(q.welcome,"newCanvasWidth")->value()==1200&&control<QDoubleSpinBox>(q.welcome,"newCanvasHeight")->value()==1800&&control<QComboBox>(q.welcome,"newCanvasUnit")->currentData().toInt()==int(editing::PrintUnit::Pixels),"Print size was not remembered in pixels");
+});
+test("new_canvas_remembered_size_selects_matching_pixel_preset",[]{
+ MainWindow w(true);auto&p=w.addEmptyProject();auto*preset=control<QComboBox>(p.welcome,"newCanvasPreset");
+ preset->setCurrentIndex(preset->findText("4K UHD · 3840 × 2160"));control<QPushButton>(p.welcome,"createCanvas")->click();
+ auto&q=w.addEmptyProject(false);
+ check(control<QComboBox>(q.welcome,"newCanvasPreset")->currentText()=="4K UHD · 3840 × 2160"&&control<QDoubleSpinBox>(q.welcome,"newCanvasWidth")->value()==3840,"Matching pixel preset was not selected");
+});
+test("new_canvas_keeps_remembered_size_without_blank_creation",[]{
+ MainWindow w(true);auto&p=w.addEmptyProject();control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->setValue(91);control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->setValue(67);control<QPushButton>(p.welcome,"createCanvas")->click();
+ const auto shows=[&](int width,int height){auto&next=w.addEmptyProject(false);return control<QDoubleSpinBox>(next.welcome,"newCanvasWidth")->value()==width&&control<QDoubleSpinBox>(next.welcome,"newCanvasHeight")->value()==height;};
+ QApplication::clipboard()->clear();
+ auto&q=w.addEmptyProject(false);auto*width=control<QDoubleSpinBox>(q.welcome,"newCanvasWidth");width->setValue(30000);control<QDoubleSpinBox>(q.welcome,"newCanvasHeight")->setValue(30000);control<QComboBox>(q.welcome,"newCanvasBackground")->setCurrentIndex(1);QTest::keyClick(width,Qt::Key_Return);
+ check(!q.document&&shows(91,67),"Unaccepted or refused size was remembered");
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);QApplication::clipboard()->setImage(image);
+ auto&r=w.addEmptyProject(false);QTest::keyClick(control<QDoubleSpinBox>(r.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(r.document&&r.document->width==23,"Ctrl+V did not create the image canvas");
+ check(shows(23,17),"Clipboard size lost precedence over the remembered size");
+ QApplication::clipboard()->clear();
+ check(shows(91,67),"A pasted image canvas replaced the remembered size");
+});
+test("new_canvas_ignores_invalid_remembered_size",[]{
+ const std::pair<QVariant,QVariant> stored[]{{0,600},{800,30001},{"abc",600},{800,QVariant()}};
+ for(const auto&[width,height]:stored){
+  QSettings settings;settings.clear();settings.setValue("newCanvas/width",width);if(height.isValid())settings.setValue("newCanvas/height",height);settings.sync();
+  MainWindow w(true);auto&p=w.addEmptyProject();
+  check(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->value()==1920&&control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->value()==1080&&control<QComboBox>(p.welcome,"newCanvasPreset")->currentText()=="Full HD · 1920 × 1080","Invalid stored size did not fall back to the default");
+ }
+});
+test("new_canvas_restores_remembered_size_at_the_limits",[]{
+ const std::pair<int,int> stored[]{{30000,1},{1,30000},{30000,30000},{1,1}};
+ for(const auto&[width,height]:stored){
+  QSettings settings;settings.clear();settings.setValue("newCanvas/width",width);settings.setValue("newCanvas/height",height);settings.sync();
+  MainWindow w(true);auto&p=w.addEmptyProject();
+  check(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->value()==width&&control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->value()==height&&control<QPushButton>(p.welcome,"createCanvas")->isEnabled(),"A valid stored size at a limit was rejected");
+ }
 });
 std::cout<<"{\"passed\":"<<passed<<",\"failed\":"<<failed<<",\"native_window\":false}\n";return failed?1:0;
 }
