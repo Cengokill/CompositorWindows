@@ -144,6 +144,10 @@ CMYK JPEG/TIFF and CMYK PSD/PSB imports require an embedded profile or the fallb
 
 For JPEG, TIFF or PDF export, select **Color mode: CMYK** and choose an output profile (initially the document profile). Export flattens transparency over **Background**, converts to 8-bit CMYK, and embeds the exact ICC profile. TIFF and PDF retain those CMYK samples losslessly; JPEG uses the chosen quality. PNG stays RGB. Choosing an export-only profile does not edit the document or change the import fallback. The encoded preview and Save use the same prepared file. The canvas proof uses white, so select a white export background when comparing them. ICC conversion uses relative colorimetric intent; black-point compensation and custom rendering intents are not exposed.
 
+## MCP control
+
+**Help > MCP Control** lets a local MCP client inspect and edit the open project through `CompositorMcp.exe`, with normal undo history. It is off until you allow it. [MCP control](mcp.md) explains the setup, the trust boundary and the tools.
+
 ## Common shortcuts
 
 Shortcuts apply to the editor when a text field or dialog is not using the keys.
