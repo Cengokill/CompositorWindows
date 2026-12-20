@@ -8,6 +8,7 @@
 #include "graphics/CanvasViewport.h"
 #include "platform/DisplayProfile.h"
 #include "platform/DisplayProfileWatcher.h"
+#include "MouseHistory.h"
 #include <QInputMethodEvent>
 #include <QVariant>
 #include <QWidget>
@@ -158,6 +159,12 @@ private:
     bool followsFit_{true};
     bool blackSurround_{};
     QPointF last_;
+    struct MouseMove {QPointF position;std::vector<QPointF> passed;};
+    std::vector<MouseMove> mouseMoves_;
+    std::optional<ui::MouseHistoryPoint> mouseAnchor_;
+    bool mouseAnchorIsPress_{};
+    void recordMouseMove(const MSG& message);
+    std::vector<QPointF> takePassedPoints(QPointF position);
     QString error_;
     void createDevice();
     void createTarget();
@@ -243,6 +250,7 @@ public:
     struct PointerSample {
         QPointF position;
         std::optional<double> pressure;
+        std::vector<QPointF> passed;
         PointerSample(QPointF point,std::optional<double> penPressure) : position(point),pressure(penPressure) {}
         PointerSample(QPointF point,double penPressure) : position(point),pressure(penPressure) {}
         PointerSample(QPointF point) : position(point) {}
@@ -382,6 +390,7 @@ protected:
     void tabletEvent(QTabletEvent*) override;
     void leaveEvent(QEvent*) override;
     bool event(QEvent*) override;
+    bool nativeEvent(const QByteArray&,void*,qintptr*) override;
     bool eventFilter(QObject*,QEvent*) override;
 };
 }

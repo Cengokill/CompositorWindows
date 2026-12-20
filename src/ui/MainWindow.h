@@ -42,6 +42,7 @@
 #include <QAction>
 #include <QColor>
 #include <functional>
+#include <future>
 #include <memory>
 #include <vector>
 #include <unordered_set>
@@ -270,6 +271,9 @@ private:
     std::unique_ptr<graphics::GrowingBrushSession> stroke_;
     EditorProject* pointerOwner_{};
     std::shared_ptr<graphics::D3D11BrushCoverage> brushGpu_;
+    std::future<std::shared_ptr<graphics::D3D11BrushCoverage>> brushGpuPreparing_;
+    void prepareBrushGpu();
+    void ensureBrushGpu();
     graphics::CloneCursorPreview cloneCursorPreview_;
     bool cloneCrosshairShown_{};
     Point press_;
@@ -359,7 +363,7 @@ private:
     std::function<void()> projectSaveBeforeWrite_;
     bool closeProject(int);
     void pointerBegin(QPointF,Qt::KeyboardModifiers,int clickCount=1,std::optional<double> pressure={});
-    void pointerUpdate(QPointF,Qt::KeyboardModifiers,double pressure=1);
+    void pointerUpdate(QPointF,Qt::KeyboardModifiers,double pressure=1,const std::vector<QPointF>& passed={});
     void pointerEnd(QPointF,Qt::KeyboardModifiers,double pressure=1);
     void pointerCancel();
     void interruptPointer();
@@ -425,7 +429,7 @@ private:
     Point constrainRetouch(Point,Qt::KeyboardModifiers);
     bool beginBrush(Point,Qt::KeyboardModifiers,std::optional<double> pressure);
     static void applyRememberedBrushPressure(graphics::BrushSessionSettings&);
-    bool updateBrush(Point,bool finish,double pressure=1);
+    bool updateBrush(Point,bool finish,double pressure=1,const std::vector<QPointF>& passed={});
     void publishBrush(std::shared_ptr<const graphics::GrowingBrushSnapshot>,bool finish=false);
     CompositeViewport brushViewport(EditorProject&,double,double,double,double,double);
     ui::ViewportCompositeJob::Request viewportSnapshot(EditorProject&,NativeCanvas::ViewportBounds);

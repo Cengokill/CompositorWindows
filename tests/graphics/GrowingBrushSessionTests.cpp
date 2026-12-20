@@ -236,6 +236,57 @@ void display_resolution_failed_rebuild(){
     REQUIRE(rejected&&!stroke.reducedToDisplayResolution()&&stroke.preview()==before);
     REQUIRE(stroke.cancel()->materializeLayer()==l);
 }
+std::vector<Point> fastPath(){return {{60,60},{900,80},{70,120},{880,640},{120,600},{860,90},{90,330},{910,350},{480,40},{470,660}};}
+void fast_stroke_continuity(){
+    const auto shader=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"shaders"/"BrushCoverage.hlsl";
+    for(auto gpu:{std::shared_ptr<D3D11BrushCoverage>{},std::make_shared<D3D11BrushCoverage>(shader,true)})
+        for(double radius:{1.5,60.})for(double hardness:{0.,1.}){
+            auto l=layer(400,300,{255,0,0,255});l.transform.x=300;l.transform.y=200;
+            auto s=settings();s.radius=radius;s.hardness=hardness;
+            GrowingBrushSession stroke(l,s,1000,700,gpu);
+            const auto path=fastPath();stroke.begin(path.front());
+            for(size_t i=1;i<path.size();++i)stroke.append(path[i]);
+            const auto result=stroke.commit();
+            const auto inked=[&](int x,int y){const auto p=result->pixel(x-300,y-200);return p.a>0&&p.b>0;};
+            std::vector<uint8_t> reached(1000*700);std::vector<std::pair<int,int>> queue{{60,60}};
+            REQUIRE(inked(60,60));reached[60*1000+60]=1;
+            while(!queue.empty()){
+                const auto [x,y]=queue.back();queue.pop_back();
+                for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
+                    const int nx=x+dx,ny=y+dy;
+                    if(nx<0||ny<0||nx>=1000||ny>=700||reached[size_t(ny)*1000+nx]||!inked(nx,ny))continue;
+                    reached[size_t(ny)*1000+nx]=1;queue.push_back({nx,ny});
+                }
+            }
+            for(auto point:path)REQUIRE(reached[size_t(point.y)*1000+size_t(point.x)]);
+            for(int y=0;y<700;++y)for(int x=0;x<1000;++x)REQUIRE(!inked(x,y)||reached[size_t(y)*1000+x]);
+        }
+}
+void batched_samples_match_single_samples(){
+    const auto path=fastPath();const std::span<const Point> rest(path.begin()+1,path.end());
+    for(double radius:{1.5,60.})for(double hardness:{0.,1.}){
+        auto l=layer(400,300,{255,0,0,255});l.transform.x=300;l.transform.y=200;
+        auto s=settings();s.radius=radius;s.hardness=hardness;
+        GrowingBrushSession single(l,s,1000,700),batched(l,s,1000,700);
+        single.begin(path.front());batched.begin(path.front());
+        for(auto point:rest)single.append(point);
+        REQUIRE(batched.append(rest));
+        REQUIRE(batched.metrics().snapshots==2&&batched.metrics().coverage.acceptedSamples==path.size());
+        const auto same=[&](const GrowingBrushSnapshot& a,const GrowingBrushSnapshot& b){for(int y=-200;y<500;++y)for(int x=-300;x<700;++x)REQUIRE(a.pixel(x,y)==b.pixel(x,y));};
+        same(*single.preview(),*batched.preview());
+        same(*single.commit(),*batched.commit());
+    }
+    auto l=layer(400,400,{200,40,10,255});l.transform={150,150,100,100};
+    const std::vector<Point> far{{300,220},{500,260},{900,420}};
+    GrowingBrushSession single(l,settings(),1000,1000,{},{},false,700000),batched(l,settings(),1000,1000,{},{},false,700000);
+    single.begin({200,200});batched.begin({200,200});
+    for(auto point:far)single.append(point);
+    batched.append(far);
+    REQUIRE(single.reducedToDisplayResolution()&&batched.reducedToDisplayResolution());
+    const auto expected=single.commit()->materializeLayer(),actual=batched.commit()->materializeLayer();
+    REQUIRE(expected.transform==actual.transform&&expected.raster->width==actual.raster->width&&expected.raster->height==actual.raster->height);
+    for(int y=0;y<expected.raster->height;++y)for(int x=0;x<expected.raster->width;++x)REQUIRE(expected.raster->pixel(x,y)==actual.raster->pixel(x,y));
+}
 void benchmark(){using Clock=std::chrono::steady_clock;bool failed=false;for(bool large:{false,true}){std::vector<double> sparse,bridge;uint64_t retiled=0,reused=0;for(int pass=0;pass<2;++pass){Layer l;if(large){l=layer(4000,4000,{64,64,64,128});l.transform.x=500;l.transform.y=500;}else{l.id=newId();l.transform={0,0,30000,30000};}auto s=settings();s.radius=large?10:5;s.hardness=large?.4:1;GrowingBrushSession stroke(l,s,large?5000:30000,large?5000:30000);Layer preview;for(int event=0;event<24;++event){Point point=large?Point{490-double(event%3),1000+event*2.}:Point{15000+event*2.,15000};auto start=Clock::now();if(event==0)stroke.begin(point);else stroke.append(point);auto snapshot=stroke.preview();auto middle=Clock::now();preview=snapshot->materializeLayer();auto finish=Clock::now();sparse.push_back(std::chrono::duration<double,std::milli>(middle-start).count());bridge.push_back(std::chrono::duration<double,std::milli>(finish-start).count());}auto m=stroke.metrics();retiled+=m.materializedTiles;reused+=m.reusedTiles;}std::sort(sparse.begin(),sparse.end());std::sort(bridge.begin(),bridge.end());size_t p95=size_t(std::ceil(.95*sparse.size()))-1;bool sparsePass=sparse[p95]<=16.7,bridgePass=bridge[p95]<=16.7;failed|=!sparsePass||!bridgePass;std::cout<<"{\"workload\":\""<<(large?"4000_unaligned_expansion":"30000_blank_tiny")<<"\",\"backend\":\"CPU\",\"events\":48,\"gate_ms\":16.7,\"sparse_p50_ms\":"<<sparse[24]<<",\"sparse_p95_ms\":"<<sparse[p95]<<",\"bridge_p50_ms\":"<<bridge[24]<<",\"bridge_p95_ms\":"<<bridge[p95]<<",\"sparse_pass\":"<<(sparsePass?"true":"false")<<",\"bridge_pass\":"<<(bridgePass?"true":"false")<<",\"materialized_tiles\":"<<retiled<<",\"reused_tiles\":"<<reused<<"}"<<std::endl;}if(failed)throw std::runtime_error("Fixed growing brush performance gate failed; retained as failure");}
 void benchmarkViewport(std::shared_ptr<D3D11BrushCoverage> gpu,const char* backend){
     using Clock=std::chrono::steady_clock;bool failed=false;
@@ -266,4 +317,4 @@ void benchmarkViewport(std::shared_ptr<D3D11BrushCoverage> gpu,const char* backe
 }
 void viewport_benchmark_cpu(){benchmarkViewport({},"CPU");}
 void viewport_benchmark_warp(){auto shader=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"shaders"/"BrushCoverage.hlsl";auto gpu=std::make_shared<D3D11BrushCoverage>(shader,true);std::cout<<"BACKEND "<<gpu->adapterName()<<'\n';benchmarkViewport(gpu,"WARP");}
-int main(int argc,char** argv){std::map<std::string,void(*)()> tests{{"deep_brush",deep_brush},{"pen_pressure",pen_pressure},{"unchanged_grid",unchanged_grid},{"blank_30000",blank_30000},{"growth_padding_masks",growth_padding_masks},{"transformed_growth",transformed_growth},{"selection_cancel_mask",selection_cancel_mask},{"atomic_budget",atomic_budget},{"immutable_history",immutable_history},{"gif_transparent_no_ghost",gif_transparent_no_ghost},{"gif_growth_preserves_frames",gif_growth_preserves_frames},{"empty_erase_noop",empty_erase_noop},{"gpu_equivalence",gpu_equivalence},{"invalid_sample",invalid_sample},{"viewport_image",viewport_image},{"viewport_transformed",viewport_transformed},{"viewport_mask",viewport_mask},{"region_row_copies",region_row_copies},{"small_source_growth",small_source_growth},{"display_resolution_growth",display_resolution_growth},{"display_resolution_parity",display_resolution_parity},{"display_resolution_gpu",display_resolution_gpu},{"display_resolution_cancel",display_resolution_cancel},{"display_resolution_limits",display_resolution_limits},{"display_resolution_excluded",display_resolution_excluded},{"display_resolution_failed_rebuild",display_resolution_failed_rebuild},{"benchmark",benchmark},{"viewport_benchmark_cpu",viewport_benchmark_cpu},{"viewport_benchmark_warp",viewport_benchmark_warp}};try{if(argc!=2||!tests.contains(argv[1]))throw std::runtime_error("Specify growing brush check");tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}
+int main(int argc,char** argv){std::map<std::string,void(*)()> tests{{"deep_brush",deep_brush},{"fast_stroke_continuity",fast_stroke_continuity},{"batched_samples_match_single_samples",batched_samples_match_single_samples},{"pen_pressure",pen_pressure},{"unchanged_grid",unchanged_grid},{"blank_30000",blank_30000},{"growth_padding_masks",growth_padding_masks},{"transformed_growth",transformed_growth},{"selection_cancel_mask",selection_cancel_mask},{"atomic_budget",atomic_budget},{"immutable_history",immutable_history},{"gif_transparent_no_ghost",gif_transparent_no_ghost},{"gif_growth_preserves_frames",gif_growth_preserves_frames},{"empty_erase_noop",empty_erase_noop},{"gpu_equivalence",gpu_equivalence},{"invalid_sample",invalid_sample},{"viewport_image",viewport_image},{"viewport_transformed",viewport_transformed},{"viewport_mask",viewport_mask},{"region_row_copies",region_row_copies},{"small_source_growth",small_source_growth},{"display_resolution_growth",display_resolution_growth},{"display_resolution_parity",display_resolution_parity},{"display_resolution_gpu",display_resolution_gpu},{"display_resolution_cancel",display_resolution_cancel},{"display_resolution_limits",display_resolution_limits},{"display_resolution_excluded",display_resolution_excluded},{"display_resolution_failed_rebuild",display_resolution_failed_rebuild},{"benchmark",benchmark},{"viewport_benchmark_cpu",viewport_benchmark_cpu},{"viewport_benchmark_warp",viewport_benchmark_warp}};try{if(argc!=2||!tests.contains(argv[1]))throw std::runtime_error("Specify growing brush check");tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<"\n";return 1;}}

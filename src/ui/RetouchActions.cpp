@@ -5,10 +5,7 @@
 #include "LayerPanelWidgets.h"
 #include "SegmentedControl.h"
 #include "ToolbarControls.h"
-#include <QApplication>
 #include <QCheckBox>
-#include <QDir>
-#include <QFileInfo>
 #include <QLabel>
 #include <QMessageBox>
 #include <QRandomGenerator>
@@ -208,12 +205,8 @@ bool MainWindow::beginRetouch(Point point,Qt::KeyboardModifiers modifiers) {
         const auto& document=*project->document;
         retouch::validateCanvasExtent(document.width,document.height);
         const auto remainingPixels=retouchPixelBudget(document,original,mask);
-        if(!brushGpu_) {
-            auto shader=QDir(QApplication::applicationDirPath()).filePath("shaders/BrushCoverage.hlsl");
-            if(!QFileInfo::exists(shader))shader=QStringLiteral(COMPOSITOR_SOURCE_ROOT)+"/shaders/BrushCoverage.hlsl";
-            try{brushGpu_=std::make_shared<graphics::D3D11BrushCoverage>(std::filesystem::path(shader.toStdWString()),warp_);}
-            catch(const std::exception& error){fallback=QString("Using software retouch coverage: ")+error.what();}
-        }
+        try{ensureBrushGpu();}
+        catch(const std::exception& error){fallback=QString("Using software retouch coverage: ")+error.what();}
         if(settings.mode==retouch::Mode::Clone&&settings.sampleAllLayers){sources.allLayersSource=retouch::compositeSource(document);sources.compositeDocument=document;}
         const auto selection=selected?selected->coverage:nullptr;
         auto working=original;

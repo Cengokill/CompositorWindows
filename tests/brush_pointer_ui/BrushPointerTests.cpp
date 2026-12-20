@@ -1,5 +1,6 @@
 #include <QStatusBar>
 #include "ui/MainWindow.h"
+#include "ui/MouseHistory.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -59,6 +60,93 @@ int main(int argc,char** argv){QApplication app(argc,argv);QTemporaryDir prefere
             for(int i=1;i<=12;++i){canvas.pointerMove({180.+i,180.+i},{});checkOrigin();}
             canvas.pointerUp({192,192},{});checkOrigin();
             require(project.document->layers[0].raster->pixel(0,0)==Pixel{50,60,70,255},"Brush committed a mark at origin");
+        }
+    });
+    test("live_stroke_reaches_the_canvas_before_release",[]{
+        enum class Edit {Paint,Erase,Mask};
+        for(Edit edit:{Edit::Paint,Edit::Erase,Edit::Mask})for(double units:{1.,7.}){
+            Document input;input.id=newId();input.width=1050;input.height=700;
+            for(Pixel color:{Pixel{200,200,200,255},Pixel{0,0,255,255}}){
+                Layer layer;layer.id=newId();layer.transform={0,0,1050,700};layer.raster=Raster::filled(1050,700,color);
+                input.layers.push_back(layer);
+            }
+            if(edit==Edit::Mask)input.layers[1].mask=Mask{std::make_shared<GrayRaster>(GrayRaster{1050,700,std::vector<uint8_t>(1050*700,255)})};
+            MainWindow window(true);window.resize(1200,900);
+            auto& project=window.addProject(input);auto& canvas=*project.canvas;
+            window.show();QApplication::processEvents();
+            key(window,edit==Edit::Erase?Qt::Key_E:Qt::Key_B);
+            brushTip(window)[0]->setValue(80);
+            if(edit==Edit::Mask){
+                QComboBox* target=nullptr;
+                for(auto* box:window.findChildren<QComboBox*>())if(box->accessibleName()=="Editing target")target=box;
+                require(target,"Mask target missing");
+                target->setCurrentIndex(1);
+                control<QCheckBox>(window,"paintMaskWhite")->setChecked(false);
+            }
+            canvas.zoomAt(1/units,{canvas.width()/2.,canvas.height()/2.});
+            CompositeViewport shown;
+            const auto provider=canvas.viewportProvider;
+            canvas.viewportProvider=[&](double x,double y,double w,double h,double u){shown=provider(x,y,w,h,u);return shown;};
+            canvas.invalidateComposite();canvas.repaint();
+            require(bool(shown.raster),"Canvas did not request its composite");
+            const auto at=[&](QPointF point){
+                return shown.raster->pixel(int((point.x()-shown.documentX)/shown.unitsPerPixel),int((point.y()-shown.documentY)/shown.unitsPerPixel));
+            };
+            const Pixel blue{0,0,255,255},painted=edit==Edit::Paint?Pixel{0,0,0,255}:Pixel{200,200,200,255};
+            const QPointF start=canvas.documentPoint({canvas.width()/2.-60,canvas.height()/2.}),end=canvas.documentPoint({canvas.width()/2.+60,canvas.height()/2.});
+            require(at(start)==blue&&at(end)==blue,"Canvas fixture differs");
+            const auto original=project.document;
+            canvas.pointerDown(start,{});canvas.repaint();
+            require(at(start)==painted&&at(end)==blue,"Press did not reach the canvas");
+            canvas.pointerMove(end,{});canvas.repaint();
+            require(at(start)==painted&&at((start+end)/2)==painted&&at(end)==painted,"Live stroke did not reach the canvas");
+            require(project.document==original&&project.history.undoCount()==0,"Live stroke changed the document");
+            canvas.pointerCancel();canvas.repaint();
+            require(at(start)==blue&&at((start+end)/2)==blue&&at(end)==blue,"Cancel left the live stroke on the canvas");
+            require(project.document==original&&project.history.undoCount()==0,"Cancel changed the document or history");
+            canvas.pointerDown(start,{});canvas.pointerMove(end,{});canvas.repaint();
+            const auto live=shown;
+            const auto view=canvas.viewportBounds();
+            canvas.pointerUp(end,{});canvas.repaint();
+            require(project.history.undoCount()==1,"Stroke was not one undo step");
+            require(live.documentX==shown.documentX&&live.documentY==shown.documentY&&live.unitsPerPixel==shown.unitsPerPixel,"Viewport moved when the stroke was committed");
+            for(int y=0;y<live.raster->height;++y)for(int x=0;x<live.raster->width;++x){
+                const double left=live.documentX+x*units,top=live.documentY+y*units;
+                if(left<view.x||top<view.y||left+units>view.x+view.width||top+units>view.y+view.height)continue;
+                require(live.raster->pixel(x,y)==shown.raster->pixel(x,y),"Committed stroke differs from its preview");
+            }
+            const auto committed=project.document;
+            historyCommand(window,"edit.undo");canvas.repaint();
+            require(project.document==original&&at((start+end)/2)==blue,"Undo did not restore the canvas");
+            historyCommand(window,"edit.redo");canvas.repaint();
+            require(project.document==committed&&at((start+end)/2)==painted,"Redo did not restore the stroke");
+        }
+    });
+    test("mouse_path_between_events",[]{
+        using Path=std::vector<QPoint>;
+        const std::vector<ui::MouseHistoryPoint> history{{{50,50},20},{{40,90},19},{{40,90},18},{{-30,10},18},{{10,10},17},{{5,5},17},{{0,0},16}};
+        require(ui::mousePathBetween(history,{{5,5},17},false)==Path{{10,10},{-30,10},{40,90}},"Path does not start after the previous event");
+        require(ui::mousePathBetween(history,{{5,5},17},true)==Path{{-30,10},{40,90}},"Path includes points from before the press");
+        require(ui::mousePathBetween(history,{{50,50},20},false).empty(),"Repeated event replayed its path");
+        require(ui::mousePathBetween(history,{{1,1},2},false).size()==5,"Path lost points newer than the previous event");
+        require(ui::mousePathBetween({},{{1,1},2},false).empty(),"Missing history produced points");
+        const std::vector<ui::MouseHistoryPoint> wrapped{{{9,9},2},{{8,8},1},{{7,7},0xfffffffeu}};
+        require(ui::mousePathBetween(wrapped,{{7,7},0xfffffffeu},false)==Path{{8,8}},"Clock wrap lost the path");
+    });
+    test("passed_points_are_painted_in_one_stroke",[]{
+        for(int code:{Qt::Key_B,Qt::Key_E}){
+            MainWindow window(true);auto& project=window.addProject(example());auto& canvas=*project.canvas;
+            key(window,code);brushTip(window)[0]->setValue(4);
+            const auto original=project.document;
+            canvas.pointerDown({8.5,8.5},{});
+            NativeCanvas::PointerSample sample(12.5,8.5);sample.passed={{30.5,40.5},{56.5,8.5}};
+            canvas.pointerMove(sample,{});
+            canvas.pointerUp({12.5,8.5},{});
+            require(project.history.undoCount()==1,"Passed points split the stroke");
+            const auto& raster=*project.document->layers[0].raster;
+            for(auto point:{QPoint{8,8},{30,38},{56,8},{12,8}})require(raster.pixel(point.x(),point.y())!=Pixel{0,0,255,255},"A passed point was not painted");
+            historyCommand(window,"edit.undo");
+            require(project.document==original,"Undo did not restore the document");
         }
     });
     test("pen_pressure_controls_history_and_mouse_fallback",[]{
