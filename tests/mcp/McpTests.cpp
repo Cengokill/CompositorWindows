@@ -179,6 +179,20 @@ void socket_round_trip(){
     for(int i=0;i<100&&!rejected.contains('\n');++i){QTest::qWait(50);rejected+=big.readAll();}
     require(parse(rejected).value("error").toString().contains("too large"),"oversized frame is refused");
 }
+void idle_connection(){
+    Isolated isolated;allow(mcp::Access::Allowed);
+    MainWindow window(true);const auto name="CompositorMcpTest-"+newUuid();
+    require(window.startMcpBridge(name),"bridge listens");
+    QLocalSocket silent;silent.connectToServer(name);require(silent.waitForConnected(5000),"client connects");
+    silent.write("{\"id\":");
+    for(int i=0;i<200&&silent.state()==QLocalSocket::ConnectedState;++i)QTest::qWait(50);
+    require(silent.state()!=QLocalSocket::ConnectedState,"a connection that never completes a line is closed");
+    QLocalSocket next;next.connectToServer(name);require(next.waitForConnected(5000),"the bridge still accepts clients");
+    next.write(requestLine("list_projects",{})+"\n");
+    QByteArray reply;
+    for(int i=0;i<100&&!reply.contains('\n');++i){QTest::qWait(50);reply+=next.readAll();}
+    require(parse(reply).value("result").toObject().contains("projects"),"later clients are served");
+}
 void edit_undo_redo(){
     Editor editor;const auto id=editor.create();
     auto summary=editor.project(id);
@@ -303,7 +317,7 @@ int main(int argc,char** argv){
     QApplication app(argc,argv);app.setOrganizationName("Compositor Windows Test");app.setApplicationName("CompositorMcpTests");
     std::cout<<std::unitbuf;
     const std::map<std::string,void(*)()> cases{{"frame_rejections",frame_rejections},{"duplicate_ids",duplicate_ids},{"bridge_authorization",bridge_authorization},{"bridge_serializes",bridge_serializes},{"bridge_deadline",bridge_deadline},
-        {"path_validation",path_validation},{"companion_protocol",companion_protocol},{"companion_process",companion_process},{"socket_round_trip",socket_round_trip},{"edit_undo_redo",edit_undo_redo},
+        {"path_validation",path_validation},{"companion_protocol",companion_protocol},{"companion_process",companion_process},{"socket_round_trip",socket_round_trip},{"idle_connection",idle_connection},{"edit_undo_redo",edit_undo_redo},
         {"edit_rejections",edit_rejections},{"stale_project",stale_project},{"busy_editor",busy_editor},{"project_files",project_files},{"preview_png",preview_png},{"layer_commands",layer_commands},{"commands",commands}};
     try{require(argc==2&&cases.contains(argv[1]),"provide named case");std::cout<<"START "<<argv[1]<<'\n';cases.at(argv[1])();std::cout<<"PASS "<<argv[1]<<'\n';return 0;}
     catch(const std::exception& e){std::cerr<<"FAIL "<<(argc>1?argv[1]:"")<<": "<<e.what()<<'\n';return 1;}

@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QTimer>
 
 namespace compositor::mcp {
 Bridge::Bridge(Host host,QObject* parent):QObject(parent),host_(std::move(host)),server_(this){
@@ -18,10 +19,15 @@ void Bridge::accept(){
     while(auto* socket=server_.nextPendingConnection()){
         auto buffer=std::make_shared<QByteArray>();
         connect(socket,&QLocalSocket::disconnected,socket,&QObject::deleteLater);
-        connect(socket,&QLocalSocket::readyRead,this,[this,socket,buffer]{
+        auto* idle=new QTimer(socket);
+        idle->setSingleShot(true);
+        connect(idle,&QTimer::timeout,socket,&QLocalSocket::disconnectFromServer);
+        idle->start(idleConnectionMilliseconds);
+        connect(socket,&QLocalSocket::readyRead,this,[this,socket,buffer,idle]{
             *buffer+=socket->readAll();
             const auto end=buffer->indexOf('\n');
             if(end<0&&buffer->size()<=maxMessageBytes)return;
+            idle->stop();
             const QByteArray line=end<0?*buffer:buffer->left(end);
             buffer->clear();
             QPointer<QLocalSocket> guard(socket);

@@ -18,7 +18,8 @@ MCP control starts off. The first request that reaches the editor asks **Allow M
 - Every project-level request names a `project_id`. If you switch tabs, a stale ID is refused without touching the other document.
 - `save_project_copy` and `export_png` take a new absolute path on a local drive, ending in `.comp` or `.png`. They refuse an existing path, a network path, a `..` segment and a folder behind a link or junction.
 - Only one Compositor window listens at a time. A second one shows "Not listening" in **MCP Control**.
-- Use only clients you trust with your projects. Everything an MCP client can do is limited by the tools below, but it can edit, save and export any open project.
+- `run_command` can start any command that is enabled in the editor, including ones that open files, close a project or change the document, so allowing MCP control is not limited to the other tools. The path checks above apply only to `save_project_copy` and `export_png`.
+- Use only clients you trust with your projects: they can edit, save and export any open project.
 
 ## Tools
 
@@ -27,7 +28,7 @@ MCP control starts off. The first request that reaches the editor asks **Allow M
 1. Call `list_projects`, then `select_project` if the intended tab is not active. `get_project` returns the canvas size, the layer IDs from bottom to top and the supported blend modes.
 2. `edit_layer` changes name, visibility, opacity, blend mode and placement in one undo step. Placement uses canvas pixels with a top-left origin; rotation is clockwise degrees.
 3. `run_command` starts an enabled command from `list_commands` and returns at once. A command that opens a dialog leaves the dialog in the app.
-4. `preview` returns a PNG up to 960 pixels on its longer side. It renders the whole canvas first, so it is slow and can be unavailable on very large canvases.
+4. `preview` returns a PNG up to 960 pixels on its longer side. It renders the whole canvas first, so it is slow and can be unavailable on very large canvases. `export_png` and `save_project_copy` also run on the editor's UI thread: the window does not respond until they finish, and a client that waits more than about a minute gives up while Compositor keeps working, so check the result before retrying.
 5. `save_project` writes a project that already has a file. For an untitled project, use `save_project_copy` and then `open_project` on the copy. `delete_layer` refuses a layer that other layers use as a clipping source; use `run_command` for that case.
 
 Importing media, text, shapes, painting, masks, selections and GIF frames have no dedicated tool. Many are reachable through `run_command`.

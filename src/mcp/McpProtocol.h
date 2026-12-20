@@ -10,6 +10,7 @@ class QSettings;
 namespace compositor::mcp {
 inline constexpr qsizetype maxMessageBytes=256*1024;
 inline constexpr qint64 maxDeadlineSeconds=300;
+inline constexpr int idleConnectionMilliseconds=5000;
 inline constexpr std::size_t rememberedRequests=256;
 inline constexpr auto accessKey="mcp/access";
 

@@ -70,6 +70,11 @@ int dimension(const QJsonObject& arguments,const char* name){
         throw Failure(std::string(name)+" must be a whole number from 1 to 30000.");
     return int(number);
 }
+std::vector<std::string> layerOrder(const Document& document){
+    std::vector<std::string> ids;ids.reserve(document.layers.size());
+    for(const auto& layer:document.layers)ids.push_back(layer.id);
+    return ids;
+}
 std::filesystem::path nativeOf(const QString& path){return std::filesystem::path(QDir::toNativeSeparators(path).toStdWString());}
 imaging::ExportOptions exportOptions(const Document& document){imaging::ExportOptions options;options.dpi=document.resolution;return options;}
 imaging::StreamExportLimits exportLimits(){imaging::StreamExportLimits limits;limits.previewWidth=limits.previewHeight=0;return limits;}
@@ -85,13 +90,13 @@ bool MainWindow::startMcpBridge(const QString& pipeName){
     return mcpBridge_->listen(pipeName);
 }
 QByteArray MainWindow::handleMcpRequest(const QByteArray& line){
-    if(!mcpBridge_)startMcpBridge(mcp::pipeName()+"-unused");
+    if(!mcpBridge_)return mcp::failureReply({},"The MCP bridge is not started.");
     return mcpBridge_->handle(line);
 }
 mcp::Access MainWindow::askMcpConsent(){
     if(managingProjectOpen_||QApplication::activeModalWidget())return mcp::Access::Undecided;
     QMessageBox box(QMessageBox::Question,"Allow MCP control?",
-        "Local MCP clients can view and edit open projects, import and export files, and save your work. You can change this under Help > MCP Control.",
+        "Local MCP clients can view and edit open projects, save and export files, and run any editor command that is available, including ones that open files or close projects. You can change this under Help > MCP Control.",
         QMessageBox::NoButton,this);
     box.setProperty("studioChrome",true);
     auto* allow=box.addButton("Allow",QMessageBox::AcceptRole);
@@ -283,19 +288,28 @@ QJsonObject MainWindow::performMcp(const QString& action,const QJsonObject& argu
     }
     if(action=="duplicate_layer"){
         if(project.document->layers.size()>=maxLayers)throw Failure("The document has reached its layer limit.");
-        select();layerCommand(3);return mcpProjectSummary(project);
+        const auto before=layerOrder(*project.document);
+        select();layerCommand(3);
+        if(layerOrder(*project.document)==before)throw Failure("The layer could not be duplicated.");
+        return mcpProjectSummary(project);
     }
     if(action=="move_layer"){
         const auto direction=arguments.value("direction").toString();
         if(direction!="up"&&direction!="down")throw Failure("Use up or down for direction.");
         const int offset=direction=="up"?1:-1;
         if(!layers::canMoveSibling(*project.document,id,offset))throw Failure("The layer cannot move further in that direction.");
-        select();layerCommand(offset>0?4:5);return mcpProjectSummary(project);
+        const auto before=layerOrder(*project.document);
+        select();layerCommand(offset>0?4:5);
+        if(layerOrder(*project.document)==before)throw Failure("The layer could not be moved.");
+        return mcpProjectSummary(project);
     }
     if(action=="delete_layer"){
         const auto plan=layers::deletionPlan(*project.document,layers::normalizeSelection(*project.document,{{id},id}));
         if(!plan.dependents.empty())throw Failure("Other layers use this layer as a clipping source. Use run_command to choose how to delete it.");
-        select();layerCommand(6);return mcpProjectSummary(project);
+        const auto before=layerOrder(*project.document);
+        select();layerCommand(6);
+        if(layerOrder(*project.document)==before)throw Failure("The layer could not be deleted.");
+        return mcpProjectSummary(project);
     }
     throw Failure("Unknown tool.");
 }
