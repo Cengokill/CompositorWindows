@@ -980,14 +980,64 @@ bool NativeCanvas::updateHoverCursorAtPointer(){
     updateHoverCursor(local,QGuiApplication::keyboardModifiers());
     return true;
 }
+bool NativeCanvas::nativeEvent(const QByteArray& type,void* message,qintptr* result){
+    if(type!="windows_generic_MSG"||!message)return QWidget::nativeEvent(type,message,result);
+    const auto& native=*static_cast<const MSG*>(message);
+    if(!mouseHistoryEnabled_)return QWidget::nativeEvent(type,message,result);
+    if(native.message==WM_LBUTTONDOWN||native.message==WM_LBUTTONDBLCLK){
+        mouseMoves_.clear();
+        mouseAnchor_=ui::MouseHistoryPoint{{native.pt.x,native.pt.y},native.time};
+        mouseAnchorIsPress_=true;
+    }else if(native.message==WM_LBUTTONUP||native.message==WM_CAPTURECHANGED){mouseAnchor_.reset();mouseMoves_.clear();}
+    else if(native.message==WM_MOUSEMOVE&&mouseAnchor_)recordMouseMove(native);
+    return QWidget::nativeEvent(type,message,result);
+}
+void NativeCanvas::recordMouseMove(const MSG& message){
+    MOUSEMOVEPOINT newest{message.pt.x&0xffff,message.pt.y&0xffff,message.time,0},points[64];
+    const int count=GetMouseMovePointsEx(sizeof(newest),&newest,points,64,GMMP_USE_DISPLAY_POINTS);
+    std::vector<ui::MouseHistoryPoint> history;
+    for(int i=0;i<count;++i)history.push_back({{int16_t(points[i].x),int16_t(points[i].y)},points[i].time});
+    const auto local=[&](QPoint screen){
+        POINT point{screen.x(),screen.y()};
+        ScreenToClient(message.hwnd,&point);
+        return QPointF(point.x,point.y)/devicePixelRatioF();
+    };
+    MouseMove move{local({message.pt.x,message.pt.y}),{}};
+    for(const auto point:ui::mousePathBetween(history,*mouseAnchor_,mouseAnchorIsPress_))move.passed.push_back(local(point));
+    mouseMoves_.push_back(std::move(move));
+    if(count>0){
+        mouseAnchor_=ui::MouseHistoryPoint{{message.pt.x,message.pt.y},message.time};
+        mouseAnchorIsPress_=false;
+    }
+}
+std::vector<QPointF> NativeCanvas::takePassedPoints(QPointF position){
+    std::vector<QPointF> passed;
+    const auto delivered=std::find_if(mouseMoves_.begin(),mouseMoves_.end(),[&](const MouseMove& move){
+        return std::abs(move.position.x()-position.x())<1&&std::abs(move.position.y()-position.y())<1;
+    });
+    if(delivered==mouseMoves_.end()){mouseMoves_.clear();return passed;}
+    for(auto move=mouseMoves_.begin();move!=delivered;++move){
+        passed.insert(passed.end(),move->passed.begin(),move->passed.end());
+        passed.push_back(move->position);
+    }
+    passed.insert(passed.end(),delivered->passed.begin(),delivered->passed.end());
+    mouseMoves_.erase(mouseMoves_.begin(),delivered+1);
+    return passed;
+}
 void NativeCanvas::mouseMoveEvent(QMouseEvent*e){
+    auto passed=takePassedPoints(e->position());
     if(tabletActive_){e->accept();return;}
     wheelHover_.reset();
     if(guideDrag_){updateGuideDrag(e->position());last_=e->position();return;}
     updateHoverCursor(e->position(),e->modifiers());
     if(navigating_){navigateFrom(e->position());last_=e->position();return;}
     if(rightDragging_){if(rightPointerMove)rightPointerMove(e->position(),e->modifiers(),false);last_=e->position();return;}
-    if(panning_&&(!navigationAllowed||navigationAllowed()))panBy(e->position()-last_);else if(dragging_&&pointerMove)pointerMove(documentPoint(e->position()),e->modifiers());last_=e->position();
+    if(panning_&&(!navigationAllowed||navigationAllowed()))panBy(e->position()-last_);else if(dragging_&&pointerMove){
+        PointerSample sample(documentPoint(e->position()));
+        for(const auto point:passed)sample.passed.push_back(documentPoint(point));
+        pointerMove(std::move(sample),e->modifiers());
+    }
+    last_=e->position();
 }
 void NativeCanvas::mouseDoubleClickEvent(QMouseEvent* e){
     if(tabletActive_||e->button()!=Qt::LeftButton||rightDragging_){e->accept();return;}

@@ -267,27 +267,36 @@ struct GrowingBrushSession::Impl {
         if(selection){if(selection->width!=cw||selection->height!=ch||!selection->validStorage())throw std::invalid_argument("Brush selection must use document coordinates");emptySelection=!selection->hasCoverage();}
         state=std::move(initial);published=std::shared_ptr<const GrowingBrushSnapshot>(new GrowingBrushSnapshot(state));originalSnapshot=published;
     }
-    // Accepts one input sample and renders it. Throws BudgetError before any state changes.
-    bool accept(Point point,double pressure){
-        const auto sample=normalizedBrushSample(point,pressure);
-        if(!samples.empty()&&sample.repeats(samples.back(),settings))return false;
+    // Accepts input samples and renders them together. Throws BudgetError before any state changes.
+    bool accept(std::span<const Point> points,double pressure){
         auto next=samples;
-        next.push_back(sample);
-        if(next.size()>4)next.erase(next.begin());
-        const auto count=next.size();
         std::vector<BrushSegment> settled,tail;
-        if(count==1)settled.push_back(brushSegment(next[0],next[0],settings));
-        else if(count>=3)settled=brushContinuousCurve(next[count-3],next[count-2],next[count>=4?count-4:0].point,point,settings);
-        if(count>=2)tail.push_back(brushSegment(next[count-2],next[count-1],settings));
+        uint64_t accepted=0;
+        for(const auto point:points){
+            const auto sample=normalizedBrushSample(point,pressure);
+            if(!next.empty()&&sample.repeats(next.back(),settings))continue;
+            next.push_back(sample);
+            if(next.size()>4)next.erase(next.begin());
+            const auto count=next.size();
+            if(count==1)settled.push_back(brushSegment(next[0],next[0],settings));
+            else if(count>=3){
+                const auto curve=brushContinuousCurve(next[count-3],next[count-2],next[count>=4?count-4:0].point,point,settings);
+                settled.insert(settled.end(),curve.begin(),curve.end());
+            }
+            tail.clear();
+            if(count>=2)tail.push_back(brushSegment(next[count-2],next[count-1],settings));
+            ++accepted;
+        }
+        if(!accepted)return false;
         render(settled,tail);
         samples.swap(next);
-        ++metrics.coverage.acceptedSamples;
+        metrics.coverage.acceptedSamples+=accepted;
         return true;
     }
     // Source-grid budget reached on a layer shown smaller than its pixels: restart from the
     // untouched layer on a grid sized to its displayed size and replay every accepted input.
     // The live state is replaced only after the whole replay succeeded.
-    bool reduceToDisplay(std::optional<std::pair<Point,double>> extra){
+    bool reduceToDisplay(std::span<const Point> extra,double extraPressure=1){
         const auto& origin=*originalSnapshot->impl_;const auto& sourceLayer=origin.original;
         if(reduced||origin.mask||compositor||sourceLayer.group||sourceLayer.animation||sourceLayer.deep||!sourceLayer.raster)return false;
         const double fx=std::min(1.,std::hypot(mapping.a,mapping.b)),fy=std::min(1.,std::hypot(mapping.c,mapping.d));
@@ -309,8 +318,8 @@ struct GrowingBrushSession::Impl {
         }
         auto layer=sourceLayer;layer.raster=std::move(raster);
         Impl fresh(std::move(layer),settings,mapping.canvasWidth,mapping.canvasHeight,accelerator,selection,false,limit,compositor,origin.animationPixelBudget);
-        for(const auto& [point,pressure]:log)fresh.accept(point,pressure);
-        if(extra)fresh.accept(extra->first,extra->second);
+        for(const auto& [point,pressure]:log)fresh.accept({&point,1},pressure);
+        fresh.accept(extra,extraPressure);
         state=std::move(fresh.state);published=std::move(fresh.published);mapping=fresh.mapping;accelerator=std::move(fresh.accelerator);
         coverage=std::move(fresh.coverage);tailKeys=std::move(fresh.tailKeys);samples=std::move(fresh.samples);allocated=fresh.allocated;metrics=fresh.metrics;
         if(!fresh.error.empty())error=fresh.error;
@@ -401,14 +410,17 @@ bool GrowingBrushSession::begin(Point point,double pressure) {
     impl_->begun=true;
     try{return append(point,pressure);}catch(...){impl_->begun=false;throw;}
 }
-bool GrowingBrushSession::append(Point point,double pressure) {
+bool GrowingBrushSession::append(Point point,double pressure) {return append({&point,1},pressure);}
+bool GrowingBrushSession::append(std::span<const Point> points,double pressure) {
     auto& stroke=*impl_;
     if(!stroke.begun||stroke.finished)throw std::logic_error("Growing stroke is not active");
-    if(!validPoint(point))return false;
+    std::vector<Point> valid;
+    for(const auto point:points)if(validPoint(point))valid.push_back(point);
+    if(valid.empty())return false;
     bool accepted;
-    try{accepted=stroke.accept(point,pressure);}
-    catch(const BudgetError&){if(!stroke.reduceToDisplay(std::pair{point,pressure}))throw;accepted=true;}
-    if(accepted)stroke.log.push_back({point,pressure});
+    try{accepted=stroke.accept(valid,pressure);}
+    catch(const BudgetError&){if(!stroke.reduceToDisplay(valid,pressure))throw;accepted=true;}
+    if(accepted)for(const auto point:valid)stroke.log.push_back({point,pressure});
     return accepted;
 }
 std::shared_ptr<const GrowingBrushSnapshot> GrowingBrushSession::preview()const{return impl_->published;}
@@ -420,7 +432,7 @@ void GrowingBrushSession::flushCoverage() {
     auto settled=brushContinuousCurve(stroke.samples[count-2],last,stroke.samples[count>=3?count-3:0].point,last.point,stroke.settings);
     try{stroke.render(settled,{});}
     catch(const BudgetError&){
-        if(!stroke.reduceToDisplay(std::nullopt))throw;
+        if(!stroke.reduceToDisplay({}))throw;
         const auto n=stroke.samples.size();
         stroke.render(brushContinuousCurve(stroke.samples[n-2],stroke.samples.back(),stroke.samples[n>=3?n-3:0].point,stroke.samples.back().point,stroke.settings),{});
     }

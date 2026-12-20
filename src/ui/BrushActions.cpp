@@ -112,7 +112,41 @@ void MainWindow::setupBrushControls(){
     connect(opacity,&QDoubleSpinBox::valueChanged,this,[this](double v){if(!refreshing_&&!stroke_){brushSettings_.opacity=v/100;refreshBrushControls();}});
     for(size_t i=0;i<brushSliders_.size();++i)connect(brushSliders_[i],&QSlider::valueChanged,this,[this,i](int value){if(refreshing_||stroke_||retouch_)return;(i?brushSettings_.opacity:brushSettings_.hardness)=value/10000.;refreshBrushControls();});
 }
+void MainWindow::prepareBrushGpu(){
+    if(QGuiApplication::platformName()=="offscreen")return;
+    {
+        std::lock_guard lock(brushGpuState_->mutex);
+        if(brushGpuState_->started)return;
+        brushGpuState_->started=true;
+    }
+    auto shader=QDir(QApplication::applicationDirPath()).filePath("shaders/BrushCoverage.hlsl");
+    if(!QFileInfo::exists(shader))shader=QStringLiteral(COMPOSITOR_SOURCE_ROOT)+"/shaders/BrushCoverage.hlsl";
+    auto state=brushGpuState_;const bool warp=warp_;
+    std::thread([state,path=std::filesystem::path(shader.toStdWString()),warp](){
+        try{
+            auto gpu=std::make_shared<graphics::D3D11BrushCoverage>(path,warp);
+            graphics::GrowingBrushSession first({.transform={0,0,1024,1024}},{},1024,1024,gpu);
+            first.begin({512,512});
+            std::lock_guard lock(state->mutex);state->gpu=std::move(gpu);
+        }catch(const std::exception& e){
+            std::lock_guard lock(state->mutex);state->failed=true;state->error=e.what();
+        }
+    }).detach();
+}
+void MainWindow::ensureBrushGpu(){
+    prepareBrushGpu();
+    std::shared_ptr<graphics::D3D11BrushCoverage> gpu;bool failed=false;std::string error;bool notify=false;
+    {
+        std::lock_guard lock(brushGpuState_->mutex);
+        gpu=brushGpuState_->gpu;failed=brushGpuState_->failed;error=brushGpuState_->error;
+        if(failed&&!brushGpuState_->failureNotified){brushGpuState_->failureNotified=true;notify=true;}
+    }
+    if(gpu){brushGpu_=std::move(gpu);return;}
+    if(notify)throw std::runtime_error(error);
+}
 void MainWindow::refreshBrushControls(){
+    if(auto* view=canvas())view->setMouseHistoryEnabled(tool_==Tool::Brush||tool_==Tool::Eraser);
+    if(tool_==Tool::Brush||tool_==Tool::Eraser)prepareBrushGpu();
     const auto* project=current();const bool enabled=project&&!project->projectBusy&&!project->importing&&!stroke_&&!retouch_;
     if(target_){const auto state=commandState();const auto* layer=active();
         target_->setEnabled(project&&project->document&&layer&&layer->mask&&!state.projectBusy&&!state.importing&&!state.modalDialog);
@@ -146,7 +180,7 @@ bool MainWindow::beginBrush(Point point,Qt::KeyboardModifiers modifiers,std::opt
     auto visible=layers::entries(*p->document);if(std::none_of(visible.begin(),visible.end(),[&](const auto&item){return item.id==l->id&&item.visible;}))return true;
     if(p->document->selection&&(!p->document->selection->coverage||!p->document->selection->coverage->hasCoverage()))return true;
     try{
-        if(!brushGpu_){auto shader=QDir(QApplication::applicationDirPath()).filePath("shaders/BrushCoverage.hlsl");if(!QFileInfo::exists(shader))shader=QStringLiteral(COMPOSITOR_SOURCE_ROOT)+"/shaders/BrushCoverage.hlsl";try{brushGpu_=std::make_shared<graphics::D3D11BrushCoverage>(std::filesystem::path(shader.toStdWString()),warp_);}catch(const std::exception&e){statusBar()->showMessage(QString("Using software brush: ")+e.what());}}
+        try{ensureBrushGpu();}catch(const std::exception&e){statusBar()->showMessage(QString("Using software brush: ")+e.what());}
         auto settings=brushSettings_;settings.color={uint8_t(foreground_.red()),uint8_t(foreground_.green()),uint8_t(foreground_.blue())};settings.opacity*=foreground_.alphaF();settings.erase=tool_==Tool::Eraser&&!strokeMask_;if(strokeMask_){auto v=uint8_t(maskPaintWhite_?255:0);settings.color={v,v,v};settings.opacity=brushSettings_.opacity;}
         if(auto* size=findChild<QToolButton*>(pressureSizeControl))settings.pressureSize=size->isChecked();
         if(auto* opacity=findChild<QToolButton*>(pressureOpacityControl))settings.pressureOpacity=opacity->isChecked();
@@ -189,7 +223,7 @@ bool MainWindow::beginBrush(Point point,Qt::KeyboardModifiers modifiers,std::opt
 }
 void MainWindow::publishBrush(std::shared_ptr<const graphics::GrowingBrushSnapshot> snapshot,bool finish){
     auto*p=current();if(!p||!p->document)return;
-    if(!finish){p->brushPreview=std::move(snapshot);return;}
+    if(!finish){p->brushPreview=std::move(snapshot);if(p->canvas)p->canvas->invalidateComposite();return;}
     auto layer=std::find_if(p->document->layers.begin(),p->document->layers.end(),[&](const Layer&l){return l.id==p->brushLayerId;});
     if(layer!=p->document->layers.end()&&snapshot->changed())*layer=snapshot->materializeLayer();
     p->brushPreview.reset();p->brushLayerId.clear();
@@ -240,10 +274,13 @@ CompositeViewport MainWindow::brushViewport(EditorProject& project,double x,doub
     project.composite.setDeferReduceNoise(true);
     return project.composite.renderViewport(request.document,x,y,width,height,units,64,256,std::move(request.preview));
 }
-bool MainWindow::updateBrush(Point point,bool finish,double pressure){
+bool MainWindow::updateBrush(Point point,bool finish,double pressure,const std::vector<QPointF>& passed){
     if(!stroke_)return false;
     try{
-        stroke_->append(point,pressure);
+        std::vector<Point> path;
+        for(const auto& at:passed)path.push_back({at.x(),at.y()});
+        path.push_back(point);
+        stroke_->append(path,pressure);
         if(!finish){publishBrush(stroke_->preview());lastBrushPoint_=point;if(auto* view=canvas())view->update();return true;}
         auto snapshot=stroke_->commit();
         lastBrushPoint_=point;

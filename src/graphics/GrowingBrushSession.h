@@ -61,6 +61,7 @@ public:
     GrowingBrushSession& operator=(const GrowingBrushSession&)=delete;
     bool begin(Point,double pressure=1);
     bool append(Point,double pressure=1);
+    bool append(std::span<const Point>,double pressure=1);
     void flushCoverage();
     BrushSourceRect virtualBounds()const;
     std::vector<GrowingCoverageTile> coverageSnapshot()const;
