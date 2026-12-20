@@ -147,6 +147,32 @@ test("paste_inherits_parent_floors_external_center_and_duplicate_shares_source",
  const auto& pasted=p.document->layers.back();check(pasted.parentId=="g"&&pasted.name=="Layer 2"&&pasted.transform.x==36&&pasted.transform.y==23,"Paste parent/name/floor origin wrong");
  const auto source=pasted.raster;const auto transform=pasted.transform;action(w,"Layer via Copy");check(p.document->layers.size()==4&&p.document->layers.back().raster==source&&p.document->layers.back().transform==transform&&p.document->layers.back().parentId=="g","Layer via Copy without selection resampled or lost parent");
 });
+test("paste_with_folder_selected_creates_sibling_above_folder",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ Layer outer;outer.id="outer";outer.group=true;outer.name="Outer";outer.transform={0,0,96,64};
+ Layer inner;inner.id="inner";inner.group=true;inner.parentId="outer";inner.name="Inner";inner.transform={0,0,96,64};
+ Layer leaf;leaf.id="leaf";leaf.parentId="inner";leaf.name="Layer 1";leaf.transform={0,0,96,64};leaf.raster=Raster::filled(96,64,{20,50,70,255});
+ Layer top;top.id="top";top.name="Top";top.transform={0,0,96,64};
+ d.layers={outer,inner,leaf,top};auto&p=w.addProject(d);
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);
+ p.active="inner";p.selected={"inner"};action(w,"Paste");
+ check(p.document->layers.size()==5&&p.document->layers[3].id==p.active&&p.document->layers[3].parentId=="outer"&&p.document->layers[4].id=="top","Paste above a nested folder did not become its sibling right after its last descendant");
+ check(p.history.undoCount()==1&&p.history.undoName()=="Paste","Paste above a folder was not one undo step");
+ action(w,"Undo Paste");check(p.document->layers.size()==4&&p.document->layers[3].id=="top","Undo did not remove the pasted sibling");
+ action(w,"Redo Paste");check(p.document->layers.size()==5&&p.document->layers[3].parentId=="outer"&&p.document->layers[4].id=="top","Redo lost the pasted sibling parent or order");
+ p.active="outer";p.selected={"outer"};action(w,"Paste");
+ check(p.document->layers.size()==6&&p.document->layers[4].id==p.active&&p.document->layers[4].parentId.empty()&&p.document->layers[5].id=="top","Paste above a root folder did not become a root sibling after its last descendant");
+});
+test("paste_with_ordinary_layer_selected_stays_beside_it",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ Layer group;group.id="g";group.group=true;group.name="Group";group.transform={0,0,96,64};
+ Layer first;first.id="a";first.parentId="g";first.name="Layer 1";first.transform={0,0,96,64};first.raster=Raster::filled(96,64,{20,50,70,255});
+ Layer second;second.id="b";second.parentId="g";second.name="Layer 2";second.transform={0,0,96,64};second.raster=Raster::filled(96,64,{70,50,20,255});
+ d.layers={group,first,second};auto&p=w.addProject(d);
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);
+ p.active="a";p.selected={"a"};action(w,"Paste");
+ check(p.document->layers.size()==4&&p.document->layers[2].id==p.active&&p.document->layers[2].parentId=="g"&&p.document->layers[3].id=="b","Paste with an ordinary layer selected changed its placement");
+});
 test("copy_layer_to_empty_project_is_history_baseline",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;Layer layer;layer.id="source";layer.transform={0,0,96,64};layer.raster=Raster::filled(96,64,{20,50,70,255});d.layers={layer};auto&source=w.addProject(d);auto&target=w.addEmptyProject(false);auto*tabs=w.findChild<QTabWidget*>();tabs->setCurrentWidget(source.page);
  QTimer::singleShot(0,[]{for(auto* widget:QApplication::topLevelWidgets())if(auto* dialog=qobject_cast<QInputDialog*>(widget)){auto* combo=dialog->findChild<QComboBox*>();check(combo&&combo->count()==2,"Copy destinations omitted empty tab");combo->setCurrentIndex(1);dialog->accept();}});

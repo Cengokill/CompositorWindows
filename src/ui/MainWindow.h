@@ -488,7 +488,7 @@ private:
     bool eventFilter(QObject*,QEvent*) override;
     bool nativeEventFilter(const QByteArray&,void*,qintptr*) override;
     void copySelection(bool merged,bool cut=false,bool viaLayer=false);
-    void addPixelLayer(std::shared_ptr<const Raster>,Point,const char*);
+    void addPixelLayer(std::shared_ptr<const Raster>,Point,const char*,bool besideFolder=false);
     void pasteSelection();
     void pixelEdit(int operation);
     void setupLayerActions();
