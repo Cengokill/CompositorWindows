@@ -59,9 +59,15 @@ QString requiredString(const QJsonObject& arguments,const char* name){
     if(!value.isString()||value.toString().isEmpty())throw Failure(std::string("Provide ")+name+".");
     return value.toString();
 }
+constexpr double maxTransformMagnitude=1'000'000;
 double finiteNumber(const QJsonValue& value,const char* name){
     if(!value.isDouble()||!std::isfinite(value.toDouble()))throw Failure(std::string(name)+" must be a finite number.");
     return value.toDouble();
+}
+double boundedNumber(const QJsonValue& value,const char* name){
+    const double number=finiteNumber(value,name);
+    if(std::abs(number)>maxTransformMagnitude)throw Failure(std::string(name)+" must be between -1000000 and 1000000.");
+    return number;
 }
 int dimension(const QJsonObject& arguments,const char* name){
     const auto value=arguments.value(name);
@@ -136,6 +142,7 @@ QJsonObject MainWindow::performMcp(const QString& action,const QJsonObject& argu
     if(action=="new_project"){
         if(!canSwitchProjects())throw Failure("Compositor is busy with another tool or dialog.");
         const int width=dimension(arguments,"width"),height=dimension(arguments,"height");
+        if(std::uint64_t(width)*std::uint64_t(height)>maxRasterPixels)throw Failure("The canvas must not exceed 100 megapixels.");
         Document document;document.id=newId();document.width=width;document.height=height;
         Layer layer;layer.id=newId();layer.name="Layer 1";layer.transform={0,0,double(width),double(height)};
         document.layers.push_back(layer);
@@ -261,11 +268,11 @@ QJsonObject MainWindow::performMcp(const QString& action,const QJsonObject& argu
         if(placement){
             for(auto it=placement->begin();it!=placement->end();++it){
                 const auto key=it.key();
-                if(key=="x")transform.x=finiteNumber(it.value(),"x");
-                else if(key=="y")transform.y=finiteNumber(it.value(),"y");
-                else if(key=="width")transform.width=finiteNumber(it.value(),"width");
-                else if(key=="height")transform.height=finiteNumber(it.value(),"height");
-                else if(key=="rotation")transform.rotation=finiteNumber(it.value(),"rotation");
+                if(key=="x")transform.x=boundedNumber(it.value(),"x");
+                else if(key=="y")transform.y=boundedNumber(it.value(),"y");
+                else if(key=="width")transform.width=boundedNumber(it.value(),"width");
+                else if(key=="height")transform.height=boundedNumber(it.value(),"height");
+                else if(key=="rotation")transform.rotation=boundedNumber(it.value(),"rotation");
                 else if(key=="flip_x"||key=="flip_y"){
                     if(!it.value().isBool())throw Failure(key.toStdString()+" must be true or false.");
                     (key=="flip_x"?transform.flipX:transform.flipY)=it.value().toBool();
@@ -314,7 +321,7 @@ QJsonObject MainWindow::performMcp(const QString& action,const QJsonObject& argu
     throw Failure("Unknown tool.");
 }
 void MainWindow::openMcpControl(){
-    if(!mcpBridge_)startMcpBridge(mcp::pipeName());
+    if(!mcpBridge_||!mcpBridge_->listening())startMcpBridge(mcp::pipeName());
     QDialog dialog(this);dialog.setWindowTitle("MCP Control");dialog.setProperty("studioChrome",true);dialog.setMinimumWidth(520);
     auto* layout=new QVBoxLayout(&dialog);
     auto* allow=new QCheckBox("Allow MCP control");

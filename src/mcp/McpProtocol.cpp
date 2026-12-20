@@ -20,6 +20,12 @@ QString validateLocalAbsolute(const QString& path){
     if(native.startsWith("\\\\"))return "Network, device and extended-length paths are not accepted.";
     if(!QDir::isAbsolutePath(path)||native.size()<3||native[1]!=QChar(':'))return "Use an absolute path on a local drive.";
     if(path.contains(QRegularExpression("(^|[\\\\/])\\.\\.([\\\\/]|$)")))return "The path must not contain relative segments.";
+    if(native.indexOf(QChar(':'),2)>=0)return "Alternate data streams are not accepted.";
+    static const QRegularExpression reserved("(^|\\\\)(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\\.[^\\\\]*)?(\\\\|$)",QRegularExpression::CaseInsensitiveOption);
+    if(native.mid(3).contains(reserved))return "Reserved Windows device names are not accepted.";
+    const auto root=native.left(3);
+    const auto driveType=GetDriveTypeW(reinterpret_cast<LPCWSTR>(root.utf16()));
+    if(driveType!=DRIVE_FIXED&&driveType!=DRIVE_REMOVABLE)return "Only fixed and removable local drives are accepted.";
     return {};
 }
 QJsonObject schema(const QJsonObject& properties,const QStringList& required){
@@ -108,7 +114,7 @@ QJsonArray toolDefinitions(){
     const QJsonObject layer{{"layer_id",identifier()}};
     QJsonArray tools;
     tools.append(tool("list_projects","List the open Compositor tabs and identify the active one.",{},{},false,true));
-    tools.append(tool("new_project","Create a blank canvas in a new tab. Returns its project ID and layer IDs.",{{"width",dimension},{"height",dimension}},{"width","height"},false,false));
+    tools.append(tool("new_project","Create a blank canvas in a new tab, up to 30000 pixels per side and 100 megapixels. Returns its project ID and layer IDs.",{{"width",dimension},{"height",dimension}},{"width","height"},false,false));
     tools.append(tool("open_project","Open a local .comp project folder in its own tab.",{{"path",text()}},{"path"},false,false));
     tools.append(tool("select_project","Switch to an existing tab from list_projects.",{{"project_id",identifier()}},{"project_id"},false,false));
     tools.append(tool("get_project","Inspect the active project. Layer order is bottom to top.",{},{},true,true));

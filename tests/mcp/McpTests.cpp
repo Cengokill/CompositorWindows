@@ -122,6 +122,10 @@ void path_validation(){
     QFile existing(base+"/exists.png");require(existing.open(QIODevice::WriteOnly),"fixture");existing.close();
     require(!mcp::validateNewOutputPath(base+"/exists.png",".png").isEmpty(),"existing file");
     require(mcp::validateNewOutputPath(base+"/new.png",".png").isEmpty(),"new file");
+    require(!mcp::validateNewOutputPath(base+"/exists.png:hidden.png",".png").isEmpty(),"alternate data stream");
+    require(!mcp::validateNewOutputPath(base+"/NUL.png",".png").isEmpty(),"reserved device name");
+    require(!mcp::validateNewOutputPath(base+"/com1/a.png",".png").isEmpty(),"reserved folder name");
+    require(!mcp::validateNewOutputPath("Z:/a.png",".png").isEmpty(),"drive that is not a local fixed or removable drive");
     QDir().mkdir(base+"/real");
     QProcess link;link.start("cmd.exe",{"/c","mklink","/J",QDir::toNativeSeparators(base+"/junction"),QDir::toNativeSeparators(base+"/real")});
     require(link.waitForFinished(10000)&&link.exitCode()==0,"junction fixture");
@@ -224,6 +228,8 @@ void edit_rejections(){
     require(!editor.fail("edit_layer",{{"project_id",id},{"layer_id",layer},{"opacity",2}}).isEmpty(),"opacity range");
     require(!editor.fail("edit_layer",{{"project_id",id},{"layer_id",layer},{"blend_mode","nonsense"}}).isEmpty(),"blend name");
     require(!editor.fail("edit_layer",{{"project_id",id},{"layer_id",layer},{"transform",QJsonObject{{"width",-4}}}}).isEmpty(),"transform validity");
+    require(!editor.fail("edit_layer",{{"project_id",id},{"layer_id",layer},{"transform",QJsonObject{{"x",1e300}}}}).isEmpty(),"transform magnitude");
+    require(editor.fail("new_project",{{"width",30000},{"height",30000}}).contains("100 megapixels"),"canvas above the pixel budget");
     require(!editor.fail("edit_layer",{{"project_id",id},{"layer_id",newUuid()},{"name","x"}}).isEmpty(),"unknown layer");
     require(editor.project(id).value("layers")==before,"rejected edits change nothing");
 }
