@@ -353,7 +353,7 @@ void MainWindow::addPixelLayer(std::shared_ptr<const Raster> raster,Point origin
             if(besideFolder&&selected->group){
                 layer.parentId=selected->parentId;
                 const auto children=layers::descendants(document,selected->id);
-                for(size_t i=0;i<document.layers.size();++i)if(children.contains(document.layers[i].id))insertion=std::max(insertion,i+1);
+                while(insertion<document.layers.size()&&children.contains(document.layers[insertion].id))++insertion;
             }else layer.parentId=selected->group?selected->id:selected->parentId;
         }
         current()->active=layer.id;current()->selected={layer.id};current()->maskSelected=false;

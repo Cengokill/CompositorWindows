@@ -163,6 +163,16 @@ test("paste_with_folder_selected_creates_sibling_above_folder",[]{
  p.active="outer";p.selected={"outer"};action(w,"Paste");
  check(p.document->layers.size()==6&&p.document->layers[4].id==p.active&&p.document->layers[4].parentId.empty()&&p.document->layers[5].id=="top","Paste above a root folder did not become a root sibling after its last descendant");
 });
+test("paste_with_folder_selected_goes_right_after_folder_when_sibling_precedes_its_children",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ Layer folder;folder.id="folder";folder.group=true;folder.name="Folder";folder.transform={0,0,96,64};
+ Layer moved;moved.id="moved";moved.name="Moved";moved.transform={0,0,96,64};
+ Layer child;child.id="child";child.parentId="folder";child.name="Child";child.transform={0,0,96,64};
+ d.layers={folder,moved,child};auto&p=w.addProject(d);
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);
+ p.active="folder";p.selected={"folder"};action(w,"Paste");
+ check(p.document->layers.size()==4&&p.document->layers[1].id==p.active&&p.document->layers[1].parentId.empty()&&p.document->layers[2].id=="moved"&&p.document->layers[3].id=="child","Paste above a folder jumped over a sibling that precedes the folder's children");
+});
 test("paste_with_ordinary_layer_selected_stays_beside_it",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
  Layer group;group.id="g";group.group=true;group.name="Group";group.transform={0,0,96,64};
