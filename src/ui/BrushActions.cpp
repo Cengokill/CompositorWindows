@@ -113,21 +113,39 @@ void MainWindow::setupBrushControls(){
     for(size_t i=0;i<brushSliders_.size();++i)connect(brushSliders_[i],&QSlider::valueChanged,this,[this,i](int value){if(refreshing_||stroke_||retouch_)return;(i?brushSettings_.opacity:brushSettings_.hardness)=value/10000.;refreshBrushControls();});
 }
 void MainWindow::prepareBrushGpu(){
-    if(brushGpu_||brushGpuPreparing_.valid())return;
+    if(QGuiApplication::platformName()=="offscreen")return;
+    {
+        std::lock_guard lock(brushGpuState_->mutex);
+        if(brushGpuState_->started)return;
+        brushGpuState_->started=true;
+    }
     auto shader=QDir(QApplication::applicationDirPath()).filePath("shaders/BrushCoverage.hlsl");
     if(!QFileInfo::exists(shader))shader=QStringLiteral(COMPOSITOR_SOURCE_ROOT)+"/shaders/BrushCoverage.hlsl";
-    brushGpuPreparing_=std::async(std::launch::async,[path=std::filesystem::path(shader.toStdWString()),warp=warp_]{
-        auto gpu=std::make_shared<graphics::D3D11BrushCoverage>(path,warp);
-        graphics::GrowingBrushSession first({.transform={0,0,1024,1024}},{},1024,1024,gpu);
-        first.begin({512,512});
-        return gpu;
-    });
+    auto state=brushGpuState_;const bool warp=warp_;
+    std::thread([state,path=std::filesystem::path(shader.toStdWString()),warp](){
+        try{
+            auto gpu=std::make_shared<graphics::D3D11BrushCoverage>(path,warp);
+            graphics::GrowingBrushSession first({.transform={0,0,1024,1024}},{},1024,1024,gpu);
+            first.begin({512,512});
+            std::lock_guard lock(state->mutex);state->gpu=std::move(gpu);
+        }catch(const std::exception& e){
+            std::lock_guard lock(state->mutex);state->failed=true;state->error=e.what();
+        }
+    }).detach();
 }
 void MainWindow::ensureBrushGpu(){
     prepareBrushGpu();
-    if(!brushGpu_)brushGpu_=brushGpuPreparing_.get();
+    std::shared_ptr<graphics::D3D11BrushCoverage> gpu;bool failed=false;std::string error;bool notify=false;
+    {
+        std::lock_guard lock(brushGpuState_->mutex);
+        gpu=brushGpuState_->gpu;failed=brushGpuState_->failed;error=brushGpuState_->error;
+        if(failed&&!brushGpuState_->failureNotified){brushGpuState_->failureNotified=true;notify=true;}
+    }
+    if(gpu){brushGpu_=std::move(gpu);return;}
+    if(notify)throw std::runtime_error(error);
 }
 void MainWindow::refreshBrushControls(){
+    if(auto* view=canvas())view->setMouseHistoryEnabled(tool_==Tool::Brush||tool_==Tool::Eraser);
     if(tool_==Tool::Brush||tool_==Tool::Eraser)prepareBrushGpu();
     const auto* project=current();const bool enabled=project&&!project->projectBusy&&!project->importing&&!stroke_&&!retouch_;
     if(target_){const auto state=commandState();const auto* layer=active();

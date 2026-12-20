@@ -981,12 +981,14 @@ bool NativeCanvas::updateHoverCursorAtPointer(){
     return true;
 }
 bool NativeCanvas::nativeEvent(const QByteArray& type,void* message,qintptr* result){
+    if(type!="windows_generic_MSG"||!message)return QWidget::nativeEvent(type,message,result);
     const auto& native=*static_cast<const MSG*>(message);
+    if(!mouseHistoryEnabled_)return QWidget::nativeEvent(type,message,result);
     if(native.message==WM_LBUTTONDOWN||native.message==WM_LBUTTONDBLCLK){
         mouseMoves_.clear();
         mouseAnchor_=ui::MouseHistoryPoint{{native.pt.x,native.pt.y},native.time};
         mouseAnchorIsPress_=true;
-    }else if(native.message==WM_LBUTTONUP)mouseAnchor_.reset();
+    }else if(native.message==WM_LBUTTONUP||native.message==WM_CAPTURECHANGED){mouseAnchor_.reset();mouseMoves_.clear();}
     else if(native.message==WM_MOUSEMOVE&&mouseAnchor_)recordMouseMove(native);
     return QWidget::nativeEvent(type,message,result);
 }

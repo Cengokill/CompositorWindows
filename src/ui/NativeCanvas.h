@@ -25,7 +25,7 @@
 #include <wrl/client.h>
 
 namespace compositor {
-class NativeCanvas final:public QWidget {
+class NativeCanvas:public QWidget {
 public:
     struct ShapeDraftOverlay {editing::Rect rect;editing::ShapeStyle style;Pixel fill;};
     // `plate` is the moving layer's full painted appearance, shifted with the draft.
@@ -164,7 +164,7 @@ private:
     std::optional<ui::MouseHistoryPoint> mouseAnchor_;
     bool mouseAnchorIsPress_{};
     void recordMouseMove(const MSG& message);
-    std::vector<QPointF> takePassedPoints(QPointF position);
+    bool mouseHistoryEnabled_{};
     QString error_;
     void createDevice();
     void createTarget();
@@ -295,6 +295,8 @@ public:
     uint64_t previewGesture() const { return movePreview_?movePreview_->gesture:0; }
     std::optional<PreviewPlate> previewPlate() const;
     // While held, paint keeps the current frame instead of composing on the UI thread.
+    void setMouseHistoryEnabled(bool enabled){mouseHistoryEnabled_=enabled;if(!enabled){mouseAnchor_.reset();mouseMoves_.clear();}}
+    bool mouseHistoryEnabled()const{return mouseHistoryEnabled_;}
     void setCompositeHeld(bool held);
     void invalidateComposite();
     void updateLayerVisibilityComposite(bool background);
@@ -391,6 +393,7 @@ protected:
     void leaveEvent(QEvent*) override;
     bool event(QEvent*) override;
     bool nativeEvent(const QByteArray&,void*,qintptr*) override;
+    std::vector<QPointF> takePassedPoints(QPointF position);
     bool eventFilter(QObject*,QEvent*) override;
 };
 }

@@ -42,8 +42,10 @@
 #include <QAction>
 #include <QColor>
 #include <functional>
-#include <future>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
 #include <vector>
 #include <unordered_set>
 class QMimeData;
@@ -271,7 +273,13 @@ private:
     std::unique_ptr<graphics::GrowingBrushSession> stroke_;
     EditorProject* pointerOwner_{};
     std::shared_ptr<graphics::D3D11BrushCoverage> brushGpu_;
-    std::future<std::shared_ptr<graphics::D3D11BrushCoverage>> brushGpuPreparing_;
+    struct BrushGpuState {
+        std::mutex mutex;
+        std::shared_ptr<graphics::D3D11BrushCoverage> gpu;
+        bool started{},failed{},failureNotified{};
+        std::string error;
+    };
+    std::shared_ptr<BrushGpuState> brushGpuState_=std::make_shared<BrushGpuState>();
     void prepareBrushGpu();
     void ensureBrushGpu();
     graphics::CloneCursorPreview cloneCursorPreview_;

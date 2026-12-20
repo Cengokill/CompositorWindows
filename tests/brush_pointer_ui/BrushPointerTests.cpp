@@ -11,6 +11,8 @@
 #include <QToolButton>
 #include <functional>
 #include <iostream>
+#include <WinDef.h>
+#include <WinUser.h>
 #include <stdexcept>
 using namespace compositor;
 namespace {
@@ -132,6 +134,30 @@ int main(int argc,char** argv){QApplication app(argc,argv);QTemporaryDir prefere
         require(ui::mousePathBetween({},{{1,1},2},false).empty(),"Missing history produced points");
         const std::vector<ui::MouseHistoryPoint> wrapped{{{9,9},2},{{8,8},1},{{7,7},0xfffffffeu}};
         require(ui::mousePathBetween(wrapped,{{7,7},0xfffffffeu},false)==Path{{8,8}},"Clock wrap lost the path");
+    });
+    test("native_mouse_history_pairing_and_gating",[]{
+        struct TestCanvas : NativeCanvas { using NativeCanvas::NativeCanvas; using NativeCanvas::nativeEvent; using NativeCanvas::takePassedPoints; };
+        TestCanvas canvas(true);canvas.resize(200,200);canvas.show();QApplication::processEvents();
+        auto local=[&](QPoint point){POINT converted{point.x(),point.y()};const double scale=canvas.devicePixelRatioF();if(!ScreenToClient(reinterpret_cast<HWND>(canvas.winId()),&converted))return QPointF(point.x()/scale,point.y()/scale);return QPointF(converted.x/scale,converted.y/scale);};
+        auto send=[&](UINT message,POINT point,uint32_t time){MSG msg{};msg.message=message;msg.pt=point;msg.time=time;msg.hwnd=reinterpret_cast<HWND>(canvas.winId());qintptr result=0;canvas.nativeEvent("windows_generic_MSG",&msg,&result);};
+        const uint32_t base=GetTickCount()+100000;
+        canvas.setMouseHistoryEnabled(true);
+        send(WM_LBUTTONDOWN,{10,10},base);send(WM_MOUSEMOVE,{20,10},base+1);send(WM_MOUSEMOVE,{35,10},base+2);
+        const auto delivered=canvas.takePassedPoints(local({35,10}));
+        require(std::any_of(delivered.begin(),delivered.end(),[&](const QPointF& p){return std::abs(p.x()-local({20,10}).x())<1&&std::abs(p.y()-local({20,10}).y())<1;}),"Undelivered native move was lost");
+        send(WM_LBUTTONUP,{35,10},base+3);
+        canvas.setMouseHistoryEnabled(false);
+        send(WM_LBUTTONDOWN,{50,10},base+4);send(WM_MOUSEMOVE,{60,10},base+5);
+        canvas.setMouseHistoryEnabled(true);
+        require(canvas.takePassedPoints(local({60,10})).empty(),"Disabled mouse history recorded a move");
+        MSG wrongType{};wrongType.message=WM_LBUTTONDOWN;wrongType.pt={70,10};wrongType.time=base+6;wrongType.hwnd=reinterpret_cast<HWND>(canvas.winId());qintptr result=0;canvas.nativeEvent("not_a_windows_message",&wrongType,&result);
+        send(WM_MOUSEMOVE,{80,10},base+7);
+        require(canvas.takePassedPoints(local({80,10})).empty(),"Non-Windows native event set the mouse anchor");
+        send(WM_LBUTTONDOWN,{-20,10},base+8);send(WM_MOUSEMOVE,{-5,10},base+9);send(WM_MOUSEMOVE,{10,10},base+10);
+        const auto negative=canvas.takePassedPoints(local({10,10}));
+        require(std::any_of(negative.begin(),negative.end(),[&](const QPointF& p){return std::abs(p.x()-local({-5,10}).x())<1&&std::abs(p.y()-local({-5,10}).y())<1;}),"Negative-coordinate move was lost");
+        send(WM_LBUTTONDOWN,{100,10},base+11);send(WM_MOUSEMOVE,{110,10},base+12);send(WM_CAPTURECHANGED,{0,0},base+13);send(WM_MOUSEMOVE,{120,10},base+14);
+        require(canvas.takePassedPoints(local({120,10})).empty(),"Move after capture loss was recorded");
     });
     test("passed_points_are_painted_in_one_stroke",[]{
         for(int code:{Qt::Key_B,Qt::Key_E}){

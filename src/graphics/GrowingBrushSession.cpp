@@ -414,11 +414,13 @@ bool GrowingBrushSession::append(Point point,double pressure) {return append({&p
 bool GrowingBrushSession::append(std::span<const Point> points,double pressure) {
     auto& stroke=*impl_;
     if(!stroke.begun||stroke.finished)throw std::logic_error("Growing stroke is not active");
-    if(!std::ranges::all_of(points,validPoint))return false;
+    std::vector<Point> valid;
+    for(const auto point:points)if(validPoint(point))valid.push_back(point);
+    if(valid.empty())return false;
     bool accepted;
-    try{accepted=stroke.accept(points,pressure);}
-    catch(const BudgetError&){if(!stroke.reduceToDisplay(points,pressure))throw;accepted=true;}
-    if(accepted)for(const auto point:points)stroke.log.push_back({point,pressure});
+    try{accepted=stroke.accept(valid,pressure);}
+    catch(const BudgetError&){if(!stroke.reduceToDisplay(valid,pressure))throw;accepted=true;}
+    if(accepted)for(const auto point:valid)stroke.log.push_back({point,pressure});
     return accepted;
 }
 std::shared_ptr<const GrowingBrushSnapshot> GrowingBrushSession::preview()const{return impl_->published;}

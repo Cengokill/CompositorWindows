@@ -299,14 +299,15 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
     auto painted=paintedBounds(doc,units,preview.get());auto direct=units==1&&px==0&&py==0&&!preview?directRaster(doc):std::shared_ptr<const Raster>{};const int margin=spatialMargin(doc,units);
     auto patch=std::make_shared<Raster>();patch->width=patchWidth;patch->height=patchHeight;patch->tiles.reserve(size_t(tx1-tx0)*size_t(ty1-ty0));
     // Tiles are independent pure renders. Compose them together on the render pool instead of one
-    // batch per tile. Previews and Lens Effects keep their serial renderer: preview callbacks and
-    // the Lens Effects frame cache are not safe to run from several tiles at once.
-    struct TileJob {std::pair<int,int> key;double x,y;TilePixels box;size_t slot;bool fresh;Tile result;};
+    // batch per tile. Lens Effects keeps its serial renderer: its frame cache is not safe to run
+    // from several tiles at once. Preview tiles use renderScaledTiles, which renders them in
+    // parallel groups over read-only preview callbacks.
+    struct TileJob {std::pair<int,int> key;double x,y;TilePixels box;size_t slot;bool fresh;Tile result;Tile base;bool patchIntoBase{};};
     std::vector<TileJob> jobs;
     const bool tileParallel=!preview&&std::none_of(doc.layers.begin(),doc.layers.end(),[](const Layer& layer){return !layer.adjustmentJson.empty();});
     // Adjustment layers other than Lens Effects render their tiles together as well,
     // each with renderScaled's margin. Only tileParallel tiles may be composed in part.
-    const bool batched=!preview&&!lens;
+    const bool batched=!lens;
     // Edge tiles of the grid stick out of the view by up to a tile on each side. The
     // parallel renderer composes only the pixels that can reach the view, with a pixel
     // of slack, and each cached tile records the rectangle of pixels it holds.
@@ -356,11 +357,14 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
                     else found->second.pixels=renderer.renderScaled(doc,dx,dy,w,h,units,cancelled)->tiles.front();
                     ++lastViewportComposedTiles_;
                 }else if(ex>sx&&ey>sy){
-                    auto updated=std::make_shared<Raster::Tile>(*found->second.pixels);
-                    auto region=renderer.renderScaledPatch(doc,dx,dy,sx,sy,ex-sx,ey-sy,units);
-                    for(int row=0;row<ey-sy;++row)
-                        std::copy_n(region->tiles.front()->pixels.data()+size_t(row)*256,ex-sx,updated->pixels.data()+size_t(sy+row)*256+sx);
-                    found->second.pixels=std::move(updated);
+                    if(batched){TileJob job{key,dx,dy,TilePixels{sx,sy,ex,ey},patch->tiles.size(),false,{},found->second.pixels,true};jobs.push_back(std::move(job));}
+                    else{
+                        auto updated=std::make_shared<Raster::Tile>(*found->second.pixels);
+                        auto region=renderer.renderScaledPatch(doc,dx,dy,sx,sy,ex-sx,ey-sy,units);
+                        for(int row=0;row<ey-sy;++row)
+                            std::copy_n(region->tiles.front()->pixels.data()+size_t(row)*256,ex-sx,updated->pixels.data()+size_t(sy+row)*256+sx);
+                        found->second.pixels=std::move(updated);
+                    }
                     ++lastViewportComposedTiles_;
                     ++lastViewportPatchedTiles_;
                 }
@@ -382,9 +386,8 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
             for(size_t r=0;r<rendered.size();++r){
                 auto& job=jobs[rendered[r]];const auto& box=job.box;
                 const auto part=scaled[r]&&!scaled[r]->tiles.empty()&&scaled[r]->tiles.front()?scaled[r]->tiles.front():zeroTile();
-                if(box.left==0&&box.top==0){job.result=part;continue;}
-                // The composed rectangle in an otherwise transparent tile.
-                auto whole=std::make_shared<Raster::Tile>();
+                if(box.left==0&&box.top==0&&!job.patchIntoBase){job.result=part;continue;}
+                auto whole=job.base?std::make_shared<Raster::Tile>(*job.base):std::make_shared<Raster::Tile>();
                 for(int row=0;row<box.bottom-box.top;++row)std::copy_n(part->pixels.data()+size_t(row)*256,box.right-box.left,whole->pixels.data()+size_t(box.top+row)*256+box.left);
                 job.result=std::move(whole);
             }
@@ -395,7 +398,7 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
             throw;
         }
         for(auto& job:jobs){
-            if(auto entry=viewportTiles_.find(job.key);entry!=viewportTiles_.end()){entry->second.pixels=job.result;entry->second.valid=job.box;}
+            if(auto entry=viewportTiles_.find(job.key);entry!=viewportTiles_.end()){entry->second.pixels=job.result;if(!job.patchIntoBase)entry->second.valid=job.box;}
             patch->tiles[job.slot]=job.result;
         }
     }
