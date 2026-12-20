@@ -293,5 +293,13 @@ test("new_canvas_ignores_invalid_remembered_size",[]{
   check(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->value()==1920&&control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->value()==1080&&control<QComboBox>(p.welcome,"newCanvasPreset")->currentText()=="Full HD · 1920 × 1080","Invalid stored size did not fall back to the default");
  }
 });
+test("new_canvas_restores_remembered_size_at_the_limits",[]{
+ const std::pair<int,int> stored[]{{30000,1},{1,30000},{30000,30000},{1,1}};
+ for(const auto&[width,height]:stored){
+  QSettings settings;settings.clear();settings.setValue("newCanvas/width",width);settings.setValue("newCanvas/height",height);settings.sync();
+  MainWindow w(true);auto&p=w.addEmptyProject();
+  check(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->value()==width&&control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->value()==height&&control<QPushButton>(p.welcome,"createCanvas")->isEnabled(),"A valid stored size at a limit was rejected");
+ }
+});
 std::cout<<"{\"passed\":"<<passed<<",\"failed\":"<<failed<<",\"native_window\":false}\n";return failed?1:0;
 }
