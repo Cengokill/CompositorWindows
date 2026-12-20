@@ -342,13 +342,20 @@ void MainWindow::pixelEdit(int operation){
     if(kind==editing::PixelEdit::Fill){color=QColorDialog::getColor(foreground_,this,"Fill");if(!color.isValid())return;foreground_=color;}
     edit(kind==editing::PixelEdit::Fill?"Fill":kind==editing::PixelEdit::Invert?"Invert":"Clear",[&](Document&d){*active()=editing::editLayer(*active(),d,kind,{uint8_t(color.red()),uint8_t(color.green()),uint8_t(color.blue()),255},current()->maskSelected);});
 }
-void MainWindow::addPixelLayer(std::shared_ptr<const Raster> raster,Point origin,const char* operation){
+void MainWindow::addPixelLayer(std::shared_ptr<const Raster> raster,Point origin,const char* operation,bool besideFolder){
     if(!raster||!canEditLayers())return;
     edit(operation,[&](Document& document){
         Layer layer;layer.id=newId();layer.raster=std::move(raster);layer.transform={origin.x,origin.y,double(layer.raster->width),double(layer.raster->height)};
         int number=1;while(std::any_of(document.layers.begin(),document.layers.end(),[&](const Layer& item){return item.name=="Layer "+std::to_string(number);}))++number;layer.name="Layer "+std::to_string(number);
         auto selected=std::find_if(document.layers.begin(),document.layers.end(),[&](const Layer& item){return item.id==current()->active;});size_t insertion=document.layers.size();
-        if(selected!=document.layers.end()){insertion=size_t(selected-document.layers.begin())+1;layer.parentId=selected->group?selected->id:selected->parentId;}
+        if(selected!=document.layers.end()){
+            insertion=size_t(selected-document.layers.begin())+1;
+            if(besideFolder&&selected->group){
+                layer.parentId=selected->parentId;
+                const auto children=layers::descendants(document,selected->id);
+                while(insertion<document.layers.size()&&children.contains(document.layers[insertion].id))++insertion;
+            }else layer.parentId=selected->group?selected->id:selected->parentId;
+        }
         current()->active=layer.id;current()->selected={layer.id};current()->maskSelected=false;
         document.layers.insert(document.layers.begin()+insertion,std::move(layer));document.selection.reset();
     });
@@ -367,6 +374,6 @@ void MainWindow::pasteSelection(){
     auto* project=current();if(!project||!project->document)return;
     const auto& document=*project->document;Point origin{std::floor((document.width-raster->width)/2.),std::floor((document.height-raster->height)/2.)};
     if(mime->hasFormat("application/x-compositor-origin")){const auto data=QJsonDocument::fromJson(mime->data("application/x-compositor-origin")).object();origin={data["x"].toDouble(),data["y"].toDouble()};}
-    addPixelLayer(std::move(raster),origin,"Paste");
+    addPixelLayer(std::move(raster),origin,"Paste",true);
 }
 }
