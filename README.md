@@ -22,6 +22,8 @@ Install the setup EXE or the x64 MSI, or extract the portable ZIP and run `Compo
 
 The [user guide](docs/user-guide.md) describes each workflow and its limits.
 
+- **MCP control.** A local MCP client can inspect and edit the open editor through `CompositorMcp.exe`, after you allow it under Help > MCP Control. See [MCP control](docs/mcp.md).
+
 ### Layers
 
 - Layers and folders, with opacity and blend modes. A folder's opacity dims everything inside it.

@@ -21,6 +21,7 @@ try {
  New-Item -ItemType Directory -Path $payload | Out-Null
  $release=Join-Path $packageRoot 'build\release\Release'
  Copy-Item -LiteralPath (Join-Path $release 'Compositor.exe') -Destination $payload
+ Copy-Item -LiteralPath (Join-Path $release 'CompositorMcp.exe') -Destination $payload
  $deploy=Join-Path $packageRoot 'dependencies\qt\bin\windeployqt.exe'
  & $deploy --release --no-translations --no-opengl-sw --no-compiler-runtime --dir $payload (Join-Path $payload 'Compositor.exe') *> (Join-Path $output 'qt-deploy.log')
  if($LASTEXITCODE){throw 'Qt application deployment failed'}

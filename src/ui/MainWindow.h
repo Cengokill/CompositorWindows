@@ -48,6 +48,8 @@
 #include <thread>
 #include <vector>
 #include <unordered_set>
+#include <QJsonObject>
+#include <QUuid>
 class QMimeData;
 class QTimer;
 class QUrl;
@@ -58,6 +60,7 @@ class QSpinBox;
 class QToolButton;
 
 namespace compositor {
+namespace mcp {class Bridge;enum class Access;}
 namespace ui {class SegmentedControl;class ImportQueue;class WorkspaceDropQueue;class LayerOpacityField;class PaletteSwatches;}
 struct EditorProject {
     std::optional<Document> document;
@@ -82,6 +85,7 @@ struct EditorProject {
     std::shared_ptr<const Document> effectPreview;
     std::string brushLayerId;
     QString path;
+    QString mcpId{QUuid::createUuid().toString(QUuid::WithoutBraces)};
     QString defaultTitle{"Untitled"};
     // The image the document was opened from and the format it was last exported in. Session only, never saved in a
     // project. Undo never empties a tab again, so both stay with the document.
@@ -325,6 +329,12 @@ private:
     void initializeCommands();
     void openCommandPalette();
     void openShortcutEditor();
+    void openMcpControl();
+    mcp::Access askMcpConsent();
+    QJsonObject performMcp(const QString& action,const QJsonObject& arguments);
+    QJsonObject mcpProjectSummary(EditorProject&);
+    EditorProject& mcpTargetProject(const QJsonObject& arguments,bool editing);
+    mcp::Bridge* mcpBridge_{};
     void bindCommand(QAction*,const QString& menu,const QString& label,std::function<void()>);
     ui::ImportQueue* ensureImportQueue();
     ui::WorkspaceDropQueue* ensureWorkspaceDropQueue();
@@ -585,6 +595,8 @@ public:
     EditorProject& addEmptyProject(bool reuseEmpty=true);
     EditorProject& addProject(Document d,QString title="Untitled",bool reuseEmpty=true);
     void addFeasibilityDocument();
+    bool startMcpBridge(const QString& pipeName);
+    QByteArray handleMcpRequest(const QByteArray& line);
     void openPath(const QString&);
     void receiveDropPaths(const QStringList&,NativeCanvas* destination=nullptr,std::optional<Point> point={});
     bool openProjectPaths(const QStringList&);

@@ -2,6 +2,7 @@
 #include "ui/WhatsNew.h"
 #include "ui/AutomationSettings.h"
 #include "AppLogging.h"
+#include "mcp/McpProtocol.h"
 #include "persistence/ProjectStore.h"
 #include "imaging/wic_codec.h"
 #include "imaging/onnx_subject_provider.h"
@@ -51,6 +52,7 @@ int main(int argc,char**argv){
     try{automationSettings=compositor::ui::isolateAutomationSettings(args);}
     catch(const std::exception&e){QTextStream(stderr)<<e.what()<<Qt::endl;return 2;}
     compositor::MainWindow window(args.contains("--warp"));window.show();
+    if(!args.contains("--ui-test"))window.startMcpBridge(compositor::mcp::pipeName());
     if(args.contains("--feasibility")||args.contains("--ui-test"))window.addFeasibilityDocument();
     if(args.contains("--ui-test")){
         int i=args.indexOf("--evidence");QString dir=i>=0&&i+1<args.size()?args[i+1]:"evidence/native-ui";QDir().mkpath(dir);

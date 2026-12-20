@@ -143,6 +143,7 @@ const std::vector<CommandSpec>& commandCatalog(){
         add("view.snap_document_center","Snap To","Document Center","",C::View,G::Always,P::None,"Windows layout grid (issue #11)");
         add("layer.text","Layer","Text Layer…","",C::Layer,G::Layers,P::FinishAppearance,"Compositor/Document/Text.swift");
         add("help.shortcuts","Help","Keyboard Shortcuts…","",C::Application,G::Always,P::None,"Windows shortcut window");
+        add("help.mcp","Help","MCP Control…","",C::Application,G::Always,P::None,"Windows MCP control window");
         add("help.command_palette","Help","Command Palette…","Ctrl+Shift+P",C::Application,G::Always,P::None,"Windows command search");
         add("view.fit","View","Fit Canvas","Ctrl+0",C::View,G::Document,P::None,"Compositor/CompositorApp.swift:87");
         add("view.actual","View","Actual Pixels","Ctrl+1",C::View,G::Document,P::None,"Compositor/CompositorApp.swift:88");
