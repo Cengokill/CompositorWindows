@@ -16,6 +16,7 @@ std::unordered_set<std::string> descendants(const Document&,const std::string&);
 EditResult addGroup(const Document&,SelectionState);
 EditResult group(const Document&,SelectionState);
 bool canPlace(const Document&,const std::string& id,const std::string& parent);
+void adoptClipping(Document&,const std::string& id);
 EditResult place(const Document&,SelectionState,const std::string& id,const Placement&);
 EditResult moveOut(const Document&,SelectionState);
 EditResult ungroup(const Document&,SelectionState);

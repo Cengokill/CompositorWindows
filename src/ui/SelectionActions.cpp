@@ -357,7 +357,7 @@ void MainWindow::addPixelLayer(std::shared_ptr<const Raster> raster,Point origin
             }else layer.parentId=selected->group?selected->id:selected->parentId;
         }
         current()->active=layer.id;current()->selected={layer.id};current()->maskSelected=false;
-        document.layers.insert(document.layers.begin()+insertion,std::move(layer));document.selection.reset();
+        const auto id=layer.id;document.layers.insert(document.layers.begin()+insertion,std::move(layer));layers::adoptClipping(document,id);document.selection.reset();
     });
 }
 void MainWindow::copySelection(bool merged,bool cut,bool viaLayer){

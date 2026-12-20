@@ -183,6 +183,28 @@ test("paste_with_ordinary_layer_selected_stays_beside_it",[]{
  p.active="a";p.selected={"a"};action(w,"Paste");
  check(p.document->layers.size()==4&&p.document->layers[2].id==p.active&&p.document->layers[2].parentId=="g"&&p.document->layers[3].id=="b","Paste with an ordinary layer selected changed its placement");
 });
+test("new_blank_layer_joins_clipping_stack_only_inside_it",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ auto make=[&](const char*id,const char*parent,const char*base){Layer l;l.id=id;l.parentId=parent;l.maskSourceId=base;l.name=id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
+ Layer folder;folder.id="folder";folder.group=true;folder.name="Folder";folder.transform={0,0,96,64};
+ d.layers={make("base","",""),make("a","","base"),make("b","","base"),folder,make("inner","folder",""),make("member","folder","inner")};auto&p=w.addProject(d);
+ auto created=[&]{return *std::find_if(p.document->layers.begin(),p.document->layers.end(),[&](const Layer& l){return l.id==p.active;});};
+ p.active="a";p.selected={"a"};action(w,"New Layer");check(p.document->layers[2].id==p.active&&created().maskSourceId=="base"&&p.history.undoCount()==1,"Blank layer inserted inside a clipping stack did not join it as one step");
+ action(w,"Undo New Blank Layer");check(p.document->layers.size()==6&&p.document->layers[2].id=="b","Undo did not remove the adopted blank layer");
+ p.active="base";p.selected={"base"};action(w,"New Layer");check(p.document->layers[1].id==p.active&&created().maskSourceId=="base","Blank layer inserted above the base did not join the stack");
+ p.active="b";p.selected={"b"};action(w,"New Layer");check(created().maskSourceId.empty()&&p.document->layers[4].id==p.active,"Blank layer above the top clipped member was clipped");
+ p.active="inner";p.selected={"inner"};action(w,"New Layer");check(created().parentId=="folder"&&created().maskSourceId=="inner","Blank layer inside a folder did not join the folder's stack");
+});
+test("paste_joins_clipping_stack_only_inside_it",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ auto make=[&](const char*id,const char*base){Layer l;l.id=id;l.maskSourceId=base;l.name=id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
+ d.layers={make("base",""),make("a","base"),make("b","base")};auto&p=w.addProject(d);
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);
+ auto created=[&]{return *std::find_if(p.document->layers.begin(),p.document->layers.end(),[&](const Layer& l){return l.id==p.active;});};
+ p.active="a";p.selected={"a"};action(w,"Paste");check(p.document->layers[2].id==p.active&&created().maskSourceId=="base"&&p.history.undoCount()==1,"Paste inside a clipping stack did not join it as one step");
+ action(w,"Undo Paste");check(p.document->layers.size()==3&&p.document->layers[2].id=="b","Undo did not remove the adopted paste");
+ p.active="b";p.selected={"b"};action(w,"Paste");check(created().maskSourceId.empty(),"Paste above the top clipped member was clipped");
+});
 test("copy_layer_to_empty_project_is_history_baseline",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;Layer layer;layer.id="source";layer.transform={0,0,96,64};layer.raster=Raster::filled(96,64,{20,50,70,255});d.layers={layer};auto&source=w.addProject(d);auto&target=w.addEmptyProject(false);auto*tabs=w.findChild<QTabWidget*>();tabs->setCurrentWidget(source.page);
  QTimer::singleShot(0,[]{for(auto* widget:QApplication::topLevelWidgets())if(auto* dialog=qobject_cast<QInputDialog*>(widget)){auto* combo=dialog->findChild<QComboBox*>();check(combo&&combo->count()==2,"Copy destinations omitted empty tab");combo->setCurrentIndex(1);dialog->accept();}});
