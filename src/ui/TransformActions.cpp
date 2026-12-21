@@ -55,12 +55,12 @@ QIcon arrangeIcon(int command){
 struct MovePreviewPlan { bool sprite{}; bool covered{}; bool masked{}; std::vector<const Layer*> above; };
 MovePreviewPlan planMovePreview(const Document& document,const Layer& moving){
     MovePreviewPlan plan;
-    const bool plain=!moving.group&&moving.raster&&moving.blend==Blend::Normal&&!moving.effects.active()&&moving.adjustmentJson.empty()&&moving.maskSourceId.empty()&&moving.shapeJson.empty()&&moving.parentId.empty()&&(!moving.mask||moving.mask->linked)&&std::none_of(document.layers.begin(),document.layers.end(),[&](const Layer& layer){return layer.maskSourceId==moving.id;});
+    const bool plain=!moving.group&&moving.raster&&moving.blend==Blend::Normal&&!moving.effects.active()&&moving.adjustmentJson.empty()&&moving.maskSourceId.empty()&&moving.parentId.empty()&&(!moving.mask||moving.mask->linked)&&std::none_of(document.layers.begin(),document.layers.end(),[&](const Layer& layer){return layer.maskSourceId==moving.id;});
     if(!plain)return plan;
     std::vector<const Layer*> top;for(const auto& layer:document.layers)if(layer.parentId.empty())top.push_back(&layer);
     auto at=std::find_if(top.begin(),top.end(),[&](const Layer* layer){return layer->id==moving.id;});if(at==top.end())return plan;
     for(auto it=std::next(at);it!=top.end();++it){const auto& layer=**it;if(!layer.visible)continue;
-        if(layer.group||layer.blend!=Blend::Normal||layer.effects.active()||!layer.adjustmentJson.empty()||!layer.maskSourceId.empty()||!layer.shapeJson.empty())return {};
+        if(layer.group||layer.blend!=Blend::Normal||layer.effects.active()||!layer.adjustmentJson.empty()||!layer.maskSourceId.empty())return {};
         if(!layer.raster)continue;plan.above.push_back(*it);}
     auto visible=editing_transform::visiblePlacements(document);
     plan.sprite=!moving.mask&&plan.above.empty()&&!visible.empty()&&visible.back().id==moving.id;

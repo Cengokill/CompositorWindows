@@ -301,6 +301,24 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
         require(project.history.undoCount()==1&&originalLayer(project).transform.x==8,"Covered layer move did not commit one step");
         gate->store(true);pump(3000);require(!project.canvas->hasMovePreview(),"Covered layer preview survived the composite");
     });
+    test("ui_shape_move_uses_live_preview",[]{
+        for(const bool shapeAbove:{false,true}){
+            MainWindow window(true);auto document=example();editing::ShapeStyle style{editing::ShapeKind::Rectangle,1,0,0,0};
+            document.layers.push_back(*editing::createShapeLayer({0,0,16,16},style,"Moved"));
+            if(shapeAbove)document.layers.push_back(*editing::createShapeLayer({40,30,8,8},style,"Above"));
+            auto& project=window.addProject(document);setup(window,project);showCanvas(window);control<QCheckBox>(window,"transformAutoSelect")->setChecked(false);
+            const auto id=project.document->layers[1].id,json=project.document->layers[1].shapeJson;project.active=id;project.selected={id};
+            auto gate=std::make_shared<std::atomic_bool>(false);compositeJob(window)->setProceedGate(gate);
+            const auto before=*project.document;
+            down(project,{8,8});move(project,{12,10});waitPreview(project,id);move(project,{20,14});
+            require(project.canvas->hasMovePreview(),"A moving shape lost its live preview");
+            project.canvas->pointerCancel();
+            require(*project.document==before&&project.history.undoCount()==0&&!project.canvas->hasMovePreview(),"Cancel did not restore the shape");
+            drag(project,{8,8},{20,14});waitPreview(project,id);
+            require(project.history.undoCount()==1&&project.document->layers[1].transform.x==12&&project.document->layers[1].shapeJson==json,"Release did not keep one editable shape move");
+            gate->store(true);pump(3000);require(!project.canvas->hasMovePreview(),"Shape preview survived the composite");
+        }
+    });
     test("translated_mask_preview_matches_composite",[]{
         Document document=example();auto mask=std::make_shared<GrayRaster>();mask->width=64;mask->height=48;mask->pixels.assign(64*48,0);for(int y=10;y<20;++y)for(int x=10;x<20;++x)mask->pixels[size_t(y)*64+x]=255;
         document.layers.front().mask=Mask{mask};Layer floor;floor.id=newId();floor.name="Floor";floor.transform={0,0,64,48};floor.transform.sampling=Transform::Sampling::Nearest;floor.raster=Raster::filled(64,48,{0,0,80,255});document.layers.insert(document.layers.begin(),std::move(floor));
