@@ -55,12 +55,12 @@ QIcon arrangeIcon(int command){
 struct MovePreviewPlan { bool sprite{}; bool covered{}; bool masked{}; std::vector<const Layer*> above; };
 MovePreviewPlan planMovePreview(const Document& document,const Layer& moving){
     MovePreviewPlan plan;
-    const bool plain=!moving.group&&moving.raster&&moving.blend==Blend::Normal&&!moving.effects.active()&&moving.adjustmentJson.empty()&&moving.maskSourceId.empty()&&moving.shapeJson.empty()&&moving.parentId.empty()&&(!moving.mask||moving.mask->linked)&&std::none_of(document.layers.begin(),document.layers.end(),[&](const Layer& layer){return layer.maskSourceId==moving.id;});
+    const bool plain=!moving.group&&moving.raster&&moving.blend==Blend::Normal&&!moving.effects.active()&&moving.adjustmentJson.empty()&&moving.maskSourceId.empty()&&moving.parentId.empty()&&(!moving.mask||moving.mask->linked)&&std::none_of(document.layers.begin(),document.layers.end(),[&](const Layer& layer){return layer.maskSourceId==moving.id;});
     if(!plain)return plan;
     std::vector<const Layer*> top;for(const auto& layer:document.layers)if(layer.parentId.empty())top.push_back(&layer);
     auto at=std::find_if(top.begin(),top.end(),[&](const Layer* layer){return layer->id==moving.id;});if(at==top.end())return plan;
     for(auto it=std::next(at);it!=top.end();++it){const auto& layer=**it;if(!layer.visible)continue;
-        if(layer.group||layer.blend!=Blend::Normal||layer.effects.active()||!layer.adjustmentJson.empty()||!layer.maskSourceId.empty()||!layer.shapeJson.empty())return {};
+        if(layer.group||layer.blend!=Blend::Normal||layer.effects.active()||!layer.adjustmentJson.empty()||!layer.maskSourceId.empty())return {};
         if(!layer.raster)continue;plan.above.push_back(*it);}
     auto visible=editing_transform::visiblePlacements(document);
     plan.sprite=!moving.mask&&plan.above.empty()&&!visible.empty()&&visible.back().id==moving.id;
@@ -158,7 +158,8 @@ void MainWindow::updateTransform(Point point,Qt::KeyboardModifiers modifiers,boo
         const bool plainMove=!state.pixels&&!state.corners&&!state.maskOnly&&!state.group&&state.ids.size()==1&&transformDrag_->mode.kind==editing_transform::ModeKind::Move;
         const Layer* moving=nullptr;if(plainMove)for(const auto& layer:state.original.layers)if(layer.id==state.ids.front())moving=&layer;
         const auto preview=moving?planMovePreview(state.original,*moving):MovePreviewPlan{};
-        const bool fast=moving&&(preview.sprite||preview.covered||preview.masked);
+        Transform unmoved=state.draft;if(moving){unmoved.x=moving->transform.x;unmoved.y=moving->transform.y;}
+        const bool fast=moving&&(moving->shapeJson.empty()||unmoved==moving->transform)&&(preview.sprite||preview.covered||preview.masked);
         if(fast){previewDraft_=state.draft;previewLayerId_=moving->id;}
         if(finish&&!state.persistent){applyTransformSession();return;}
         if(!finish&&fast&&canvas()&&canvas()->viewportBounds().valid&&movePreviewJob_){
