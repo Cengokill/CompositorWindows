@@ -246,7 +246,7 @@ struct GrowingBrushSession::Impl {
     std::optional<BrushSourceRect> allocated;
     GrowingBrushMetrics metrics;
     uint64_t limit{};
-    bool begun{},finished{},emptySelection{},reduced{};
+    bool begun{},finished{},emptySelection{},reduced{},deferred{};
     std::vector<std::pair<Point,double>> log; // every accepted input, replayed on a display-resolution grid
     std::string error;
     GrowingTileCompositor compositor;
@@ -371,7 +371,7 @@ struct GrowingBrushSession::Impl {
         }else renderBrushCpuBatch(requests,settled,tail);
         auto covered=Clock::now();metrics.coverage.coverageRenderMilliseconds+=std::chrono::duration<double,std::milli>(covered-prepared).count();auto next=std::make_shared<GrowingBrushSnapshot::Impl>(*state);auto nextCoverage=coverage;bool pixelsChanged=false;
         for(auto& item:work){auto oldCoverage=coverage.find(item.key);auto oldPixels=state->tiles.find(item.key);std::shared_ptr<Raster::Tile> output;
-            if(compositor){pixelsChanged|=composeTile(*next,item.key,item.x,item.y,*item.tile,compositor);nextCoverage[item.key]=item.tile;++metrics.coverage.coverageTileAllocations;continue;}
+            if(compositor){if(!deferred)pixelsChanged|=composeTile(*next,item.key,item.x,item.y,*item.tile,compositor);nextCoverage[item.key]=item.tile;++metrics.coverage.coverageTileAllocations;continue;}
             const bool directRows=state->directBaseRows();
             std::array<Pixel,256> baseRow;
             for(uint32_t y=0;y<item.tile->height;++y){
@@ -441,6 +441,7 @@ void GrowingBrushSession::flushCoverage() {
 BrushSourceRect GrowingBrushSession::virtualBounds()const{return impl_->state->extent;}
 std::vector<GrowingCoverageTile> GrowingBrushSession::coverageSnapshot()const{std::vector<GrowingCoverageTile> result;for(const auto& [key,tile]:impl_->coverage){const auto p=impl_->state->origin(key);result.push_back({{int(p.x),int(p.y),int(tile->width),int(tile->height)},tile});}return result;}
 std::shared_ptr<const Raster> GrowingBrushSession::readOriginal(BrushSourceRect rect)const{return impl_->originalSnapshot->sample(rect.x,rect.y,rect.width,rect.height);}
+void GrowingBrushSession::deferComposition(){impl_->deferred=true;}
 void GrowingBrushSession::recomposeTouched(GrowingTileCompositor compositor,bool retainCoveredTiles){auto& s=*impl_;if(s.finished)throw std::logic_error("Growing stroke is finished");if(!compositor)throw std::invalid_argument("Missing tile compositor");auto next=std::make_shared<GrowingBrushSnapshot::Impl>(*s.state);bool changed=false;for(const auto& [key,tile]:s.coverage){auto p=s.state->origin(key);changed|=s.composeTile(*next,key,int(p.x),int(p.y),*tile,compositor,retainCoveredTiles);}if(changed){s.finishBounds(*next,s.allocated);s.state=std::move(next);s.published=std::shared_ptr<const GrowingBrushSnapshot>(new GrowingBrushSnapshot(s.state));++s.metrics.snapshots;++s.metrics.coverage.publishedSnapshots;}s.compositor=std::move(compositor);}
 std::shared_ptr<const GrowingBrushSnapshot> GrowingBrushSession::commit(){flushCoverage();impl_->finished=true;return impl_->published;}
 std::shared_ptr<const GrowingBrushSnapshot> GrowingBrushSession::cancel(){impl_->published=impl_->originalSnapshot;impl_->state=impl_->originalSnapshot->impl_;impl_->coverage.clear();impl_->tailKeys.clear();impl_->samples.clear();impl_->finished=true;impl_->metrics.coverage.touchedTiles=0;impl_->metrics.coverage.coverageStorageBytes=0;return impl_->published;}
