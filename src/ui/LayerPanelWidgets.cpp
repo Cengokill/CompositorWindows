@@ -486,6 +486,15 @@ LayerTree::LayerTree(QWidget* parent) : QTreeWidget(parent) {
         viewport()->update();
     });
 }
+void LayerTree::keyPressEvent(QKeyEvent* event) {
+    const int key = event->key();
+    const bool arrow = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down;
+    if (arrow && (event->modifiers() & ~Qt::ShiftModifier) == Qt::AltModifier && yieldsAltArrows && yieldsAltArrows()) {
+        event->ignore();
+        return;
+    }
+    QTreeWidget::keyPressEvent(event);
+}
 qreal LayerTree::Trail::remaining() const {
     return strength * std::max(0.0, 1.0 - qreal(left.elapsed()) / glassRowFadeOutMs);
 }

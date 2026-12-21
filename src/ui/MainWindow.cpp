@@ -239,6 +239,7 @@ void MainWindow::restoreHistorySnapshot(Snapshot snapshot){
     auto* pointer=pointerOwner_;const auto scrollPoint=selectionScrollPoint_;
     const bool scrolling=selectionScrollTimer_&&selectionScrollTimer_->isActive();
     pointerCancel();project->document=std::move(snapshot.document);project->active=std::move(snapshot.activeLayer);
+    if(!snapshot.selected.empty()){project->selected=std::move(snapshot.selected);project->maskSelected=false;}
     if(draft){selectionGesture_=std::move(*draft);selectionOwner_=project;if(pointer==project)pointerOwner_=project;
         // pointerCancel() above released Space, so the restored draft resizes again.
         selectionGesture_.endMarqueeMove();
@@ -266,7 +267,7 @@ void MainWindow::selectTool(Tool value){
     if(auto* box=findChild<QComboBox*>("cropRatioChoice")){const QSignalBlocker block(box);box->setCurrentText(cropRatioChoice_);}
     refresh(false,false);
 }
-void MainWindow::edit(const char*name,const std::function<void(Document&)>&fn,bool rebuildLayers){stopGifPlayback();auto*p=current();if(!p||!p->document||p->importing||p->projectBusy)return;p->history.begin(name,p->document,p->active);try{fn(*p->document);validateDocument(*p->document);p->history.end(p->document,p->active);}catch(...){if(auto s=p->history.cancel()){p->document=std::move(s->document);p->active=std::move(s->activeLayer);}throw;}refresh(true,rebuildLayers);}
+void MainWindow::edit(const char*name,const std::function<void(Document&)>&fn,bool rebuildLayers,bool restoresSelection){stopGifPlayback();auto*p=current();if(!p||!p->document||p->importing||p->projectBusy)return;const auto held=[&]{return restoresSelection?layerSelection().ids:std::vector<std::string>{};};p->history.begin(name,p->document,p->active,held());try{fn(*p->document);validateDocument(*p->document);p->history.end(p->document,p->active,held());}catch(...){if(auto s=p->history.cancel()){p->document=std::move(s->document);p->active=std::move(s->activeLayer);}throw;}refresh(true,rebuildLayers);}
 void MainWindow::setCanvasOnly(bool enabled){
     // A held canvas gesture owns mouse capture and focus, so hiding chrome now would interrupt it.
     if(enabled!=canvasOnly_.has_value()&&!(canvas()&&canvas()->pointerHeld())){

@@ -353,7 +353,7 @@ private:
     void refreshGifTimeline();
     void stopGifPlayback();
     void selectGifFrame(size_t index);
-    void edit(const char* name,const std::function<void(Document&)>& operation,bool rebuildLayers=true);
+    void edit(const char* name,const std::function<void(Document&)>& operation,bool rebuildLayers=true,bool restoresSelection=false);
     QAction* action(QMenu*,const QString&,const QKeySequence&,std::function<void()>);
     void newDialog();
     void checkForUpdates();

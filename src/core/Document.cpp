@@ -250,16 +250,16 @@ std::unordered_set<std::string> shownLayerIds(const Document& d) {
 }
 Pixel blendPixel(Pixel dst,Pixel src,Blend mode){double da=dst.a/255.,sa=src.a/255.;if(sa==0)return dst;if(da==0)return src;Color b{dst.r/(255.*da),dst.g/(255.*da),dst.b/(255.*da)},s{src.r/(255.*sa),src.g/(255.*sa),src.b/(255.*sa)},v{};switch(mode){case Blend::Hue:v=setLum(setSat(s,sat(b)),lum(b));break;case Blend::Saturation:v=setLum(setSat(b,sat(s)),lum(b));break;case Blend::Color:v=setLum(s,lum(b));break;case Blend::Luminosity:v=setLum(b,lum(s));break;default:for(int i=0;i<3;++i)v[i]=separable(b[i],s[i],mode);}Pixel out;out.a=byte((sa+da-sa*da)*255);out.r=std::min(out.a,byte(255*(sa*(1-da)*s[0]+da*(1-sa)*b[0]+sa*da*v[0])));out.g=std::min(out.a,byte(255*(sa*(1-da)*s[1]+da*(1-sa)*b[1]+sa*da*v[1])));out.b=std::min(out.a,byte(255*(sa*(1-da)*s[2]+da*(1-sa)*b[2]+sa*da*v[2])));return out;}
 
-void History::begin(std::string name,const std::optional<Document>& d,const std::string& active) {
+void History::begin(std::string name,const std::optional<Document>& d,const std::string& active,std::vector<std::string> selected) {
     if (depth_ == std::numeric_limits<int>::max()) throw std::length_error("History nesting limit exceeded");
     if (depth_ == 0) {
-        Snapshot before{d,active,revision_}; // Copy before publishing transaction state.
+        Snapshot before{d,active,revision_,std::move(selected)}; // Copy before publishing transaction state.
         pending_ = std::move(before);
         pendingName_ = std::move(name);
     }
     ++depth_;
 }
-void History::end(const std::optional<Document>& d,const std::string& active) {
+void History::end(const std::optional<Document>& d,const std::string& active,std::vector<std::string> selected) {
     if (depth_ == 0) return;
     if (depth_ > 1) { --depth_; return; }
     if (pending_->document == d) { pending_.reset(); depth_ = 0; return; }
@@ -272,7 +272,7 @@ void History::end(const std::optional<Document>& d,const std::string& active) {
     }
     // Pending remains available to cancel() until every allocation, including
     // retention accounting, succeeds. No intermediate revision is published.
-    past_.push_back({pendingName_,*pending_,{d,active,nextRevision_}});
+    past_.push_back({pendingName_,*pending_,{d,active,nextRevision_,std::move(selected)}});
     TrimPlan plan;
     try { plan = planTrim(d,past_,{}); }
     catch (...) { past_.pop_back(); throw; }
@@ -282,14 +282,14 @@ void History::end(const std::optional<Document>& d,const std::string& active) {
     pending_.reset();
     depth_ = 0;
 }
-void History::end(std::optional<Document>& d,const std::string& active) {
+void History::end(std::optional<Document>& d,const std::string& active,std::vector<std::string> selected) {
     // Pixel tools replace the currently presented raster. Capture that edit in
     // the selected animation frame before recording the resulting snapshot.
     if (depth_ && d) for (auto& layer : d->layers) {
         if (layer.animation && layer.raster && layer.animation->selectedFrame < layer.animation->frames.size())
             layer.animation->frames[layer.animation->selectedFrame].raster = layer.raster;
     }
-    end(static_cast<const std::optional<Document>&>(d),active);
+    end(static_cast<const std::optional<Document>&>(d),active,std::move(selected));
 }
 std::optional<Snapshot> History::cancel() noexcept {
     static_assert(std::is_nothrow_move_constructible_v<std::optional<Snapshot>>);
