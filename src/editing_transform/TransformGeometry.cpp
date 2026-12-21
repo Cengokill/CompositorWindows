@@ -195,11 +195,11 @@ Preview previewDrag(const Drag& drag,Point point,bool ratio,Modifiers flags,cons
 std::vector<Placement> visiblePlacements(const Document& doc,DisplayedTransform displayed){
     std::unordered_map<std::string,std::vector<const Layer*>> children;
     for(const auto& layer:doc.layers)children[layer.parentId].push_back(&layer);
-    std::vector<Placement> result;std::unordered_set<std::string> visited;
+    std::vector<Placement> result;std::unordered_set<std::string> visited;const auto shown=shownLayerIds(doc);
     const auto visit=[&](auto&& self,const std::string& parent,size_t depth)->void{
         if(depth>256)throw std::invalid_argument("Transform hierarchy exceeds depth budget");
         auto it=children.find(parent);if(it==children.end())return;
-        for(const auto* layer:it->second){if(!visited.insert(layer->id).second)throw std::invalid_argument("Transform hierarchy repeats layer identity");if(!layer->visible)continue;
+        for(const auto* layer:it->second){if(!visited.insert(layer->id).second)throw std::invalid_argument("Transform hierarchy repeats layer identity");if(!shown.contains(layer->id))continue;
             if(layer->group)self(self,layer->id,depth+1);else if(layer->raster)result.push_back({layer->id,displayed?displayed(*layer):layer->transform});}
     };visit(visit,"",0);return result;
 }
