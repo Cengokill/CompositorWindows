@@ -197,13 +197,29 @@ test("new_blank_layer_joins_clipping_stack_only_inside_it",[]{
 });
 test("paste_joins_clipping_stack_only_inside_it",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
- auto make=[&](const char*id,const char*base){Layer l;l.id=id;l.maskSourceId=base;l.name=id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
- d.layers={make("base",""),make("a","base"),make("b","base")};auto&p=w.addProject(d);
+ const auto base=newId(),a=newId(),b=newId();
+ auto make=[&](const std::string&id,const std::string&source){Layer l;l.id=id;l.maskSourceId=source;l.name="Layer "+id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
+ d.layers={make(base,""),make(a,base),make(b,base)};auto&p=w.addProject(d);
  QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);
  auto created=[&]{return *std::find_if(p.document->layers.begin(),p.document->layers.end(),[&](const Layer& l){return l.id==p.active;});};
- p.active="a";p.selected={"a"};action(w,"Paste");check(p.document->layers[2].id==p.active&&created().maskSourceId=="base"&&p.history.undoCount()==1,"Paste inside a clipping stack did not join it as one step");
- action(w,"Undo Paste");check(p.document->layers.size()==3&&p.document->layers[2].id=="b","Undo did not remove the adopted paste");
- p.active="b";p.selected={"b"};action(w,"Paste");check(created().maskSourceId.empty(),"Paste above the top clipped member was clipped");
+ p.active=a;p.selected={a};action(w,"Paste");check(p.document->layers[2].id==p.active&&created().maskSourceId==base&&p.history.undoCount()==1,"Paste inside a clipping stack did not join it as one step");
+ const auto adopted=p.active;action(w,"Undo Paste");check(p.document->layers.size()==3&&p.document->layers[2].id==b,"Undo did not remove the adopted paste");
+ action(w,"Redo Paste");check(p.document->layers[2].id==adopted&&p.document->layers[2].maskSourceId==base,"Redo did not restore the adopted clipping");
+ QTemporaryDir dir;check(dir.isValid(),"temporary project directory");const auto project=std::filesystem::path(dir.filePath("Clipped.comp").toStdWString());ProjectStore store(makeWicProjectCodec());store.save(project,*p.document,p.active);
+ const auto loaded=store.load(project).document;check(loaded.layers[2].id==adopted&&loaded.layers[2].maskSourceId==base,"Reopened project lost the adopted clipping");
+ action(w,"Undo Paste");
+ p.active=b;p.selected={b};action(w,"Paste");check(created().maskSourceId.empty(),"Paste above the top clipped member was clipped");
+ action(w,"Undo Paste");p.active=a;p.selected={a};action(w,"All");action(w,"Layer via Copy");check(p.document->layers.size()==4&&p.document->layers[2].id==p.active&&created().maskSourceId==base,"Layer via Copy inside a clipping stack did not join it");
+});
+test("duplicating_a_clipping_base_places_copy_above_the_stack",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ auto make=[&](const char*id,const char*base){Layer l;l.id=id;l.maskSourceId=base;l.name=id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
+ d.layers={make("base",""),make("a","base"),make("b","base"),make("other","")};auto&p=w.addProject(d);
+ for(const char*command:{"Duplicate Layer","Layer via Copy"}){
+  p.active="base";p.selected={"base"};action(w,command);check(p.document->layers.size()==5&&p.document->layers[3].id==p.active&&p.document->layers[3].maskSourceId.empty()&&p.document->layers[1].maskSourceId=="base"&&p.document->layers[2].maskSourceId=="base","Copy of a clipping base split its stack");
+  action(w,"Undo Duplicate Layer");check(p.document->layers.size()==4,"Undo did not remove the copy");
+ }
+ p.active="a";p.selected={"a"};action(w,"Duplicate Layer");check(p.document->layers[2].id==p.active&&p.document->layers[2].maskSourceId=="base","Copy of a clipped member left its stack");
 });
 test("copy_layer_to_empty_project_is_history_baseline",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;Layer layer;layer.id="source";layer.transform={0,0,96,64};layer.raster=Raster::filled(96,64,{20,50,70,255});d.layers={layer};auto&source=w.addProject(d);auto&target=w.addEmptyProject(false);auto*tabs=w.findChild<QTabWidget*>();tabs->setCurrentWidget(source.page);
