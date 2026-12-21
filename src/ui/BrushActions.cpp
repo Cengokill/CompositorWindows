@@ -146,7 +146,7 @@ void MainWindow::ensureBrushGpu(){
 }
 void MainWindow::refreshBrushControls(){
     if(auto* view=canvas())view->setMouseHistoryEnabled(tool_==Tool::Brush||tool_==Tool::Eraser);
-    if(tool_==Tool::Brush||tool_==Tool::Eraser)prepareBrushGpu();
+    if(tool_==Tool::Brush||tool_==Tool::Eraser||tool_==Tool::SpotHealing||tool_==Tool::CloneStamp||tool_==Tool::Blur)prepareBrushGpu();
     const auto* project=current();const bool enabled=project&&!project->projectBusy&&!project->importing&&!stroke_&&!retouch_;
     if(target_){const auto state=commandState();const auto* layer=active();
         target_->setEnabled(project&&project->document&&layer&&layer->mask&&!state.projectBusy&&!state.importing&&!state.modalDialog);

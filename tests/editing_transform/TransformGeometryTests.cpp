@@ -167,6 +167,15 @@ int main(){
         require(targets.centerXs==std::vector<double>{200,150}&&targets.centerYs==std::vector<double>{150,150},"Center lines must list the canvas and layer centers");
         auto draft=t::visiblePlacements(doc,[](const Layer& layer){auto transformed=layer.transform;transformed.x+=20;return transformed;});near(draft[0].transform.x,120,"Displayed transform callback");
     });
+    test("placements_skip_layers_clipped_to_a_hidden_base",[]{
+        Document doc;doc.width=400;doc.height=300;auto raster=Raster::filled(1,1);
+        Layer base;base.id="base";base.visible=false;base.raster=raster;base.transform=value();
+        Layer clipped=base;clipped.id="clipped";clipped.visible=true;clipped.maskSourceId="base";
+        Layer other=base;other.id="other";other.visible=true;
+        doc.layers={base,clipped,other};
+        const auto layers=t::visiblePlacements(doc);
+        require(layers.size()==1&&layers[0].id=="other","A layer clipped to a hidden base must not be a press, snap or distance target");
+    });
     test("source_press_outside_active_moves_option_delays_duplicate",[]{
         const auto original=value(150,100,100,100,0);std::vector<t::Placement> layers{{"active",original}};t::PressContext context;context.activeId="active";context.activeTransform=original;context.visibleLayers=layers;
         auto press=t::resolvePress(context,{20,20},{},{},{false,true});require(press&&press->layerId=="active"&&!press->picked&&press->duplicateOnFirstDrag&&press->mode.kind==t::ModeKind::Move,"Option outside layer must move duplicate on first drag");
