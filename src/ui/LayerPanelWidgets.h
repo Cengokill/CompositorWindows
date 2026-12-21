@@ -73,7 +73,9 @@ public:
     explicit LayerTree(QWidget* parent = nullptr);
     // Removes the highlight and every fading one at once.
     void clearHover();
+    std::function<bool()> yieldsAltArrows;
 protected:
+    void keyPressEvent(QKeyEvent*) override;
     void drawRow(QPainter*, const QStyleOptionViewItem&, const QModelIndex&) const override;
     bool viewportEvent(QEvent*) override;
     void scrollContentsBy(int dx, int dy) override;

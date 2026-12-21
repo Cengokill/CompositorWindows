@@ -140,4 +140,37 @@ void depth(){
     fails([&]{convertDepth(large,all,BitDepth::Sixteen);},"six 100 MP blank layers exceed the project pixel budget");check(large==before,"rejected conversion changes nothing");
 }
 }
-int main(int argc,char** argv){try{const std::vector<std::pair<std::string,void(*)()>> cases{{"hierarchy",hierarchy},{"grouping",grouping},{"moves_duplicate",movesAndDuplicate},{"depth",depth},{"clipping",clipping},{"selected_clipping",selectedClipping},{"selected_visibility",selectedVisibility},{"bake_delete",bakeAndDelete},{"multi_history",multiDeleteAndHistory},{"copy_graph",copyGraph},{"merge",merging}};bool ran=false;for(const auto& [name,run]:cases)if(argc==1||name==argv[1]){run();std::cout<<"PASS layers."<<name<<'\n';ran=true;}check(ran,"Unknown test case");return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<'\n';return 1;}}
+void duplicateOffset(){
+    auto a=layer("a"),b=layer("b"),c=layer("c");a.raster=alpha({255,255,255,255});b.raster=a.raster;c.raster=a.raster;
+    a.mask=solidMask(128);a.mask->raster=std::make_shared<GrayRaster>(GrayRaster{2,2,{255,0,255,0}});a.mask->placement=Transform{4,5,2,2};
+    auto d=document({a,b,c},20,20);
+    auto one=duplicateAndOffset(d,selected({"a"}),{10,-1});auto id=one.selection.primary;
+    check(one.changed&&one.action=="Duplicate Layer"&&one.selection.ids==std::vector<std::string>{id},"single duplicate is selected");
+    check(ids(one.document)==std::vector<std::string>({"a",id,"b","c"})&&get(one.document,id).name=="a copy","copy sits above its original");
+    check(get(one.document,id).transform.x==10&&get(one.document,id).transform.y==-1&&get(one.document,"a").transform==a.transform,"only the copy moves");
+    check(get(one.document,id).raster==a.raster&&get(one.document,id).mask->placement->x==14&&get(one.document,id).mask->placement->y==4,"linked mask follows and assets are shared");
+    auto unlinked=d;unlinked.layers[0].mask->linked=false;unlinked.layers[0].mask->placement.reset();
+    auto pinned=duplicateAndOffset(unlinked,selected({"a"}),{1,0});const auto& kept=get(pinned.document,pinned.selection.primary);
+    check(kept.mask->placement&&kept.mask->placement->x==0&&kept.transform.x==1,"unlinked mask stays in place");
+    auto two=duplicateAndOffset(d,selected({"a","c"},"a"),{1,0});
+    check(two.action=="Duplicate Layers"&&two.document.layers.size()==5&&two.selection.ids.size()==2,"two layers copy together");
+    check(two.document.layers[3].name=="a copy"&&two.document.layers[4].name=="c copy"&&two.selection.primary==two.document.layers[3].id,"copies keep their order above the topmost original");
+    auto folder=layer("folder",{},true),child=layer("child","folder"),inner=layer("inner","folder",true),deep=layer("deep","inner");child.raster=a.raster;deep.raster=a.raster;
+    auto tree=document({folder,child,inner,deep},20,20);auto copied=duplicateAndOffset(tree,selected({"folder","child"},"folder"),{0,10});
+    const auto root=copied.selection.primary;check(copied.selection.ids.size()==1&&copied.document.layers.size()==8&&get(copied.document,root).name=="folder copy","a folder copies once with its contents");
+    check(descendants(copied.document,root).size()==3,"the copied folder holds its own contents");
+    for(const auto& inside:descendants(copied.document,root)){const auto& l=get(copied.document,inside);check(l.name=="child"||l.name=="inner"||l.name=="deep","contents keep their names");check(l.group||l.transform.y==10,"folder contents move");}
+    check(get(copied.document,"child").transform.y==0,"original contents stay");
+    auto base=layer("base"),clip=layer("clip"),top=layer("top");base.raster=clip.raster=top.raster=a.raster;clip.maskSourceId="base";top.maskSourceId="base";
+    auto stack=document({base,clip,top},20,20);
+    auto single=duplicateAndOffset(stack,selected({"clip"}),{1,0});
+    check(get(single.document,single.selection.primary).maskSourceId=="base"&&get(single.document,"top").maskSourceId=="base","a lone clipped copy keeps the base");
+    auto pair=duplicateAndOffset(stack,selected({"base","clip"},"clip"),{1,0});
+    check(get(pair.document,"clip").maskSourceId=="base"&&get(pair.document,"top").maskSourceId=="base","the original stack stays clipped");
+    const auto& newBase=pair.document.layers[3];const auto& newClip=pair.document.layers[4];
+    check(newBase.name=="base copy"&&newClip.maskSourceId==newBase.id,"copies clip to the copied base");
+    auto hidden=d;hidden.layers[0].visible=false;
+    check(!duplicateAndOffset(hidden,selected({"a"}),{1,0}).changed,"a hidden layer is not duplicated");
+    check(!duplicateAndOffset(document({layer("blank")}),selected({"blank"}),{1,0}).changed,"a blank layer is not duplicated");
+}
+int main(int argc,char** argv){try{const std::vector<std::pair<std::string,void(*)()>> cases{{"hierarchy",hierarchy},{"grouping",grouping},{"moves_duplicate",movesAndDuplicate},{"depth",depth},{"clipping",clipping},{"selected_clipping",selectedClipping},{"selected_visibility",selectedVisibility},{"bake_delete",bakeAndDelete},{"multi_history",multiDeleteAndHistory},{"copy_graph",copyGraph},{"merge",merging},{"duplicate_offset",duplicateOffset}};bool ran=false;for(const auto& [name,run]:cases)if(argc==1||name==argv[1]){run();std::cout<<"PASS layers."<<name<<'\n';ran=true;}check(ran,"Unknown test case");return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<'\n';return 1;}}

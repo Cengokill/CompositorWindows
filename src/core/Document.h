@@ -314,7 +314,7 @@ public:
     size_t lastViewportPatchedTiles()const{return lastViewportPatchedTiles_;}
     void reset(){previous_.reset();output_.reset();viewportPrevious_.reset();viewportTiles_.clear();viewportUnits_=viewportPhaseX_=viewportPhaseY_=0;viewportTick_=0;viewportPreview_.reset();noise_.clear();viewportNoise_.clear();}
 };
-struct Snapshot { std::optional<Document> document; std::string activeLayer; uint64_t revision{}; };
+struct Snapshot { std::optional<Document> document; std::string activeLayer; uint64_t revision{}; std::vector<std::string> selected{}; };
 class History {
     struct Entry { std::string name; Snapshot before,after; };
     std::vector<Entry> past_,future_;
@@ -331,9 +331,9 @@ public:
     size_t entryLimit{100},byteLimit{defaultByteLimit};
     // A session may retain a small number of essential steps above the byte budget.
     size_t minimumEntries{};
-    void begin(std::string name,const std::optional<Document>& doc,const std::string& active);
-    void end(const std::optional<Document>& doc,const std::string& active);
-    void end(std::optional<Document>& doc,const std::string& active);
+    void begin(std::string name,const std::optional<Document>& doc,const std::string& active,std::vector<std::string> selected={});
+    void end(const std::optional<Document>& doc,const std::string& active,std::vector<std::string> selected={});
+    void end(std::optional<Document>& doc,const std::string& active,std::vector<std::string> selected={});
     std::optional<Snapshot> cancel() noexcept;
     std::optional<Snapshot> undo();
     std::optional<Snapshot> redo();

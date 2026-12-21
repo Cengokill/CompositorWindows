@@ -27,6 +27,7 @@ EditResult moveSibling(const Document&,SelectionState,int offset);
 EditResult reorderTopFirst(const Document&,SelectionState,std::vector<std::size_t> offsets,std::size_t destination);
 // Active/option-drag duplication rejects folders, shares immutable rasters/masks.
 EditResult duplicateLayer(const Document&,SelectionState,const std::string&,std::optional<Placement> drop={});
+EditResult duplicateAndOffset(const Document&,SelectionState,Point offset);
 struct CopyResult {EditResult edit;std::unordered_map<std::string,std::string> ids;};
 // Cross-project copy carries a folder subtree, remaps IDs, and bakes dependencies
 // outside the copy. Point defaults to destination canvas center.
