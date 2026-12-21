@@ -26,6 +26,7 @@ public:
         std::shared_ptr<const LayerRenderPreview> preview;
         std::optional<editing::Rect> crop;
         bool retainViewportCache{};
+        std::string noiseDraft;
     };
     struct Result {
         EditorProject* owner{};

@@ -234,7 +234,8 @@ ui::ViewportCompositeJob::Request MainWindow::viewportSnapshot(EditorProject& pr
     request.x=bounds.x;request.y=bounds.y;request.width=bounds.width;
     request.height=bounds.height;request.units=bounds.units;
     if(tool_==Tool::Crop&&current()==&project)request.crop=cropDraft_;
-    if(auto preview=editPanelPreview(project))request.document=*preview;
+    if(project.shapePreview){request.document=*project.shapePreview;request.noiseDraft=shapeDraftId_;}
+    else if(auto preview=editPanelPreview(project))request.document=*preview;
     else{
         request.document=*project.document;
         if(project.blendPreview&&project.active==project.blendPreview->first){
@@ -265,13 +266,14 @@ CompositeViewport MainWindow::brushViewport(EditorProject& project,double x,doub
     if(!project.document)return {};
     auto request=viewportSnapshot(project,{x,y,width,height,units,true});
     // A live stroke or preview changes on every event; its result is smoothed once it is committed.
-    if(!request.preview)requestReduceNoise(project,request.document);
+    if(!request.preview&&!project.shapePreview)requestReduceNoise(project,request.document);
     if(request.crop){
         auto* cache=request.document==*project.document?&project.cropViewportCache:nullptr;
         return ui::renderCropViewport(request.document,*request.crop,x,y,width,height,units,std::move(request.preview),cache,{},true);
     }
     project.cropViewportCache={};
     project.composite.setDeferReduceNoise(true);
+    project.composite.setNoiseDraft(request.noiseDraft);
     return project.composite.renderViewport(request.document,x,y,width,height,units,64,256,std::move(request.preview));
 }
 bool MainWindow::updateBrush(Point point,bool finish,double pressure,const std::vector<QPointF>& passed){

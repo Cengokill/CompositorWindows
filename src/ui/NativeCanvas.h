@@ -27,7 +27,7 @@
 namespace compositor {
 class NativeCanvas:public QWidget {
 public:
-    struct ShapeDraftOverlay {editing::Rect rect;editing::ShapeStyle style;Pixel fill;};
+    struct ShapeDraftOverlay {editing::Rect rect;editing::ShapeStyle style;};
     // `plate` is the moving layer's full painted appearance, shifted with the draft.
     // `front` is the frozen content that must stay above the moving layer.
     struct MovePreview {

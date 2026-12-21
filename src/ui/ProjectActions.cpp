@@ -257,7 +257,7 @@ void MainWindow::initializeProject(EditorProject&project){
         if(!bounds.valid||!owner->document)return false;
         *requested=bounds;
         auto request=viewportSnapshot(*owner,bounds);
-        if(!request.preview)requestReduceNoise(*owner,request.document);
+        if(!request.preview&&!owner->shapePreview)requestReduceNoise(*owner,request.document);
         request.retainViewportCache=!request.preview&&!request.crop&&request.document==*owner->document;
         zoomJob->submit(std::move(request));
         return true;

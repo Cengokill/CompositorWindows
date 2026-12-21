@@ -1,5 +1,5 @@
 // Native presentation witness for TransformOverlay.drawShapeDraft. The source
-// fills outside the document clip while keeping the canonical document intact.
+// draft shows inside the document clip only and keeps the canonical document intact.
 #include "ui/MainWindow.h"
 #include "ui/SegmentedControl.h"
 #include <QApplication>
@@ -37,19 +37,19 @@ int main(int argc,char** argv){
         image(before,directory/"canvas-before.png");
         for(int index=0;index<2;++index){
             kind->choose(index);const std::string name=index==0?"native_shape_rectangle_live":"native_shape_ellipse_live";
-            const Point sample{-4,24};const auto at=devicePoint(canvas,sample);const auto baseline=pixel(before,at);
+            const Point sample{8,24};const auto at=devicePoint(canvas,sample),outsideAt=devicePoint(canvas,{-4,24});const auto baseline=pixel(before,at),outsideBaseline=pixel(before,outsideAt);
             canvas.pointerDown({-16,8},{});canvas.pointerMove({32,40},{});pump(40);
             const auto live=canvas.captureRendered();image(live,directory/(name+"-live.png"));
-            const auto actual=pixel(live,at);const bool filled=colorClose(actual,QColor(0,0,0,255));
+            const auto actual=pixel(live,at);const bool filled=colorClose(actual,QColor(0,0,0,255)),clipped=colorClose(pixel(live,outsideAt),outsideBaseline);
             const bool immutable=project.document==document&&project.history.undoCount()==0;
             canvas.pointerCancel();pump(30);const auto cancelled=canvas.captureRendered();image(cancelled,directory/(name+"-cancel.png"));
             const bool restored=colorClose(pixel(cancelled,at),baseline)&&project.document==document&&project.history.undoCount()==0;
-            const bool pass=filled&&immutable&&restored;failed+=!pass;
-            results.append(QJsonObject{{"name",QString::fromStdString(name)},{"pass",pass},{"outside_fill",filled},{"canonical_unchanged",immutable},{"cancel_restored",restored},{"sample_document",QJsonArray{sample.x,sample.y}},{"sample_device",QJsonArray{at.x(),at.y()}},{"actual_rgba",color(actual)},{"expected_rgba",QJsonArray{0,0,0,255}},{"before_rgba",color(baseline)}});
-            std::cout<<(pass?"PASS ":"FAIL ")<<name<<" outside="<<filled<<" immutable="<<immutable<<" cancel="<<restored<<'\n';
+            const bool pass=filled&&clipped&&immutable&&restored;failed+=!pass;
+            results.append(QJsonObject{{"name",QString::fromStdString(name)},{"pass",pass},{"inside_fill",filled},{"outside_clipped",clipped},{"canonical_unchanged",immutable},{"cancel_restored",restored},{"sample_document",QJsonArray{sample.x,sample.y}},{"sample_device",QJsonArray{at.x(),at.y()}},{"actual_rgba",color(actual)},{"expected_rgba",QJsonArray{0,0,0,255}},{"before_rgba",color(baseline)}});
+            std::cout<<(pass?"PASS ":"FAIL ")<<name<<" inside="<<filled<<" clipped="<<clipped<<" immutable="<<immutable<<" cancel="<<restored<<'\n';
         }
         image(window.grab().toImage(),directory/"window.png");QFile report(QString::fromStdWString((directory/"results.json").wstring()));check(report.open(QIODevice::WriteOnly),"Report write failed");
-        report.write(QJsonDocument(QJsonObject{{"schema","NATIVE_SHAPE_OVERLAY_V1"},{"dpr",canvas.devicePixelRatioF()},{"tolerance",1},{"failed",failed},{"checks",results},{"presentation","explicit missing ICC -> sRGB fallback"},{"mac_differential",false}}).toJson());
+        report.write(QJsonDocument(QJsonObject{{"schema","NATIVE_SHAPE_OVERLAY_V2"},{"dpr",canvas.devicePixelRatioF()},{"tolerance",1},{"failed",failed},{"checks",results},{"presentation","explicit missing ICC -> sRGB fallback"},{"mac_differential",false}}).toJson());
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 2;}
     return failed?1:0;
 }

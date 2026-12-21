@@ -24,7 +24,7 @@ ShapeStyle decodeShapeStyle(std::string_view);
 std::string encodeShapeStyle(const ShapeStyle&);
 SelectionOutline rectangleShapeOutline(Rect, const ShapeStyle&, double inset = 0);
 std::shared_ptr<const Raster> shapeRaster(const ShapeStyle&,int width,int height);
-std::optional<Layer> createShapeLayer(Rect,const ShapeStyle&,std::string name);
+std::optional<Layer> createShapeLayer(Rect,const ShapeStyle&,std::string name,double rasterScale=1);
 std::string nextShapeName(const Document&,ShapeKind);
 // Redraw a live shape after updating its transform, preserving its document-pixel
 // corner radius. Attached masks receive explicit placement before the grid changes.

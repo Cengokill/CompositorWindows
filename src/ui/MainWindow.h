@@ -83,6 +83,7 @@ struct EditorProject {
     std::shared_ptr<const editing::GradientPreview> gradientPreview;
     std::optional<std::pair<std::string,Blend>> blendPreview;
     std::shared_ptr<const Document> effectPreview;
+    std::shared_ptr<const Document> shapePreview;
     std::string brushLayerId;
     QString path;
     QString mcpId{QUuid::createUuid().toString(QUuid::WithoutBraces)};
@@ -389,6 +390,7 @@ private:
     std::optional<double> cropRatio();
     void changeCropRatio();
     void cancelShape();
+    void refreshShapePreview();
     void refreshShapeControls();
     void applyShapeStyleToSelection(std::optional<bool> smoothing={},std::optional<QColor> fill={});
     void finishShapeStyleEdit();
