@@ -1,3 +1,25 @@
+# Compositor Windows 1.6.7
+
+## New features
+
+- **Help → MCP Control** lets a local MCP client, such as an AI assistant, inspect and edit your open projects through `CompositorMcp.exe`. It is off until you allow it. An allowed client can also open files and close projects, so use only clients you trust.
+- A new **Anti-alias** box in the Brush and Eraser bar: clear it to paint and erase hard, pixel-sharp edges like a pencil. Hardness is disabled while it is clear.
+
+## Improvements
+
+- Rotate by dragging just outside any corner of the transform frame, with a curved arrow and the angle beside the pointer. It replaces the handle above the frame, so a drag there now rotates instead of moving or selecting a layer.
+- The **New canvas** card starts at the size of the last blank canvas you created with it, also after restarting. A copied image still sets the size of a new tab.
+- New blank layers, pasted images, shapes and **Layer via Copy** of a selection join a clipping stack when added inside it.
+- **Paste** with a folder selected now puts the layer above the folder instead of inside it.
+
+## Fixes
+
+- Brush and Eraser strokes now show while you drag, and fast strokes follow the mouse path much more closely.
+- Hiding a clipping base now hides the layers clipped to it, on the canvas and in image exports, and dims their rows in Layers. **Trim** ignores them, as well as layers in hidden folders. Merging them leaves them out of the result, like other hidden layers.
+- Duplicating a clipping base with **Duplicate Layer**, Alt-drag with the Move tool, or **Layer via Copy** without a selection no longer splits its stack: the copy goes above it.
+- In the Layers panel, Alt-drag now duplicates from a layer's thumbnail or name, including the bottom of the row, and releasing Alt before the mouse button keeps the copy.
+
+
 # Compositor Windows 1.6.6
 
 ## New features
