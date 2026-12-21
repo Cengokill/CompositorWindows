@@ -161,6 +161,9 @@ void duplicateOffset(){
     check(descendants(copied.document,root).size()==3,"the copied folder holds its own contents");
     for(const auto& inside:descendants(copied.document,root)){const auto& l=get(copied.document,inside);check(l.name=="child"||l.name=="inner"||l.name=="deep","contents keep their names");check(l.group||l.transform.y==10,"folder contents move");}
     check(get(copied.document,"child").transform.y==0,"original contents stay");
+    auto partly=tree;partly.layers[3].visible=false;auto aligned=duplicateAndOffset(partly,selected({"folder"}),{0,10});
+    for(const auto& inside:descendants(aligned.document,aligned.selection.primary)){const auto& l=get(aligned.document,inside);check(l.group||l.transform.y==10,"hidden layers in a copy stay aligned with the visible ones");}
+    check(get(aligned.document,"deep").transform.y==0,"the hidden original stays");
     auto base=layer("base"),clip=layer("clip"),top=layer("top");base.raster=clip.raster=top.raster=a.raster;clip.maskSourceId="base";top.maskSourceId="base";
     auto stack=document({base,clip,top},20,20);
     auto single=duplicateAndOffset(stack,selected({"clip"}),{1,0});
@@ -169,6 +172,11 @@ void duplicateOffset(){
     check(get(pair.document,"clip").maskSourceId=="base"&&get(pair.document,"top").maskSourceId=="base","the original stack stays clipped");
     const auto& newBase=pair.document.layers[3];const auto& newClip=pair.document.layers[4];
     check(newBase.name=="base copy"&&newClip.maskSourceId==newBase.id,"copies clip to the copied base");
+    auto apart=document({layer("base"),layer("x"),layer("clip"),layer("other")},20,20);for(auto& l:apart.layers)l.raster=a.raster;apart.layers[2].maskSourceId="base";
+    auto unrelated=duplicateAndOffset(apart,selected({"other"}),{1,0});
+    check(get(unrelated.document,"clip").maskSourceId=="base","duplicating another layer must not release a clipping link");
+    auto detached=duplicateAndOffset(apart,selected({"clip"}),{1,0});
+    check(get(detached.document,"clip").maskSourceId=="base"&&get(detached.document,detached.selection.primary).maskSourceId=="base","a detached clipped layer and its copy stay clipped");
     auto hidden=d;hidden.layers[0].visible=false;
     check(!duplicateAndOffset(hidden,selected({"a"}),{1,0}).changed,"a hidden layer is not duplicated");
     check(!duplicateAndOffset(document({layer("blank")}),selected({"blank"}),{1,0}).changed,"a blank layer is not duplicated");

@@ -77,18 +77,19 @@ EditResult duplicateLayer(const Document& d,SelectionState,const std::string& id
 
 EditResult duplicateAndOffset(const Document& d,SelectionState selected,Point offset){
     validateDocument(d);selected=normalizeSelection(d,std::move(selected));
-    const IDs picked(selected.ids.begin(),selected.ids.end());IDs carried;for(const auto& id:selected.ids){auto inside=descendants(d,id);carried.insert(inside.begin(),inside.end());}
-    std::vector<std::string> roots;for(const auto& l:d.layers)if(picked.contains(l.id)&&!carried.contains(l.id))roots.push_back(l.id);
-    IDs included(roots.begin(),roots.end());included.insert(carried.begin(),carried.end());
-    std::unordered_map<std::string,std::string> copies;for(const auto& l:d.layers)if(included.contains(l.id))copies.emplace(l.id,newId());
+    const IDs picked(selected.ids.begin(),selected.ids.end());
+    std::unordered_map<std::string,const Layer*> byId;for(const auto& l:d.layers)byId.emplace(l.id,&l);
+    const auto rootOf=[&](const Layer& l){const Layer* root=nullptr;for(const Layer* node=&l;node;){if(picked.contains(node->id))root=node;const auto parent=byId.find(node->parentId);node=parent==byId.end()?nullptr:parent->second;}return root;};
+    std::unordered_map<std::string,std::vector<const Layer*>> subtrees;std::unordered_map<std::string,std::string> copies;
+    for(const auto& l:d.layers)if(const auto* root=rootOf(l)){subtrees[root->id].push_back(&l);copies.emplace(l.id,newId());}
     const auto shown=shownLayerIds(d);const auto movable=[&](const Layer& l){return !l.group&&l.raster&&shown.contains(l.id);};
-    if(std::none_of(d.layers.begin(),d.layers.end(),[&](const Layer& l){return included.contains(l.id)&&movable(l);}))return result(d,d,std::move(selected),"Duplicate Layer");
-    std::vector<std::string> ordered;for(const auto& entry:entries(d))if(std::find(roots.begin(),roots.end(),entry.id)!=roots.end())ordered.push_back(entry.id);
-    const auto* top=find(d,ordered.back());const IDs rootSet(roots.begin(),roots.end());
+    if(std::none_of(d.layers.begin(),d.layers.end(),[&](const Layer& l){return copies.contains(l.id)&&movable(l);}))return result(d,d,std::move(selected),"Duplicate Layer");
+    std::vector<std::string> ordered;for(const auto& entry:entries(d))if(subtrees.contains(entry.id))ordered.push_back(entry.id);
+    const auto* top=byId.at(ordered.back());
     std::vector<Layer> added;
-    const auto append=[&](const std::string& id){
-        auto copy=*find(d,id);const bool moves=movable(copy);copy.id=copies.at(id);
-        if(rootSet.contains(id)){copy.name+=" copy";copy.parentId=top->parentId;}else copy.parentId=copies.at(copy.parentId);
+    const auto append=[&](const Layer& original){
+        auto copy=original;const bool moves=!copy.group&&copy.raster;copy.id=copies.at(original.id);
+        if(subtrees.contains(original.id)){copy.name+=" copy";copy.parentId=top->parentId;}else copy.parentId=copies.at(copy.parentId);
         if(copies.contains(copy.maskSourceId))copy.maskSourceId=copies.at(copy.maskSourceId);
         if(moves){
             const auto placed=copy.transform;copy.transform.x+=offset.x;copy.transform.y+=offset.y;
@@ -100,15 +101,15 @@ EditResult duplicateAndOffset(const Document& d,SelectionState selected,Point of
         }
         added.push_back(std::move(copy));
     };
-    for(const auto& root:ordered){const auto inside=descendants(d,root);for(const auto& l:d.layers)if(l.id==root||inside.contains(l.id))append(l.id);}
+    for(const auto& root:ordered)for(const auto* layer:subtrees.at(root))append(*layer);
     auto slot=duplicateSlot(d,top->id);
     const auto keepsStack=[&](const Layer& copy){return copy.parentId!=top->parentId||copy.maskSourceId==top->maskSourceId;};
     if(!top->maskSourceId.empty()&&!std::all_of(added.begin(),added.end(),keepsStack))
         for(auto i=slot;i<d.layers.size();++i){if(d.layers[i].parentId!=top->parentId)continue;if(d.layers[i].maskSourceId!=top->maskSourceId)break;slot=i+1;}
-    Document next=d;next.layers.insert(next.layers.begin()+slot,added.begin(),added.end());releaseDetached(next);
+    Document next=d;next.layers.insert(next.layers.begin()+slot,added.begin(),added.end());
     SelectionState after;for(const auto& root:ordered)after.ids.push_back(copies.at(root));
-    after.primary=copies.contains(selected.primary)&&rootSet.contains(selected.primary)?copies.at(selected.primary):after.ids.back();
-    return result(d,std::move(next),std::move(after),roots.size()>1?"Duplicate Layers":"Duplicate Layer");
+    after.primary=subtrees.contains(selected.primary)?copies.at(selected.primary):after.ids.back();
+    return result(d,std::move(next),std::move(after),ordered.size()>1?"Duplicate Layers":"Duplicate Layer");
 }
 
 bool canLink(const Document& d,const std::string& source,const std::string& target){try{validateDocument(d);auto s=find(d,source),t=find(d,target);if(!s||!t||source==target||s->group||t->group||!s->adjustmentJson.empty())return false;auto next=d;next.layers[indexOf(d,target)].maskSourceId=source;validateDocument(next);return true;}catch(...){return false;}}

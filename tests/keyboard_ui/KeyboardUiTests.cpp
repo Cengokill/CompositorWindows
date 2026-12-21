@@ -179,6 +179,14 @@ int main(int argc,char** argv){const auto apartment=CoInitializeEx(nullptr,COINI
         require(project.document->layers[2].transform.y==1&&project.document->layers[3].transform.x==5&&project.document->layers[3].transform.y==1,"Copies were not offset");
         command(window,"edit.undo")->trigger();require(*project.document==original&&project.selected==both&&project.active==both[1],"Undo did not restore both selected layers");
     });
+    test("keyboard_alt_arrow_keeps_layers_panel_navigation_outside_move",[]{
+        MainWindow window(true);auto doc=example();auto second=doc.layers[0];second.id=newId();second.name="Second";doc.layers.push_back(second);
+        auto& project=window.addProject(doc);const auto original=*project.document;auto* tree=control<QTreeWidget>(window,"layersTree");
+        key(window,Qt::Key_B);tree->setCurrentItem(tree->topLevelItem(0));require(project.active==second.id,"Top row was not active");
+        QKeyEvent press(QEvent::KeyPress,Qt::Key_Down,Qt::AltModifier);QApplication::sendEvent(tree,&press);
+        require(*project.document==original&&project.history.undoCount()==0,"Alt Down duplicated with the Brush tool");
+        require(tree->currentItem()==tree->topLevelItem(1)&&project.active==doc.layers[0].id,"Alt Down no longer moves through the rows outside the Move tool");
+    });
     test("keyboard_alt_arrow_applies_pending_transform_and_reopens",[]{
         MainWindow window(true);auto& project=window.addProject(example());control<QCheckBox>(window,"transformSnapping")->setChecked(false);
         action(window,"freeTransform");key(window,Qt::Key_Right);key(window,Qt::Key_Right,Qt::AltModifier);
