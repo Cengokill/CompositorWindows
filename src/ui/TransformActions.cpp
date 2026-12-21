@@ -158,7 +158,8 @@ void MainWindow::updateTransform(Point point,Qt::KeyboardModifiers modifiers,boo
         const bool plainMove=!state.pixels&&!state.corners&&!state.maskOnly&&!state.group&&state.ids.size()==1&&transformDrag_->mode.kind==editing_transform::ModeKind::Move;
         const Layer* moving=nullptr;if(plainMove)for(const auto& layer:state.original.layers)if(layer.id==state.ids.front())moving=&layer;
         const auto preview=moving?planMovePreview(state.original,*moving):MovePreviewPlan{};
-        const bool fast=moving&&(preview.sprite||preview.covered||preview.masked);
+        Transform unmoved=state.draft;if(moving){unmoved.x=moving->transform.x;unmoved.y=moving->transform.y;}
+        const bool fast=moving&&(moving->shapeJson.empty()||unmoved==moving->transform)&&(preview.sprite||preview.covered||preview.masked);
         if(fast){previewDraft_=state.draft;previewLayerId_=moving->id;}
         if(finish&&!state.persistent){applyTransformSession();return;}
         if(!finish&&fast&&canvas()&&canvas()->viewportBounds().valid&&movePreviewJob_){

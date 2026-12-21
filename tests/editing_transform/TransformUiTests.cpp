@@ -319,6 +319,31 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
             gate->store(true);pump(3000);require(!project.canvas->hasMovePreview(),"Shape preview survived the composite");
         }
     });
+    test("ui_resized_shape_move_skips_stale_preview",[]{
+        for(const bool masked:{false,true}){
+            MainWindow window(true);auto document=example();editing::ShapeStyle style{editing::ShapeKind::Rectangle,1,0,0,6};
+            document.layers.push_back(*editing::createShapeLayer({4,4,20,20},style,"Rounded"));
+            if(masked)document.layers[1].mask=Mask{solidMask(20,20)};
+            auto& project=window.addProject(document);setup(window,project);showCanvas(window);control<QCheckBox>(window,"transformAutoSelect")->setChecked(false);
+            const auto id=project.document->layers[1].id;project.active=id;project.selected={id};
+            action(window,"freeTransform");
+            down(project,{14,14});move(project,{16,14});waitPreview(project,id);up(project,{16,14});pump(1000);
+            drag(project,{26,14},{46,14});pump(1000);
+            require(project.document->layers[1].transform.width==40,"The pending resize was not published");
+            down(project,{20,14});move(project,{22,16});pump(1000);
+            require(!project.canvas->hasMovePreview(),"A resized shape previewed its old pixels");
+            up(project,{22,16});action(window,"applyTransform");
+            require(project.history.undoCount()==1&&project.document->layers[1].transform.x==8&&project.document->layers[1].transform.width==40,"Apply did not keep the resized and moved shape");
+        }
+    });
+    test("ui_raster_move_under_shape_uses_live_preview",[]{
+        MainWindow window(true);auto document=example();editing::ShapeStyle style{editing::ShapeKind::Rectangle,1,0,0,0};
+        document.layers.push_back(*editing::createShapeLayer({40,30,8,8},style,"Above"));
+        auto& project=window.addProject(document);setup(window,project);showCanvas(window);control<QCheckBox>(window,"transformAutoSelect")->setChecked(false);
+        const auto id=project.document->layers[0].id;project.active=id;project.selected={id};
+        down(project,{8,8});move(project,{12,10});waitPreview(project,id);up(project,{12,10});
+        require(project.history.undoCount()==1&&originalLayer(project).transform.x==4&&originalLayer(project).transform.y==2,"Raster move under a shape did not commit one step");
+    });
     test("translated_mask_preview_matches_composite",[]{
         Document document=example();auto mask=std::make_shared<GrayRaster>();mask->width=64;mask->height=48;mask->pixels.assign(64*48,0);for(int y=10;y<20;++y)for(int x=10;x<20;++x)mask->pixels[size_t(y)*64+x]=255;
         document.layers.front().mask=Mask{mask};Layer floor;floor.id=newId();floor.name="Floor";floor.transform={0,0,64,48};floor.transform.sampling=Transform::Sampling::Nearest;floor.raster=Raster::filled(64,48,{0,0,80,255});document.layers.insert(document.layers.begin(),std::move(floor));
