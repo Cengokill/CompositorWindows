@@ -143,7 +143,7 @@ void MainWindow::updateTransform(Point point,Qt::KeyboardModifiers modifiers,boo
             if(state.duplicateOnDrag&&!state.duplicated&&point!=transformDrag_->start) {
                 auto source=std::find_if(state.original.layers.begin(),state.original.layers.end(),[&](const Layer& layer){return layer.id==state.target;});
                 if(source==state.original.layers.end())throw std::runtime_error("The duplicate target was removed");
-                Layer copy=*source;copy.id=newId();copy.name+=" Copy";state.target=copy.id;state.ids={copy.id};state.original.layers.insert(source+1,std::move(copy));state.duplicated=true;
+                Layer copy=*source;const auto slot=layers::duplicateSlot(state.original,state.target);copy.id=newId();copy.name+=" Copy";state.target=copy.id;state.ids={copy.id};state.original.layers.insert(state.original.layers.begin()+slot,std::move(copy));state.duplicated=true;
             }
             const auto targets=snapLines(state.original,state.ids).value_or(editing_transform::SnapTargets{});
             // Windows Ctrl retains handle distortion and temporarily suppresses
