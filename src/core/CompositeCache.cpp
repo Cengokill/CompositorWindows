@@ -263,7 +263,7 @@ CompositeViewport CompositeCache::renderViewport(const Document& input,double x,
     // Only retained output entries will be checked against these damage bounds.
     auto compared=compareLayers(viewportPrevious_?&*viewportPrevious_:nullptr,input,units);
     if(lens&&(!viewportPrevious_||*viewportPrevious_!=input))all=true;
-    SoftwareRenderer renderer(preview,lensPreviewMaxEdge_);if(deferReduceNoise_)renderer.deferReduceNoise();
+    SoftwareRenderer renderer(preview,lensPreviewMaxEdge_);if(deferReduceNoise_)renderer.deferReduceNoise(noiseDraft_);
     // A picture that arrived or changed since the retained tiles were composed redraws them all.
     const auto noise=renderer.reduceNoiseFrames(doc,cancelled);
     if(noise!=viewportNoise_)all=true;

@@ -27,7 +27,7 @@ ViewportCompositeJob::Result renderSnapshot(const ViewportCompositeJob::Request&
         // This cache belongs to a single worker. Published patches keep only
         // immutable tile owners while the next request updates cache metadata.
         cache.setLensPreviewMaxEdge(request.lensPreviewMaxEdge);
-        cache.setDeferReduceNoise(true);
+        cache.setDeferReduceNoise(true);cache.setNoiseDraft(request.noiseDraft);
         if(request.crop)
             result.view=renderCropViewport(request.document,*request.crop,request.x,request.y,
                 request.width,request.height,request.units,request.preview,nullptr,abandoned,true);

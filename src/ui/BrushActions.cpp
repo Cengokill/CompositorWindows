@@ -234,7 +234,7 @@ ui::ViewportCompositeJob::Request MainWindow::viewportSnapshot(EditorProject& pr
     request.x=bounds.x;request.y=bounds.y;request.width=bounds.width;
     request.height=bounds.height;request.units=bounds.units;
     if(tool_==Tool::Crop&&current()==&project)request.crop=cropDraft_;
-    if(project.shapePreview)request.document=*project.shapePreview;
+    if(project.shapePreview){request.document=*project.shapePreview;request.noiseDraft=shapeDraftId_;}
     else if(auto preview=editPanelPreview(project))request.document=*preview;
     else{
         request.document=*project.document;
@@ -273,6 +273,7 @@ CompositeViewport MainWindow::brushViewport(EditorProject& project,double x,doub
     }
     project.cropViewportCache={};
     project.composite.setDeferReduceNoise(true);
+    project.composite.setNoiseDraft(request.noiseDraft);
     return project.composite.renderViewport(request.document,x,y,width,height,units,64,256,std::move(request.preview));
 }
 bool MainWindow::updateBrush(Point point,bool finish,double pressure,const std::vector<QPointF>& passed){
