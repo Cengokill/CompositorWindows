@@ -142,7 +142,7 @@ int main(int argc,char** argv){
         Layer large;large.id="sparse";large.transform=transform(5001,5000);large.raster=Raster::filled(5001,5000)->replacing(0,0,600,400,std::vector<Pixel>(layer.raster->width*size_t(400),Pixel{200,40,90,255}).data(),600);
         const uint64_t values[]{stroke(layer,600,400,Mode::Liquify,{}),stroke(layer,600,400,Mode::Smudge,{}),stroke(layer,600,400,Mode::Blur,{}),stroke(layer,600,400,Mode::Liquify,clip),stroke(layer,600,400,Mode::Smudge,clip),stroke(layer,600,400,Mode::Blur,clip),stroke(deepLayer,600,400,Mode::Liquify,clip),stroke(deepLayer,600,400,Mode::Smudge,{}),stroke(large,5001,5000,Mode::Liquify,{}),stroke(large,5001,5000,Mode::Smudge,{}),stroke(large,5001,5000,Mode::Blur,{})};
         const uint64_t expected[]{18154915453492203412ull,16217900761990810829ull,13406018686068439660ull,16035167586162610724ull,17646720632950150004ull,744256769805968402ull,13150650823216620936ull,9946599237118344765ull,17844973446811578717ull,5549339916626469372ull,9165456862851402020ull};
-        for(size_t i=0;i<std::size(expected);++i)require(values[i]==expected[i],"Retouch stroke pixels changed");
+        const char* names[]{"liquify","smudge","blur","liquify selection","smudge selection","blur selection","16-bit liquify selection","16-bit smudge","sparse liquify","sparse smudge","sparse blur"};static_assert(std::size(names)==std::size(values)&&std::size(expected)==std::size(values));for(size_t i=0;i<std::size(expected);++i)require(values[i]==expected[i],(std::string("Retouch stroke pixels changed: ")+names[i]).c_str());
     });
     test("warp_preview_is_composed_on_demand_and_cancel_restores",[&]{
         Layer layer;layer.id="deferred";layer.transform=transform(600,400);layer.raster=raster(600,400,[](int x,int y){return Pixel{uint8_t(x),uint8_t(y),uint8_t((x*y)%256),255};});
@@ -151,7 +151,7 @@ int main(int argc,char** argv){
             RetouchSession session(layer,600,400,settings,{},{},gpu);session.begin({100,100});session.append({160,140});
             const auto first=session.preview();require(session.previewSnapshot()->changed()&&first->pixel(160,140)!=layer.raster->pixel(160,140),"Warp preview was not composed during the stroke");
             session.append({260,200});const auto last=session.preview();require(last->pixel(260,200)!=layer.raster->pixel(260,200),"Warp preview stayed stale after a later move");
-            session.commitSnapshot();const auto committed=session.committedLayer().raster;for(int y=0;y<400;y+=3)for(int x=0;x<600;x+=3)require(committed->pixel(x,y)==last->pixel(x,y),"Warp commit differs from its last preview");
+            const auto live=session.committedLayer().raster;session.append({450,330});require(session.committedLayer().raster->pixel(450,330)!=layer.raster->pixel(450,330),"Mid-stroke committed layer ignored the deferred composition");require(live->pixel(260,200)==last->pixel(260,200),"Mid-stroke committed layer differs from the preview");const auto latest=session.preview();session.commitSnapshot();const auto committed=session.committedLayer().raster;for(int y=0;y<400;y+=3)for(int x=0;x<600;x+=3)require(committed->pixel(x,y)==latest->pixel(x,y),"Warp commit differs from its last preview");
             RetouchSession cancelled(layer,600,400,settings,{},{},gpu);cancelled.begin({100,100});cancelled.append({260,200});cancelled.cancelSnapshot();require(cancelled.preview()->pixel(260,200)==layer.raster->pixel(260,200),"Cancelled warp kept pixels");
         }
     });

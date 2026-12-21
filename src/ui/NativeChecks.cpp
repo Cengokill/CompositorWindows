@@ -121,6 +121,7 @@ void MainWindow::exerciseNativeUi(const QString&dir){
         require(!matches(beforeColor,expected),"Native retouch baseline lacks a distinct exterior precondition");
         QTest::qWait(40);auto liveWindow=screen()->grabWindow(0,mapToGlobal(QPoint(0,0)).x(),mapToGlobal(QPoint(0,0)).y(),width(),height());require(!liveWindow.isNull()&&liveWindow.save(dir+"/retouch-window-live.png"),"Live retouch window screenshot failed");
         QTest::mouseMove(canvas(),endpoint);require(project.document==canonical&&project.retouchPreview,"Native Clone motion changed canonical layer");
+        {const auto moved=viewPoint({45.5,16.5})*canvas()->devicePixelRatioF();require(liveFrame.rect().contains(moved)&&!matches(liveFrame.pixelColor(moved),expected),"Native retouch motion sample was already painted");QTest::qWait(30);const auto movedFrame=canvas()->captureRendered();require(!movedFrame.isNull()&&matches(movedFrame.pixelColor(moved),expected),"Native Clone motion did not redraw the canvas");}
         QTest::mouseRelease(canvas(),Qt::LeftButton,Qt::NoModifier,endpoint);QTest::mouseMove(canvas(),sourcePoint);QTest::qWait(30);
         require(!retouch_&&!project.retouchPreview&&project.history.undoCount()==1&&project.history.undoName()=="Clone Stamp","Native Clone did not commit one history transaction");
         require(active()->transform.x==8&&active()->transform.y==8&&active()->transform.width>16&&active()->raster!=originalRaster,"Native Clone commit lost grown placement");
