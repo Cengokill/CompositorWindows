@@ -571,25 +571,14 @@ if(selectionDraft_&&!selectionDraft_->points.empty()&&documentWidth_>0&&document
     if(selectionDraft_->kind==editing::LassoKind::Polygonal){const auto first=points.front();const auto handle=D2D1::RectF(float(first.x-4),float(first.y-4),float(first.x+4),float(first.y+4));context_->FillRectangle(handle,white.Get());context_->DrawRectangle(handle,black.Get(),1);}
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
 }
-if(shapeDraft_&&documentWidth_>0&&documentHeight_>0){
-    // TransformOverlay.drawShapeDraft: a transient document-space fill with a
-    // one-DIP black outline. No layer pixels or history exist before release.
+if(shapeDraft_&&shapeDraft_->style.kind!=editing::ShapeKind::Line&&documentWidth_>0&&documentHeight_>0){
     const auto& draft=*shapeDraft_;const auto mapping=viewMapping();
     const auto a=mapping.toView({draft.rect.x,draft.rect.y}),b=mapping.toView({draft.rect.x+draft.rect.width,draft.rect.y+draft.rect.height});
     const auto bounds=D2D1::RectF(float(a.x),float(a.y),float(b.x),float(b.y));
-    ComPtr<ID2D1SolidColorBrush> fill,outline;
-    check(context_->CreateSolidColorBrush(D2D1::ColorF(draft.fill.r/255.f,draft.fill.g/255.f,draft.fill.b/255.f,draft.fill.a/255.f),&fill),"Shape draft fill");
+    ComPtr<ID2D1SolidColorBrush> outline;
     check(context_->CreateSolidColorBrush(D2D1::ColorF(0,0,0,.6f),&outline),"Shape draft outline");
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    if(draft.style.kind==editing::ShapeKind::Line){
-        auto point=[&](double x,double y){return D2D1::Point2F(float(bounds.left+x*(bounds.right-bounds.left)),float(bounds.top+y*(bounds.bottom-bounds.top)));};
-        const auto cap=draft.style.lineCap==editing::ShapeLineCap::Round?D2D1_CAP_STYLE_ROUND:D2D1_CAP_STYLE_SQUARE;
-        const auto pattern=editing::shapeLinePattern(draft.style.lineStyle);std::vector<float> dashes;for(size_t i=0;i<pattern.size();++i)dashes.push_back(float(i%2?pattern[i]+1:std::max(.001,pattern[i]-1)));
-        D2D1_STROKE_STYLE_PROPERTIES properties=D2D1::StrokeStyleProperties(cap,cap,cap,D2D1_LINE_JOIN_MITER,10,pattern.empty()?D2D1_DASH_STYLE_SOLID:D2D1_DASH_STYLE_CUSTOM,0);
-        ComPtr<ID2D1StrokeStyle> stroke;check(factory_->CreateStrokeStyle(properties,dashes.empty()?nullptr:dashes.data(),UINT32(dashes.size()),&stroke),"Line draft stroke");
-        context_->DrawLine(point(draft.style.startX,draft.style.startY),point(draft.style.endX,draft.style.endY),fill.Get(),float(std::max(1.,draft.style.lineWidth)*pointsPerPixel()),stroke.Get());
-    }
-    else if(draft.style.kind==editing::ShapeKind::Ellipse){const auto ellipse=D2D1::Ellipse(D2D1::Point2F((bounds.left+bounds.right)/2,(bounds.top+bounds.bottom)/2),(bounds.right-bounds.left)/2,(bounds.bottom-bounds.top)/2);context_->FillEllipse(ellipse,fill.Get());context_->DrawEllipse(ellipse,outline.Get(),1);}
+    if(draft.style.kind==editing::ShapeKind::Ellipse){const auto ellipse=D2D1::Ellipse(D2D1::Point2F((bounds.left+bounds.right)/2,(bounds.top+bounds.bottom)/2),(bounds.right-bounds.left)/2,(bounds.bottom-bounds.top)/2);context_->DrawEllipse(ellipse,outline.Get(),1);}
     else{
         const auto geometry=editing::rectangleShapeOutline({0,0,draft.rect.width,draft.rect.height},draft.style);
         ComPtr<ID2D1PathGeometry> path;
@@ -599,7 +588,6 @@ if(shapeDraft_&&documentWidth_>0&&documentHeight_>0){
         const float scale=float(mapping.pointsPerPixel);
         geometry.writeGeometry(sink.Get(),{scale,0,0,scale,bounds.left,bounds.top});
         check(sink->Close(),"Shape draft path close");
-        context_->FillGeometry(path.Get(),fill.Get());
         context_->DrawGeometry(path.Get(),outline.Get(),1);
     }
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);

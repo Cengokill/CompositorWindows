@@ -741,4 +741,82 @@ void drag_size_label(){
         p.canvas->pointerCancel();
     }
 }
-int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"drag_size_label",drag_size_label},{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"scrub_double_click_reset",scrub_double_click_reset},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"layer_footer_menu_buttons_follow_editability",layer_footer_menu_buttons_follow_editability},{"layer_footer_menus_match_menu_commands",layer_footer_menus_match_menu_commands},{"layer_footer_menus_open_upward",layer_footer_menus_open_upward},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"tooltips_are_glass",tooltips_are_glass},{"layer_row_hover_is_glass",layer_row_hover_is_glass},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_joins_clipping_stack_only_inside_it",shape_joins_clipping_stack_only_inside_it},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}
+std::vector<uint8_t> shown(EditorProject& p,double units=1){const auto view=p.canvas->viewportProvider(0,0,p.document->width,p.document->height,units);REQUIRE(view.raster);return view.raster->rgba();}
+Pixel shownAt(EditorProject& p,int x,int y){const auto view=p.canvas->viewportProvider(0,0,p.document->width,p.document->height,1);REQUIRE(view.raster);return view.raster->pixel(x,y);}
+Document previewFixture(){
+    Document d;d.id="shape-preview";d.width=100;d.height=80;
+    const auto add=[&](const char* id,Transform placed,Pixel color){Layer l;l.id=id;l.name=id;l.transform=placed;l.raster=Raster::filled(int(placed.width),int(placed.height),color);d.layers.push_back(l);};
+    add("bottom",{20,20,30,30},{200,0,0,255});
+    add("middle",{0,0,100,40},{0,0,200,255});
+    add("top",{0,0,30,80},{0,200,0,255});
+    return d;
+}
+void previewMatchesCommit(const Document& d,const std::string& active,Point from={5,5},Point to={90,70},bool visible=true){
+    MainWindow w(true);auto& p=w.addProject(d);p.active=active;p.selected={active};shapeTool(w);
+    const auto before=shown(p);
+    down(p,from);move(p,to);
+    const auto during=shown(p);
+    REQUIRE((during!=before)==visible);
+    REQUIRE(*p.document==d&&p.history.undoCount()==0);
+    up(p,to);
+    REQUIRE(p.history.undoCount()==1);
+    REQUIRE(shown(p)==during);
+}
+void shape_preview_under_upper_layers(){previewMatchesCommit(previewFixture(),"bottom");previewMatchesCommit(previewFixture(),"middle");previewMatchesCommit(previewFixture(),"top");}
+void shape_preview_clipping_stack(){
+    auto d=previewFixture();d.layers[1].maskSourceId="bottom";d.layers[2].maskSourceId="bottom";
+    previewMatchesCommit(d,"middle");
+    previewMatchesCommit(d,"top");
+    MainWindow w(true);auto& p=w.addProject(d);p.active="top";p.selected={p.active};shapeTool(w);
+    REQUIRE(shownAt(p,80,60).a==0);
+    down(p,{5,5});move(p,{90,70});
+    REQUIRE(shownAt(p,80,60).a==255);
+    p.canvas->pointerCancel();
+}
+void shape_preview_hidden_active_layer(){
+    auto d=previewFixture();d.layers[1].visible=false;
+    previewMatchesCommit(d,"middle");
+    d.layers[1].visible=true;d.layers[2].visible=false;
+    previewMatchesCommit(d,"top");
+}
+void shape_preview_folder(){
+    auto d=previewFixture();d.layers[0].raster.reset();d.layers[0].group=true;d.layers[1].parentId="bottom";
+    previewMatchesCommit(d,"bottom");
+    previewMatchesCommit(d,"middle");
+    d.layers[0].visible=false;
+    previewMatchesCommit(d,"bottom",{5,5},{90,70},false);
+}
+void shape_preview_line_and_stroke(){
+    MainWindow w(true);auto& p=w.addProject(previewFixture());p.active="bottom";p.selected={p.active};shapeTool(w);
+    w.findChild<QCheckBox*>("shapeStroke")->setChecked(true);w.findChild<QDoubleSpinBox*>("shapeStrokeWidth")->setValue(3);
+    for(const int choice:{0,1,2}){
+        kind(w)->choose(choice);p.active="bottom";p.selected={p.active};
+        down(p,{80,70});move(p,{8,6});
+        const auto full=shown(p),reduced=shown(p,7);
+        up(p,{8,6});
+        REQUIRE(shown(p)==full&&shown(p,7)==reduced);
+    }
+}
+void shape_preview_reduced_raster(){
+    Document d;d.id="shape-preview-large";d.width=400;d.height=320;Layer l;l.id="base";l.name="base";l.transform={0,0,400,320};l.raster=Raster::filled(400,320,{200,200,200,255});d.layers={l};
+    MainWindow w(true);auto& p=w.addProject(d);shapeTool(w);p.canvas->zoom=.25;
+    down(p,{40,40});move(p,{360,280});
+    const auto during=shown(p,4);
+    up(p,{360,280});
+    const auto after=shown(p,4);
+    REQUIRE(during.size()==after.size());
+    size_t different=0;for(size_t i=0;i<after.size();++i)different+=std::abs(int(during[i])-int(after[i]))>40;
+    REQUIRE(different<after.size()/50);
+    REQUIRE(added(p).raster->width==320&&added(p).raster->height==240);
+}
+void shape_preview_cancel(){
+    const auto d=previewFixture();MainWindow w(true);auto& p=w.addProject(d);p.active="bottom";p.selected={p.active};shapeTool(w);
+    const auto before=shown(p);
+    down(p,{5,5});move(p,{90,70});REQUIRE(shown(p)!=before);
+    p.canvas->pointerCancel();
+    REQUIRE(shown(p)==before&&*p.document==d&&p.history.undoCount()==0);
+    down(p,{5,5});move(p,{90,70});REQUIRE(shown(p)!=before);
+    kind(w)->choose(1);
+    REQUIRE(shown(p)==before&&*p.document==d&&p.history.undoCount()==0);
+}
+int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"shape_preview_under_upper_layers",shape_preview_under_upper_layers},{"shape_preview_clipping_stack",shape_preview_clipping_stack},{"shape_preview_hidden_active_layer",shape_preview_hidden_active_layer},{"shape_preview_folder",shape_preview_folder},{"shape_preview_line_and_stroke",shape_preview_line_and_stroke},{"shape_preview_reduced_raster",shape_preview_reduced_raster},{"shape_preview_cancel",shape_preview_cancel},{"drag_size_label",drag_size_label},{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"scrub_double_click_reset",scrub_double_click_reset},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"layer_footer_menu_buttons_follow_editability",layer_footer_menu_buttons_follow_editability},{"layer_footer_menus_match_menu_commands",layer_footer_menus_match_menu_commands},{"layer_footer_menus_open_upward",layer_footer_menus_open_upward},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"tooltips_are_glass",tooltips_are_glass},{"layer_row_hover_is_glass",layer_row_hover_is_glass},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_joins_clipping_stack_only_inside_it",shape_joins_clipping_stack_only_inside_it},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}
