@@ -132,5 +132,28 @@ int main(int argc,char** argv){
             for(int x=55;x<=85;++x)require(a->pixel(x,50)==b->pixel(x,50),"Per-event coverage changed fully covered warp pixels");
         }
     });
+    test("large_radius_strokes_keep_reference_pixels",[&]{
+        const auto hash=[](const Raster& image){uint64_t value=1469598103934665603ull;for(int y=0;y<image.height;++y)for(int x=0;x<image.width;++x){const auto p=image.pixel(x,y);for(uint8_t c:{p.r,p.g,p.b,p.a}){value^=c;value*=1099511628211ull;}}return value;};
+        const auto pattern=[](int x,int y){if(x<40||y<30||(x+y)%37==0)return Pixel{};return Pixel{uint8_t(x%2?255:0),uint8_t(y%256),uint8_t((x*y)%256),255};};
+        const auto stroke=[&](Layer layer,int w,int h,Mode mode,std::shared_ptr<const GrayRaster> clip){Settings settings;settings.mode=mode;settings.radius=130;settings.hardness=.3;settings.opacity=.8;RetouchSession session(layer,w,h,settings,{},clip);session.begin({150,150});for(Point p:std::array<Point,3>{{{230,190},{330,210},{300,280}}})session.append(p);session.commitSnapshot();return hash(*session.committedLayer().raster);};
+        Layer layer;layer.id="reference";layer.transform=transform(600,400);layer.raster=raster(600,400,pattern);
+        const auto clip=selection(600,400,[](int x,int){return uint8_t(x<200?255:x<400?128:0);});
+        Layer deepLayer=layer;auto deep=makeDeep(600,400,DeepImage::Format::Unorm16);for(int y=0;y<400;++y)for(int x=0;x<600;++x){auto p=deep->at(x,y);p[0]=uint16_t(x*101);p[1]=uint16_t(y*157);p[2]=uint16_t((x+y)*61);p[3]=65535;}deepLayer.deep=deep;deepLayer.raster=rasterFromDeep(*deep);
+        Layer large;large.id="sparse";large.transform=transform(5001,5000);large.raster=Raster::filled(5001,5000)->replacing(0,0,600,400,std::vector<Pixel>(layer.raster->width*size_t(400),Pixel{200,40,90,255}).data(),600);
+        const uint64_t values[]{stroke(layer,600,400,Mode::Liquify,{}),stroke(layer,600,400,Mode::Smudge,{}),stroke(layer,600,400,Mode::Blur,{}),stroke(layer,600,400,Mode::Liquify,clip),stroke(layer,600,400,Mode::Smudge,clip),stroke(layer,600,400,Mode::Blur,clip),stroke(deepLayer,600,400,Mode::Liquify,clip),stroke(deepLayer,600,400,Mode::Smudge,{}),stroke(large,5001,5000,Mode::Liquify,{}),stroke(large,5001,5000,Mode::Smudge,{}),stroke(large,5001,5000,Mode::Blur,{})};
+        const uint64_t expected[]{18154915453492203412ull,16217900761990810829ull,13406018686068439660ull,16035167586162610724ull,17646720632950150004ull,744256769805968402ull,13150650823216620936ull,9946599237118344765ull,17844973446811578717ull,5549339916626469372ull,9165456862851402020ull};
+        for(size_t i=0;i<std::size(expected);++i)require(values[i]==expected[i],"Retouch stroke pixels changed");
+    });
+    test("warp_preview_is_composed_on_demand_and_cancel_restores",[&]{
+        Layer layer;layer.id="deferred";layer.transform=transform(600,400);layer.raster=raster(600,400,[](int x,int y){return Pixel{uint8_t(x),uint8_t(y),uint8_t((x*y)%256),255};});
+        for(Mode mode:{Mode::Smudge,Mode::Liquify}){
+            Settings settings;settings.mode=mode;settings.radius=90;settings.hardness=1;
+            RetouchSession session(layer,600,400,settings,{},{},gpu);session.begin({100,100});session.append({160,140});
+            const auto first=session.preview();require(session.previewSnapshot()->changed()&&first->pixel(160,140)!=layer.raster->pixel(160,140),"Warp preview was not composed during the stroke");
+            session.append({260,200});const auto last=session.preview();require(last->pixel(260,200)!=layer.raster->pixel(260,200),"Warp preview stayed stale after a later move");
+            session.commitSnapshot();const auto committed=session.committedLayer().raster;for(int y=0;y<400;y+=3)for(int x=0;x<600;x+=3)require(committed->pixel(x,y)==last->pixel(x,y),"Warp commit differs from its last preview");
+            RetouchSession cancelled(layer,600,400,settings,{},{},gpu);cancelled.begin({100,100});cancelled.append({260,200});cancelled.cancelSnapshot();require(cancelled.preview()->pixel(260,200)==layer.raster->pixel(260,200),"Cancelled warp kept pixels");
+        }
+    });
     std::cout<<"{\"suite\":\"retouch\",\"passed\":"<<passed<<",\"failed\":"<<failed<<",\"mac_differential\":false,\"warp\":"<<(gpu?"true":"false")<<"}\n";return failed?1:0;
 }

@@ -68,6 +68,7 @@ public:
     std::shared_ptr<const Raster> readOriginal(BrushSourceRect)const;
     // Healing publishes coverage patches even when their final bytes equal the
     // source. Selection clips pixel composition, not that source patch identity.
+    void deferComposition();
     void recomposeTouched(GrowingTileCompositor,bool retainCoveredTiles=false);
     std::shared_ptr<const GrowingBrushSnapshot> preview()const;
     std::shared_ptr<const GrowingBrushSnapshot> commit();

@@ -442,7 +442,7 @@ private:
     void setupRetouchActions();
     void refreshRetouchControls();
     bool beginRetouch(Point,Qt::KeyboardModifiers);
-    bool updateRetouch(Point,Qt::KeyboardModifiers);
+    bool updateRetouch(Point,Qt::KeyboardModifiers,bool showPreview=true);
     bool endRetouch(Point,Qt::KeyboardModifiers);
     void cancelRetouch();
     void publishRetouch(bool finish);

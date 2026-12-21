@@ -20,6 +20,12 @@ uint8_t byte(double value){return uint8_t(std::clamp(std::round(value),0.,255.))
 bool pointValid(Point p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::abs(p.x)<=1000000&&std::abs(p.y)<=1000000;}
 bool healing(Mode mode){return mode==Mode::HealContentAware||mode==Mode::HealCreateTexture||mode==Mode::HealProximity;}
 bool warp(Mode mode){return mode==Mode::Smudge||mode==Mode::Liquify;}
+template<class Body>void forRows(int first,int last,uint64_t cost,const Body& body){
+    const int count=last-first;
+    if(count<=1||cost<32768){for(int y=first;y<last;++y)body(y);return;}
+    const int bands=std::min(count,32);
+    graphics::runParallelBatch(size_t(bands),0,[&](size_t band){const int end=first+int(int64_t(count)*int64_t(band+1)/bands);for(int y=first+int(int64_t(count)*int64_t(band)/bands);y<end;++y)body(y);});
+}
 Pixel over(Pixel base,Pixel source,double amount){const double remain=1-source.a/255.*amount;return {byte(source.r*amount+base.r*remain),byte(source.g*amount+base.g*remain),byte(source.b*amount+base.b*remain),byte(source.a*amount+base.a*remain)};}
 Pixel lerp(Pixel base,Pixel source,double amount){return {byte(base.r+(source.r-base.r)*amount),byte(base.g+(source.g-base.g)*amount),byte(base.b+(source.b-base.b)*amount),byte(base.a+(source.a-base.a)*amount)};}
 WidePixel overW(WidePixel base,WidePixel source,double amount){const double remain=1-source[3]*amount;return {float(source[0]*amount+base[0]*remain),float(source[1]*amount+base[1]*remain),float(source[2]*amount+base[2]*remain),float(source[3]*amount+base[3]*remain)};}
@@ -29,7 +35,8 @@ void validCanvas(int w,int h){if(w<1||h<1||w>30000||h>30000)throw std::invalid_a
 void validRaster(const Raster& image){validSize(image.width,image.height);if(image.tiles.size()!=size_t((image.width+255)/256)*size_t((image.height+255)/256))throw std::invalid_argument("Invalid retouch tile array");for(auto&tile:image.tiles)if(!tile)throw std::invalid_argument("Missing retouch tile");}
 std::shared_ptr<const Raster> fromPixels(const std::vector<Pixel>& pixels,int w,int h){
     auto image=std::make_shared<Raster>();image->width=w;image->height=h;const int columns=(w+255)/256,rows=(h+255)/256;
-    for(int ty=0;ty<rows;++ty)for(int tx=0;tx<columns;++tx){auto tile=std::make_shared<Raster::Tile>();for(int y=0;y<std::min(256,h-ty*256);++y)std::copy_n(pixels.data()+size_t(ty*256+y)*w+tx*256,std::min(256,w-tx*256),tile->pixels.data()+size_t(y)*256);image->tiles.push_back(std::move(tile));}return image;
+    image->tiles.resize(size_t(columns)*rows);
+    forRows(0,columns*rows,uint64_t(w)*h,[&](int index){const int tx=index%columns,ty=index/columns;auto tile=std::make_shared<Raster::Tile>();for(int y=0;y<std::min(256,h-ty*256);++y)std::copy_n(pixels.data()+size_t(ty*256+y)*w+tx*256,std::min(256,w-tx*256),tile->pixels.data()+size_t(y)*256);image->tiles[size_t(index)]=std::move(tile);});return image;
 }
 std::shared_ptr<const Raster> maskRaster(const std::shared_ptr<const GrayRaster>& gray){
     if(!gray)throw std::invalid_argument("Missing retouch mask");validSize(gray->width,gray->height);if(gray->pixels.size()!=size_t(gray->width)*gray->height)throw std::invalid_argument("Invalid retouch mask storage");
@@ -70,7 +77,8 @@ struct SparseWorking {
         if(found==tiles.end()){
             if(uint64_t(tiles.size()+1)*256*256>100000000)throw std::length_error("Retouch working tiles exceed budget");
             auto tile=std::make_shared<Raster::Tile>();const int left=x/256*256,top=y/256*256;
-            for(int yy=0;yy<std::min(256,height-top);++yy)for(int xx=0;xx<std::min(256,width-left);++xx)tile->pixels[size_t(yy)*256+xx]=base(left+xx,top+yy);
+            const int columns=std::min(256,width-left),rows=std::min(256,height-top);
+            forRows(0,rows,uint64_t(columns)*rows,[&](int yy){for(int xx=0;xx<columns;++xx)tile->pixels[size_t(yy)*256+xx]=base(left+xx,top+yy);});
             found=tiles.emplace(id,std::move(tile)).first;
         }else if(found->second.use_count()!=1)found->second=std::make_shared<Raster::Tile>(*found->second);
         return found->second->pixels[size_t(y%256)*256+x%256];
@@ -95,11 +103,11 @@ struct SparseGaussian {
             stats.gaussianScratchPixels=std::max(stats.gaussianScratchPixels,uint64_t(scratch.size()));
             // Read the tile and its halo once; each kernel tap then indexes this block.
             std::vector<Pixel> block(size_t(columns)*rows);
-            for(int yy=0;yy<rows;++yy)for(int xx=0;xx<columns;++xx)block[size_t(yy)*columns+xx]=source(left+xx-radius,top+yy-radius);
+            forRows(0,rows,uint64_t(columns)*rows,[&](int yy){for(int xx=0;xx<columns;++xx)block[size_t(yy)*columns+xx]=source(left+xx-radius,top+yy-radius);});
             constexpr std::array<uint8_t Pixel::*,4> channels{&Pixel::r,&Pixel::g,&Pixel::b,&Pixel::a};
             for(auto channel:channels){
-                for(int yy=0;yy<rows;++yy){const Pixel* row=block.data()+size_t(yy)*columns;for(int xx=0;xx<w;++xx){double value=0;for(int k=0;k<=radius*2;++k)value+=(row[xx+k].*channel)*kernel[size_t(k)];scratch[size_t(yy)*w+xx]=float(value);}}
-                for(int yy=0;yy<h;++yy)for(int xx=0;xx<w;++xx){double value=0;for(int k=-radius;k<=radius;++k)value+=scratch[size_t(yy+k+radius)*w+xx]*kernel[size_t(k+radius)];tile->pixels[size_t(yy)*256+xx].*channel=byte(value);}
+                forRows(0,rows,uint64_t(w)*rows*(radius*2+1),[&](int yy){const Pixel* row=block.data()+size_t(yy)*columns;for(int xx=0;xx<w;++xx){double value=0;for(int k=0;k<=radius*2;++k)value+=(row[xx+k].*channel)*kernel[size_t(k)];scratch[size_t(yy)*w+xx]=float(value);}});
+                forRows(0,h,uint64_t(w)*h*(radius*2+1),[&](int yy){for(int xx=0;xx<w;++xx){double value=0;for(int k=-radius;k<=radius;++k)value+=scratch[size_t(yy+k+radius)*w+xx]*kernel[size_t(k+radius)];tile->pixels[size_t(yy)*256+xx].*channel=byte(value);}});
             }
             if(tiles.size()==32){auto oldest=std::min_element(tiles.begin(),tiles.end(),[](const auto&a,const auto&b){return a.second.second<b.second.second;});tiles.erase(oldest);}
             found=tiles.emplace(id,std::make_pair(std::move(tile),++tick)).first;stats.workingBufferPixels=std::max(stats.workingBufferPixels,uint64_t(tiles.size())*256*256);
@@ -187,15 +195,20 @@ struct RetouchSession::Impl {
         if(wide&&sources.compositeDocument)compositeDocument=sources.compositeDocument;
         published=original;graphics::BrushSessionSettings brush;brush.radius=warp(settings.mode)?std::max(1.,settings.radius)+2:settings.radius;brush.hardness=warp(settings.mode)?1:settings.hardness;brush.opacity=1;
         growing=std::make_unique<graphics::GrowingBrushSession>(originalLayer,brush,w,h,accelerator,selection,mask,budget,tileCompositor());
+        if(warp(settings.mode))growing->deferComposition();
     }
     graphics::GrowingTileCompositor tileCompositor(){return [this](const graphics::GrowingTileInput& input,std::span<Pixel> output){
-        for(int y=0;y<input.rect.height;++y)for(int x=0;x<input.rect.width;++x){const auto i=size_t(y)*256+x;const double sx=input.rect.x+x+.5,sy=input.rect.y+y+.5;
+        const auto row=[&](int y){for(int x=0;x<input.rect.width;++x){const auto i=size_t(y)*256+x;const double sx=input.rect.x+x+.5,sy=input.rect.y+y+.5;
             const Point doc{input.mapping.tx+sx*input.mapping.a+sy*input.mapping.c,input.mapping.ty+sx*input.mapping.b+sy*input.mapping.d};
             const auto base=input.original[i];const double amount=input.rawCoverage[size_t(y)*input.rect.width+x]/255.*selected(doc);
-            if(healing(settings.mode))output[i]=over(base,{31,31,31,255},amount*.45);
+            if(amount<=0)output[i]=base;
+            else if(healing(settings.mode))output[i]=over(base,{31,31,31,255},amount*.45);
             else if(warp(settings.mode))output[i]=lerp(base,workingSample(doc),amount);
             else {const auto offset=settings.mode==Mode::Clone?*sources.cloneOffset:Point{};output[i]=over(base,sampleAt({doc.x+offset.x,doc.y+offset.y}),amount*settings.opacity);}
-        }};}
+        }};
+        if(warp(settings.mode))forRows(0,input.rect.height,uint64_t(input.rect.width)*input.rect.height,row);
+        else for(int y=0;y<input.rect.height;++y)row(y);};}
+    void composeDeferred(){if(growing&&warp(settings.mode)&&started&&!finished&&coverageStarted)growing->recomposeTouched(tileCompositor());}
     const Layer& materialize()const{auto snapshot=growing->preview();if(snapshot!=rasterSnapshotOwner){materialized=snapshot->materializeLayer();rasterSnapshotOwner=std::move(snapshot);}return materialized;}
     Point documentPoint(int x,int y)const{return transform.fromUnit({(x+.5)/original->width,(y+.5)/original->height});}
     double selected(Point p)const{return selection?selection->pixel(int(std::floor(p.x)),int(std::floor(p.y)))/255.:1;}
@@ -252,7 +265,17 @@ struct RetouchSession::Impl {
     }
     void noteDirty(int x0,int y0,int x1,int y1){x0=std::clamp(x0,0,width);y0=std::clamp(y0,0,height);x1=std::clamp(x1,0,width);y1=std::clamp(y1,0,height);if(!dirtyAny){dirtyX0=x0;dirtyY0=y0;dirtyX1=x1;dirtyY1=y1;dirtyAny=true;return;}dirtyX0=std::min(dirtyX0,x0);dirtyY0=std::min(dirtyY0,y0);dirtyX1=std::max(dirtyX1,x1);dirtyY1=std::max(dirtyY1,y1);}
     Pixel workingPixel(int x,int y)const{return sparseWorking?sparseWorking->pixel(x,y):working[size_t(y)*width+x];}
-    Pixel& editWorking(int x,int y){if(sparseWorking){auto& pixel=sparseWorking->edit(x,y);stats.workingBufferPixels=std::max(stats.workingBufferPixels,sparseWorking->retainedPixels());return pixel;}return working[size_t(y)*width+x];}
+    Pixel& editWorking(int x,int y){return sparseWorking?sparseWorking->edit(x,y):working[size_t(y)*width+x];}
+    void detachDisc(int cx,int cy,int r,double radius){
+        if(!sparseWorking)return;
+        const int left=std::max(0,cx-r),top=std::max(0,cy-r),right=std::min(width-1,cx+r),bottom=std::min(height-1,cy+r);
+        if(left>right||top>bottom)return;
+        for(int ty=top/256;ty<=bottom/256;++ty)for(int tx=left/256;tx<=right/256;++tx){
+            const int x=std::clamp(cx,std::max(left,tx*256),std::min(right,tx*256+255)),y=std::clamp(cy,std::max(top,ty*256),std::min(bottom,ty*256+255)),dx=x-cx,dy=y-cy;
+            if(weight(std::sqrt(float(dx*dx+dy*dy))/float(radius))>0)sparseWorking->edit(x,y);
+        }
+        stats.workingBufferPixels=std::max(stats.workingBufferPixels,sparseWorking->retainedPixels());
+    }
     std::shared_ptr<const LayerRenderPreview> sparseWarpPreview()const{
         if(sparsePublishedPreview&&warpPreviewRevision==stats.warpDabs)return sparsePublishedPreview;
         auto snapshot=std::make_shared<const SparseWorking>(*sparseWorking);
@@ -344,10 +367,11 @@ struct RetouchSession::Impl {
             else{const auto c=workingPixel(x,y);carried[size_t(dy+r)*side+dx+r]={float(c.r),float(c.g),float(c.b),float(c.a)};}}}
     void smudge(Point p){const double radius=std::max(1.,settings.radius);const int r=int(std::ceil(radius)),side=2*r+1,cx=int(std::round(p.x)),cy=int(std::round(p.y));noteDirty(cx-r,cy-r,cx+r+1,cy+r+1);
         constexpr std::array<uint8_t Pixel::*,4> channels{&Pixel::r,&Pixel::g,&Pixel::b,&Pixel::a};
-        for(int dy=-r;dy<=r;++dy)for(int dx=-r;dx<=r;++dx){int x=cx+dx,y=cy+dy;if(x<0||y<0||x>=width||y>=height)continue;float w=weight(std::sqrt(float(dx*dx+dy*dy))/float(radius));if(w<=0)continue;
+        detachDisc(cx,cy,r,radius);
+        forRows(-r,r+1,uint64_t(side)*side,[&](int dy){for(int dx=-r;dx<=r;++dx){int x=cx+dx,y=cy+dy;if(x<0||y<0||x>=width||y>=height)continue;float w=weight(std::sqrt(float(dx*dx+dy*dy))/float(radius));if(w<=0)continue;
             auto& color=carried[size_t(dy+r)*side+dx+r];const float keep=float(std::clamp(settings.opacity,0.,1.));
             if(wide){auto& under=wideWorking[size_t(y)*width+x];for(size_t k=0;k<4;++k){float painted=under[k]*255.f+(color[k]-under[k]*255.f)*w*keep;under[k]=painted/255.f;color[k]=painted;}auto& preview=editWorking(x,y);for(size_t k=0;k<4;++k)preview.*channels[k]=byte(under[k]*255.f);}
-            else{auto& under=editWorking(x,y);for(size_t k=0;k<4;++k){float painted=float(under.*channels[k])+(color[k]-float(under.*channels[k]))*w*keep;under.*channels[k]=byte(painted);color[k]=painted;}}}
+            else{auto& under=editWorking(x,y);for(size_t k=0;k<4;++k){float painted=float(under.*channels[k])+(color[k]-float(under.*channels[k]))*w*keep;under.*channels[k]=byte(painted);color[k]=painted;}}}});
     }
     void push(Point a,Point b){const double radius=std::max(1.,settings.radius);const int r=int(std::ceil(radius)),cx=int(std::round(b.x)),cy=int(std::round(b.y));const float mx=float(b.x-a.x)*float(settings.opacity),my=float(b.y-a.y)*float(settings.opacity);
         const int margin=int(std::ceil(std::max(std::abs(mx),std::abs(my))))+2,x0=std::max(0,cx-r-margin),x1=std::min(width-1,cx+r+margin),y0=std::max(0,cy-r-margin),y1=std::min(height-1,cy+r+margin);
@@ -355,18 +379,20 @@ struct RetouchSession::Impl {
         constexpr std::array<uint8_t Pixel::*,4> channels{&Pixel::r,&Pixel::g,&Pixel::b,&Pixel::a};
         if(wide){
             wideLiquify.resize(size_t(cw)*ch);for(int y=0;y<ch;++y)for(int x=0;x<cw;++x)wideLiquify[size_t(y)*cw+x]=wideWorking[size_t(y+y0)*width+x+x0];
-            for(int dy=-r;dy<=r;++dy)for(int dx=-r;dx<=r;++dx){const int x=cx+dx,y=cy+dy;if(x<x0||y<y0||x>x1||y>y1)continue;const float w=weight(std::sqrt(float(dx*dx+dy*dy))/float(radius));if(w<=0)continue;
+            detachDisc(cx,cy,r,radius);
+            forRows(-r,r+1,uint64_t(2*r+1)*(2*r+1),[&](int dy){for(int dx=-r;dx<=r;++dx){const int x=cx+dx,y=cy+dy;if(x<x0||y<y0||x>x1||y>y1)continue;const float w=weight(std::sqrt(float(dx*dx+dy*dy))/float(radius));if(w<=0)continue;
                 const float sx=std::clamp(float(x-x0)-mx*w,0.f,float(cw-1)),sy=std::clamp(float(y-y0)-my*w,0.f,float(ch-1));const int ix=std::min(cw-2,int(sx)),iy=std::min(ch-2,int(sy));if(ix<0||iy<0)continue;const float fx=sx-float(ix),fy=sy-float(iy);
                 const auto p00=wideLiquify[size_t(iy)*cw+ix],p10=wideLiquify[size_t(iy)*cw+ix+1],p01=wideLiquify[size_t(iy+1)*cw+ix],p11=wideLiquify[size_t(iy+1)*cw+ix+1];auto& out=wideWorking[size_t(y)*width+x];
                 for(int c=0;c<4;++c){const float top=p00[c]+(p10[c]-p00[c])*fx,bottom=p01[c]+(p11[c]-p01[c])*fx;out[c]=top+(bottom-top)*fy;}
-                auto& preview=editWorking(x,y);for(size_t k=0;k<4;++k)preview.*channels[k]=byte(out[k]*255.f);}
+                auto& preview=editWorking(x,y);for(size_t k=0;k<4;++k)preview.*channels[k]=byte(out[k]*255.f);}});
             return;
         }
-        liquifyScratch.resize(size_t(cw)*ch);auto& scratch=liquifyScratch;for(int y=0;y<ch;++y)for(int x=0;x<cw;++x)scratch[size_t(y)*cw+x]=workingPixel(x+x0,y+y0);
-        for(int dy=-r;dy<=r;++dy)for(int dx=-r;dx<=r;++dx){const int x=cx+dx,y=cy+dy;if(x<x0||y<y0||x>x1||y>y1)continue;const float w=weight(std::sqrt(float(dx*dx+dy*dy))/float(radius));if(w<=0)continue;
+        liquifyScratch.resize(size_t(cw)*ch);auto& scratch=liquifyScratch;forRows(0,ch,uint64_t(cw)*ch,[&](int y){for(int x=0;x<cw;++x)scratch[size_t(y)*cw+x]=workingPixel(x+x0,y+y0);});
+        detachDisc(cx,cy,r,radius);
+        forRows(-r,r+1,uint64_t(2*r+1)*(2*r+1),[&](int dy){for(int dx=-r;dx<=r;++dx){const int x=cx+dx,y=cy+dy;if(x<x0||y<y0||x>x1||y>y1)continue;const float w=weight(std::sqrt(float(dx*dx+dy*dy))/float(radius));if(w<=0)continue;
             const float sx=std::clamp(float(x-x0)-mx*w,0.f,float(cw-1)),sy=std::clamp(float(y-y0)-my*w,0.f,float(ch-1));const int ix=std::min(cw-2,int(sx)),iy=std::min(ch-2,int(sy));if(ix<0||iy<0)continue;const float fx=sx-float(ix),fy=sy-float(iy);
             const auto p00=scratch[size_t(iy)*cw+ix],p10=scratch[size_t(iy)*cw+ix+1],p01=scratch[size_t(iy+1)*cw+ix],p11=scratch[size_t(iy+1)*cw+ix+1];auto& out=editWorking(x,y);
-            for(auto channel:channels){const float top=float(p00.*channel)+(float(p10.*channel)-float(p00.*channel))*fx,bottom=float(p01.*channel)+(float(p11.*channel)-float(p01.*channel))*fx;out.*channel=byte(top+(bottom-top)*fy);}}
+            for(auto channel:channels){const float top=float(p00.*channel)+(float(p10.*channel)-float(p00.*channel))*fx,bottom=float(p01.*channel)+(float(p11.*channel)-float(p01.*channel))*fx;out.*channel=byte(top+(bottom-top)*fy);}}});
     }
     Layer attachWide(Layer layer,const std::shared_ptr<const graphics::GrowingBrushSnapshot>& snapshot){
         if(!wide||!snapshot||!snapshot->changed()||!originalLayer.deep)return layer;
@@ -463,12 +489,12 @@ RetouchSession::~RetouchSession()=default;
 bool RetouchSession::begin(Point p){auto& s=*impl_;if(s.started||s.finished)throw std::logic_error("Retouch session already started or finished");if(!pointValid(p)||s.emptySelection)return false;s.prepare();s.started=true;
     if(warp(s.settings.mode))return s.appendWarp(p);if(s.growing)return s.coverageStarted=s.growing->begin(p);s.coverageStarted=s.coverage->begin(p);s.compose();return s.coverageStarted;}
 bool RetouchSession::append(Point p){auto& s=*impl_;if(!s.started||s.finished)throw std::logic_error("Retouch session is not active");if(!pointValid(p))return false;if(warp(s.settings.mode))return s.appendWarp(p);if(s.growing)return s.growing->append(p);if(!s.coverage->append(p))return false;s.compose();return true;}
-std::shared_ptr<const graphics::GrowingBrushSnapshot> RetouchSession::previewSnapshot()const{if(!impl_->growing)throw std::logic_error("Snapshot results require a Layer-based retouch session");return impl_->growing->preview();}
+std::shared_ptr<const graphics::GrowingBrushSnapshot> RetouchSession::previewSnapshot()const{if(!impl_->growing)throw std::logic_error("Snapshot results require a Layer-based retouch session");impl_->composeDeferred();return impl_->growing->preview();}
 std::shared_ptr<const graphics::GrowingBrushSnapshot> RetouchSession::commitSnapshot(){auto& s=*impl_;if(!s.growing)throw std::logic_error("Snapshot results require a Layer-based retouch session");if(s.finished)return s.growing->preview();if(s.started&&s.coverageStarted){s.growing->flushCoverage();if(healing(s.settings.mode))s.finishGrowingHeal();else if(warp(s.settings.mode)||s.wide)s.growing->recomposeTouched(s.tileCompositor(),s.wide);}auto result=s.growing->commit();if(result)s.committed=s.attachWide(result->materializeLayer(),result);s.finished=true;return result;}
 std::shared_ptr<const graphics::GrowingBrushSnapshot> RetouchSession::cancelSnapshot(){auto& s=*impl_;if(!s.growing)throw std::logic_error("Snapshot results require a Layer-based retouch session");s.finished=true;s.working.clear();s.wideWorking.clear();s.wideSample.clear();s.wideLiquify.clear();s.sparseWorking.reset();s.carried.clear();s.committed.reset();return s.growing->cancel();}
 Layer RetouchSession::committedLayer()const{if(impl_->committed)return *impl_->committed;if(!impl_->growing)throw std::logic_error("Snapshot results require a Layer-based retouch session");return impl_->growing->preview()->materializeLayer();}
 std::shared_ptr<const LayerRenderPreview> RetouchSession::livePreview()const{auto& s=*impl_;if(!s.growing)throw std::logic_error("Live layer preview requires a Layer-based retouch session");if(!s.started||s.finished)return {};if(!warp(s.settings.mode))return s.growing->preview()->renderPreview();if(s.sparseWorking)return s.sparseWarpPreview();if(!s.dirtyAny&&s.denseRaster){auto held=std::make_shared<LayerRenderPreview>();held->layer=s.originalLayer;held->layer.raster=s.denseRaster;held->layer.transform={0,0,double(s.width),double(s.height)};held->layer.transform.sampling=Transform::Sampling::Nearest;held->layer.shapeJson.clear();if(held->layer.mask&&!held->layer.mask->placement)held->layer.mask->placement=s.originalLayer.transform;held->identity=s.denseRaster;held->lineage=s.originalLayer.raster;held->imageSource=graphics::samplingSource(s.denseRaster);held->image=[raster=s.denseRaster](Point unit,Transform::Sampling sampling){return graphics::sampleRaster(*raster,unit,sampling);};return held;}const int pad=int(std::ceil(s.settings.radius))+2;const bool first=!s.warpPreviewShown;const LayerRenderPreview::Damage box{double(s.dirtyX0-pad),double(s.dirtyY0-pad),double(s.dirtyX1+pad),double(s.dirtyY1+pad)};if(!s.denseRaster)s.denseRaster=fromPixels(s.working,s.width,s.height);else{auto next=std::make_shared<Raster>(*s.denseRaster);const int columns=(s.width+255)/256,rows=(s.height+255)/256;const int tx0=std::clamp(s.dirtyX0/256,0,std::max(0,columns-1)),tx1=std::clamp(std::max(s.dirtyX1-1,s.dirtyX0)/256,0,std::max(0,columns-1)),ty0=std::clamp(s.dirtyY0/256,0,std::max(0,rows-1)),ty1=std::clamp(std::max(s.dirtyY1-1,s.dirtyY0)/256,0,std::max(0,rows-1));for(int ty=ty0;ty<=ty1;++ty)for(int tx=tx0;tx<=tx1;++tx){const int x0=tx*256,y0=ty*256,tw=std::min(256,s.width-x0),th=std::min(256,s.height-y0);auto tile=std::make_shared<Raster::Tile>();for(int y=0;y<th;++y)std::copy_n(s.working.data()+std::size_t(y0+y)*s.width+x0,tw,tile->pixels.data()+std::size_t(y)*256);next->tiles[std::size_t(ty)*columns+tx]=std::move(tile);}s.denseRaster=std::move(next);}s.dirtyAny=false;s.warpPreviewShown=true;auto raster=s.denseRaster;auto result=std::make_shared<LayerRenderPreview>();result->layer=s.originalLayer;result->layer.raster=raster;result->layer.transform={0,0,double(s.width),double(s.height)};result->layer.transform.sampling=Transform::Sampling::Nearest;result->layer.shapeJson.clear();if(result->layer.mask&&!result->layer.mask->placement)result->layer.mask->placement=s.originalLayer.transform;result->identity=raster;result->lineage=s.originalLayer.raster;result->imageSource=graphics::samplingSource(raster);result->image=[raster](Point unit,Transform::Sampling sampling){return graphics::sampleRaster(*raster,unit,sampling);};result->damageComparedWith=[box,first](const LayerRenderPreview*)->std::optional<std::vector<LayerRenderPreview::Damage>>{if(first)return std::nullopt;return std::vector<LayerRenderPreview::Damage>{box};};return result;}
-std::shared_ptr<const Raster> RetouchSession::preview()const{return impl_->growing?impl_->materialize().raster:impl_->published;}
+std::shared_ptr<const Raster> RetouchSession::preview()const{impl_->composeDeferred();return impl_->growing?impl_->materialize().raster:impl_->published;}
 std::shared_ptr<const Raster> RetouchSession::warpDocumentPreview()const{auto& s=*impl_;if(s.sparseWorking)throw std::length_error("Materializing a full warp canvas exceeds the raster budget; use livePreview");if(!s.started||!warp(s.settings.mode)||s.working.empty())throw std::logic_error("No active warp document preview");if(s.warpPreviewRevision!=s.stats.warpDabs){s.warpPreview=fromPixels(s.working,s.width,s.height);s.warpPreviewRevision=s.stats.warpDabs;}return s.warpPreview;}
 std::shared_ptr<const Raster> RetouchSession::commit(){auto& s=*impl_;if(s.growing){commitSnapshot();return preview();}if(s.finished)return s.published;if(!s.started||!s.coverageStarted){s.finished=true;return s.published;}s.coverage->commit();if(healing(s.settings.mode))s.finishHeal();else s.compose();s.finished=true;return s.published;}
 std::shared_ptr<const Raster> RetouchSession::cancel(){auto& s=*impl_;if(s.growing){cancelSnapshot();return preview();}s.published=s.original;s.finished=true;s.coverage.reset();s.working.clear();s.wideWorking.clear();s.wideSample.clear();s.wideLiquify.clear();s.sparseWorking.reset();s.carried.clear();s.committed.reset();return s.original;}
