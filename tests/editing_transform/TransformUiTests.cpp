@@ -245,6 +245,10 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
         action(window,"distortTransform");drag(project,{0,0},{8,3});action(window,"applyTransform");require(project.history.undoCount()==1&&originalLayer(project).raster!=before->layers.front().raster,"Distort Apply did not rasterize");require(originalLayer(project).raster->pixel(0,0).a==0,"Distort failed to cut away old corner");
         const auto count=project.document->layers.size();down(project,{32,24},Qt::AltModifier);up(project,{32,24},Qt::AltModifier);require(project.document->layers.size()==count,"Alt click duplicated without movement");drag(project,{32,24},{36,24},Qt::AltModifier);require(project.document->layers.size()==count+1,"Alt drag failed to duplicate layer");require(project.history.undoCount()==2,"Layer duplicate history was not one step");
     });
+    test("ui_alt_duplicate_of_clipping_base_keeps_stack",[]{
+        MainWindow window(true);auto document=example();const auto base=document.layers.front().id;Layer member;member.id=newId();member.name="Member";member.maskSourceId=base;member.transform={40,30,10,10};member.raster=Raster::filled(10,10,{0,255,0,255});document.layers.push_back(member);auto& project=window.addProject(document);setup(window,project);project.active=base;project.selected={base};
+        drag(project,{20,20},{24,20},Qt::AltModifier);const auto& layers=project.document->layers;require(layers.size()==3&&layers.back().id==project.active&&layers.back().maskSourceId.empty(),"Copy of a clipping base was not placed above its stack");require(layers[1].id==member.id&&layers[1].maskSourceId==base&&project.history.undoCount()==1,"Alt drag split the clipping stack");
+    });
     test("ui_linked_and_unlinked_mask_transform_scope",[]{
         MainWindow window(true);auto document=example();document.layers.front().mask=Mask{selection()};auto& project=window.addProject(document);setup(window,project);project.maskSelected=true;
         drag(project,{32,24},{37,24});require(originalLayer(project).transform.x==5&&originalLayer(project).mask->linked,"Linked selected mask did not move with image");

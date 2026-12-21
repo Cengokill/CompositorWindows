@@ -57,7 +57,7 @@ void MainWindow::newBlankLayer(){
         }
         if(!layer.parentId.empty())current()->collapsedGroups.erase(layer.parentId);
         current()->active=layer.id;current()->selected={layer.id};current()->maskSelected=false;
-        document.layers.insert(document.layers.begin()+insertion,std::move(layer));
+        const auto id=layer.id;document.layers.insert(document.layers.begin()+insertion,std::move(layer));layers::adoptClipping(document,id);
     });
 }
 void MainWindow::finishVisibilitySwipe(){

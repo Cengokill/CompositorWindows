@@ -299,7 +299,7 @@ bool MainWindow::updateDrawing(Point point,Qt::KeyboardModifiers modifiers,bool 
     if(at!=next.layers.end())layer->parentId=at->group?at->id:at->parentId;
     auto selected=std::vector<std::string>{layer->id};auto activeId=layer->id;
     const auto committedStyle=editing::decodeShapeStyle(layer->shapeJson);
-    next.layers.insert(next.layers.begin()+insertion,std::move(*layer));validateDocument(next);
+    next.layers.insert(next.layers.begin()+insertion,std::move(*layer));layers::adoptClipping(next,activeId);validateDocument(next);
     auto previousSelected=p->selected;const bool previousMask=p->maskSelected;finishOpacityEdit();finishShapeStyleEdit();
     // Keep the tool preferences and remember the actual committed style separately.
     shapeStyleLayer_=activeId;shapeStyleSynced_=committedStyle;
