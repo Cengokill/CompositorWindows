@@ -361,6 +361,19 @@ void installFolderMask(Layer& layer, std::vector<uint8_t> plane, int planeWidth,
     }
     layer.mask->raster = std::move(gray);
 }
+struct FolderMask { size_t layer{}; Mask mask; std::vector<uint8_t> plane; int planeWidth{}; Transform area; uint8_t outside{}; };
+void reportSkippedFolderMask(const Layer& layer, std::string& report, std::vector<std::string>& warnings) { warnings.push_back(layer.name + ": the folder mask exceeds the project pixel budget and was skipped."); report += warnings.back() + "\n"; }
+void installFolderMasks(Document& document, std::vector<FolderMask>& pending, std::string& report, std::vector<std::string>& warnings) {
+    uint64_t installed = 0; for (const auto& layer : document.layers) if (layer.mask) installed += uint64_t(layer.mask->raster->width) * layer.mask->raster->height;
+    for (auto& folder : pending) {
+        auto& layer = document.layers[folder.layer];
+        const uint64_t needed = folder.outside ? uint64_t(document.width) * document.height : std::max<uint64_t>(folder.plane.size(), 1);
+        if (installed + needed > maxRasterPixels) { reportSkippedFolderMask(layer, report, warnings); continue; }
+        layer.mask = std::move(folder.mask);
+        installFolderMask(layer, std::move(folder.plane), folder.planeWidth, folder.area, folder.outside, document.width, document.height);
+        installed += needed;
+    }
+}
 struct ShapePaint { std::shared_ptr<const Raster> raster; Transform transform; };
 std::optional<ShapePaint> rasterizeRoundedRect(const std::vector<uint8_t>& fill, const std::vector<uint8_t>& geometry, const std::vector<uint8_t>& stroke) {
     if (fill.size() < 4 || geometry.empty()) return {};
@@ -797,6 +810,7 @@ PsdImport readPsd(const uint8_t* bytes, size_t size,CmykProfilePtr fallback) {
             }
             struct ClipBase { std::string id; bool folder{}; };
             std::unordered_map<std::string,ClipBase> clipBases;
+            std::vector<FolderMask> folderMasks; uint64_t folderMaskPixels=0;
             uint64_t retainedPixels=0,retainedMaskPixels=0,retainedBytes=0;
             for (auto& record : records) {
                 const auto* activeBoard=record.owner;
@@ -930,11 +944,10 @@ PsdImport readPsd(const uint8_t* bytes, size_t size,CmykProfilePtr fallback) {
                     : Transform{double(record.maskLeft), double(record.maskTop), double(maskSourceWidth), double(maskSourceHeight)};
                 Mask mask; mask.enabled = (record.maskFlags & 0x02) == 0; mask.linked = (record.maskFlags & 0x01) == 0;
                 if (record.group && !hasArtboard && record.hasMask) {
-                    uint64_t installed = 0; for (const auto& other : result.document.layers) if (other.mask) installed += uint64_t(other.mask->raster->width) * other.mask->raster->height;
                     const uint8_t outside = (record.maskFlags & 0x04) ? uint8_t(255 - record.maskDefault) : record.maskDefault;
-                    const uint64_t needed = outside ? uint64_t(result.document.width) * result.document.height : decodedMask ? decodedMaskPixels : 1;
-                    if (installed + needed > maxRasterPixels) report += layer.name + ": the folder mask exceeds the project pixel budget and was skipped.\n";
-                    else { layer.mask = mask; installFolderMask(layer, decodedMask ? std::move(maskPlane) : std::vector<uint8_t>{}, decodeMaskWidth, maskArea, outside, result.document.width, result.document.height); }
+                    if (!decodedMask) maskPlane.clear();
+                    if (maskPlane.size() > maxRasterPixels - folderMaskPixels) reportSkippedFolderMask(layer, report, warnings);
+                    else { folderMaskPixels += maskPlane.size(); folderMasks.push_back({result.document.layers.size(), mask, std::move(maskPlane), decodeMaskWidth, maskArea, outside}); }
                 } else if (decodedMask) {
                     auto gray = std::make_shared<GrayRaster>(); gray->width = decodeMaskWidth; gray->height = decodeMaskHeight; gray->pixels = std::move(maskPlane);
                     mask.raster = std::move(gray);
@@ -955,6 +968,7 @@ PsdImport readPsd(const uint8_t* bytes, size_t size,CmykProfilePtr fallback) {
                 }
                 } catch (const std::exception& error) { if(cmyk||hasArtboard)throw; report += (record.name.empty() ? "Layer" : record.name) + " (" + std::to_string(sourceWidth) + "x" + std::to_string(sourceHeight) + "): " + error.what() + "\n"; }
             }
+            installFolderMasks(result.document, folderMasks, report, warnings);
             in.at = std::max(in.at, infoEnd);
             }
         } catch (const std::exception& error) {

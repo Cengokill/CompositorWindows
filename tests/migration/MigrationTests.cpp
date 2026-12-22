@@ -282,7 +282,45 @@ static void behavior_contract() {
     QTemporaryDir rawDir; auto rawPath = std::filesystem::path(rawDir.filePath("missing.cr2").toStdWString()); QFile raw(rawDir.filePath("missing.cr2")); check(raw.open(QIODevice::WriteOnly), "raw fixture"); raw.write("not raw"); raw.close();
     bool rawRejected = false; try { imaging::decodeRaw(rawPath, {}); } catch (const std::exception& error) { rawRejected = isRawRejection(error.what()); } check(rawRejected, "malformed RAW was not reported");
 }
+static void psd_folder_mask_budget() {
+    struct Channel { int id; std::vector<uint8_t> data; };
+    std::vector<uint8_t> info, planes, file;
+    const auto u16 = [](std::vector<uint8_t>& out, int v) { out.push_back(uint8_t(v >> 8)); out.push_back(uint8_t(v)); };
+    const auto u32 = [&](std::vector<uint8_t>& out, uint32_t v) { u16(out, int(v >> 16)); u16(out, int(v & 0xFFFF)); };
+    const auto ascii = [](std::vector<uint8_t>& out, const char* s) { while (*s) out.push_back(uint8_t(*s++)); };
+    const auto record = [&](const std::vector<Channel>& channels, int section, int maskWidth, int maskHeight) {
+        for (const int edge : {0, 0, 1, 1}) u32(info, uint32_t(edge));
+        u16(info, int(channels.size()));
+        for (const auto& channel : channels) { u16(info, channel.id); u32(info, uint32_t(channel.data.size())); planes.insert(planes.end(), channel.data.begin(), channel.data.end()); }
+        ascii(info, "8BIMnorm"); info.insert(info.end(), {255, 0, 0, 0});
+        std::vector<uint8_t> extra;
+        u32(extra, maskWidth ? 20u : 0u);
+        if (maskWidth) { for (const int edge : {0, 0, maskHeight, maskWidth}) u32(extra, uint32_t(edge)); extra.insert(extra.end(), {255, 0, 0, 0}); }
+        u32(extra, 0); extra.insert(extra.end(), {1, 'L', 0, 0});
+        if (section) { ascii(extra, "8BIMlsct"); u32(extra, 4); u32(extra, uint32_t(section)); }
+        u32(info, uint32_t(extra.size())); info.insert(info.end(), extra.begin(), extra.end());
+    };
+    const Channel red{0, {0, 0, 255}}, green{1, {0, 0, 0}}, blue{2, {0, 0, 0}};
+    constexpr int maskWidth = 5120, maskHeight = 5000;
+    Channel large{-2, {0, 1}};
+    for (int y = 0; y < maskHeight; ++y) u16(large.data, maskWidth / 128 * 2);
+    for (int i = 0; i < maskHeight * (maskWidth / 128); ++i) { large.data.push_back(129); large.data.push_back(255); }
+    record({}, 3, 0, 0);
+    record({red, green, blue}, 0, 0, 0);
+    record({{-2, {0, 0, 255}}}, 1, 1, 1);
+    record({red, green, blue, large}, 0, maskWidth, maskHeight);
+    std::vector<uint8_t> layers; u16(layers, 4); layers.insert(layers.end(), info.begin(), info.end()); layers.insert(layers.end(), planes.begin(), planes.end());
+    ascii(file, "8BPS"); u16(file, 1); file.insert(file.end(), 6, 0); u16(file, 3); u32(file, 8000); u32(file, 10000); u16(file, 8); u16(file, 3); u32(file, 0); u32(file, 0);
+    u32(file, uint32_t(layers.size() + 4)); u32(file, uint32_t(layers.size())); file.insert(file.end(), layers.begin(), layers.end());
+    const auto imported = imaging::readPsd(file.data(), file.size());
+    const auto& read = imported.document.layers;
+    check(read.size() == 3 && std::none_of(read.begin(), read.end(), [](const Layer& layer) { return layer.group && layer.mask; }), "a folder mask over the budget was kept");
+    check(std::any_of(read.begin(), read.end(), [](const Layer& layer) { return !layer.group && layer.mask && layer.mask->raster->width == maskWidth; }), "the layer mask above the folder was lost");
+    check(imported.report.find("folder mask exceeds") != std::string::npos && imported.warnings.size() == 1 && imported.warnings[0].find("folder mask exceeds") != std::string::npos, "the skipped folder mask was not reported");
+}
+
 static void psd_contract() {
+    psd_folder_mask_budget();
     const HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     struct ReleaseCom { HRESULT hr; ~ReleaseCom() { if (SUCCEEDED(hr)) CoUninitialize(); } } release{apartment};
     std::vector<uint8_t> bytes; auto u16 = [&](int v) { bytes.push_back(uint8_t(v >> 8)); bytes.push_back(uint8_t(v)); }; auto u32 = [&](uint32_t v) { for (int i = 24; i >= 0; i -= 8) bytes.push_back(uint8_t(v >> i)); };
