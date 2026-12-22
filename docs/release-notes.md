@@ -1,3 +1,31 @@
+# Compositor Windows 1.6.13
+
+## New features
+
+- **File → Export Image** can now write a layered **PSD** with a flattened copy inside, keeping layers, folders, opacity, visibility, blend modes and, where a PSD can hold them, masks and clipping. Each layer is saved as the pixels it shows inside the canvas, so text, shapes, effects and transforms stop being editable there, and adjustment layers are only part of the flattened copy. Projects with 16-bit or HDR layers give a 16-bit file, with values above white clipped. The **Changes** row lists the text, shape, effect, adjustment and clipped layers affected.
+- **Copy** and **Paste** now work on whole layers and folders, with their masks, effects and editable text and shapes, when there is no pixel selection and no mask is being edited, within a project or between tabs. **Paste** centres the copies on a canvas that already holds pixels; **Edit → Clipboard → Paste in Place** (**Ctrl+Shift+V**) keeps their positions. Other applications, or another Compositor window, get one merged image limited to the canvas. A clipped layer copied without its base has the clipping drawn into its pixels. The **New canvas** card of a new tab starts at the size of the copied layers, as it does for a copied image.
+- With the **Move** tool, **Alt+Arrow** duplicates the selected layers and folders and moves the copies by 1 px (**Alt+Shift+Arrow**: 10 px), from the canvas or the Layers panel. Holding the key makes a copy at each repeat. Nothing happens if the selection has no visible image layer.
+
+## Improvements
+
+- **Smear** tool strokes (**Liquify**, **Blur** and **Smudge**) are much smoother.
+- New shapes and text, and **Layer via Copy** of a selection, now go to the top of a selected folder, like a new blank layer. With a layer selected, new text goes just above it instead of at the top of the document, joining its clipping stack when added inside one.
+- Without a pixel selection, **Layer via Copy** (**Ctrl+J**) now duplicates all selected layers and folders in place, without touching the clipboard.
+- For a project opened from a `.psd` file without artboards and not yet saved, **Export Image** now starts on **PSD** under that file's name, until you export it in another format. Saving under that name replaces your original, after Windows asks you to confirm: editable text and shapes, pixels outside the canvas and anything Compositor could not import are lost, and a CMYK file becomes RGB.
+
+## Fixes
+
+- The **Fill** well of the Shape bar now shows the color of your next shape, not that of the selected one: the foreground color, or the last color confirmed in **Fill** until the foreground color changes. **Update Shape Style** applies that color, and recoloring a selected shape no longer changes the background color.
+- **Done** and **Cancel** in the Type bar, **Apply** and **Cancel** in the Gradient bar, and **Update Shape Style** are no longer greyed out.
+- A shape you are drawing now shows, with its stroke, at its place in the layer stack instead of on top of everything.
+- A single shape dragged with the **Move** tool now keeps up with the pointer, and so does a single layer under a shape. Folders, adjustment layers, effects, blend modes or clipping, on the dragged layer or above it, can still cause a lag.
+- Layers hidden by their clipping base are now ignored like other hidden layers by **Auto Select**, snapping, **Distances**, **Align**, **Distribute** and when moving a folder or several layers.
+- **Clone Stamp**, **Spot Healing** and **Smear** now prepare the graphics processor as soon as you pick them, so a first stroke no longer runs on the processor just because Brush and Eraser were never used.
+- Importing a Photoshop file without artboards now puts layers in the right folders and keeps folder masks and clipping masks between layers. A layer clipped to a layer without pixels comes in hidden, without a message, and clipping that involves a folder comes in unclipped. Pass-through folders no longer raise a blend mode warning.
+- Unlinked layer masks in Photoshop files now stay unlinked.
+- 16-bit PSD and PSB files no longer import too bright.
+
+
 # Compositor Windows 1.6.7
 
 ## New features
