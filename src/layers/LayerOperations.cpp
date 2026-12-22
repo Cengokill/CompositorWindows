@@ -50,7 +50,25 @@ struct Dependency {
     }
 };
 void detachClipping(const Document& source,std::vector<Layer>& copied,const IDs& included,const Limits& limits){
-    std::uint64_t retained=0;for(auto& l:copied){cancel(limits);if(!l.maskSourceId.empty()&&!included.contains(l.maskSourceId)){if(l.adjustmentJson.empty()){auto remaining=limits;remaining.maxWorkingBytes-=retained;std::shared_ptr<const DeepImage> deep;l.raster=bakeLiveMask(source,l.id,remaining,&deep);l.deep=std::move(deep);if(l.raster){retained+=l.raster->retainedBytes()+(l.deep?l.deep->samples.size()*2:0);if(retained>limits.maxWorkingBytes)throw std::runtime_error("Copied layers exceed the working memory budget");}}l.maskSourceId.clear();}}
+    std::uint64_t retained=0;
+    const auto retain=[&](std::uint64_t bytes){retained+=bytes;if(retained>limits.maxWorkingBytes)throw std::runtime_error("Copied layers exceed the working memory budget");};
+    const auto remaining=[&]{auto left=limits;left.maxWorkingBytes-=retained;return left;};
+    for(auto& l:copied){
+        cancel(limits);if(l.maskSourceId.empty()||included.contains(l.maskSourceId))continue;
+        if(l.adjustmentJson.empty()){
+            std::shared_ptr<const DeepImage> deep;l.raster=bakeLiveMask(source,l.id,remaining(),&deep);l.deep=std::move(deep);
+            if(l.raster)retain(l.raster->retainedBytes()+(l.deep?l.deep->samples.size()*2:0));
+            if(l.animation){
+                auto frameSource=source;auto& target=frameSource.layers[indexOf(frameSource,l.id)];target.animation.reset();
+                for(std::size_t i=0;i<l.animation->frames.size();++i){
+                    auto& frame=l.animation->frames[i];
+                    if(i==l.animation->selectedFrame){frame.raster=l.raster;continue;}
+                    target.raster=frame.raster;frame.raster=bakeLiveMask(frameSource,l.id,remaining());retain(frame.raster->retainedBytes());
+                }
+            }
+        }
+        l.maskSourceId.clear();
+    }
 }
 }
 void adoptClipping(Document& d,const std::string& id){auto at=indexOf(d,id);if(at==d.layers.size()||d.layers[at].group)return;auto stack=siblings(d,d.layers[at].parentId);auto it=std::find(stack.begin(),stack.end(),id);auto i=std::size_t(it-stack.begin());if(i==0||i+1>=stack.size())return;const auto& above=*find(d,stack[i+1]);const auto& below=*find(d,stack[i-1]);if(!above.maskSourceId.empty()&&above.maskSourceId!=id&&(below.id==above.maskSourceId||below.maskSourceId==above.maskSourceId))d.layers[at].maskSourceId=above.maskSourceId;}
@@ -92,28 +110,35 @@ EditResult duplicateAndOffset(const Document& d,SelectionState selected,Point of
     const bool shifted=offset.x!=0||offset.y!=0;
     if(subtrees.empty()||(shifted&&std::none_of(d.layers.begin(),d.layers.end(),[&](const Layer& l){return copies.contains(l.id)&&movable(l);})))return result(d,d,std::move(selected),"Duplicate Layer");
     std::vector<std::string> ordered;for(const auto& entry:entries(d))if(subtrees.contains(entry.id))ordered.push_back(entry.id);
-    const auto* top=byId.at(ordered.back());
-    std::vector<Layer> added;
-    const auto append=[&](const Layer& original){
-        auto copy=original;const bool moves=shifted&&!copy.group&&copy.raster;copy.id=copies.at(original.id);
-        if(subtrees.contains(original.id)){copy.name+=" copy";copy.parentId=top->parentId;}else copy.parentId=copies.at(copy.parentId);
-        if(copies.contains(copy.maskSourceId))copy.maskSourceId=copies.at(copy.maskSourceId);
-        if(moves){
-            const auto placed=copy.transform;copy.transform.x+=offset.x;copy.transform.y+=offset.y;
-            if(copy.mask){auto& mask=*copy.mask;
-                if(mask.raster->width==1&&mask.raster->height==1)mask.placement.reset();
-                else if(!mask.linked)mask.placement=mask.placement.value_or(placed);
-                else if(mask.placement){mask.placement->x+=offset.x;mask.placement->y+=offset.y;}
+    std::vector<std::vector<std::string>> groups;
+    for(const auto& root:ordered){auto group=std::find_if(groups.begin(),groups.end(),[&](const auto& roots){return shifted||byId.at(roots.front())->parentId==byId.at(root)->parentId;});if(group==groups.end())groups.push_back({root});else group->push_back(root);}
+    std::vector<std::pair<std::size_t,std::vector<Layer>>> blocks;
+    for(const auto& group:groups){
+        const auto* top=byId.at(group.back());
+        std::vector<Layer> added;
+        const auto append=[&](const Layer& original){
+            auto copy=original;const bool moves=shifted&&!copy.group&&copy.raster;copy.id=copies.at(original.id);
+            if(subtrees.contains(original.id)){copy.name+=" copy";copy.parentId=top->parentId;}else copy.parentId=copies.at(copy.parentId);
+            if(copies.contains(copy.maskSourceId))copy.maskSourceId=copies.at(copy.maskSourceId);
+            if(moves){
+                const auto placed=copy.transform;copy.transform.x+=offset.x;copy.transform.y+=offset.y;
+                if(copy.mask){auto& mask=*copy.mask;
+                    if(mask.raster->width==1&&mask.raster->height==1)mask.placement.reset();
+                    else if(!mask.linked)mask.placement=mask.placement.value_or(placed);
+                    else if(mask.placement){mask.placement->x+=offset.x;mask.placement->y+=offset.y;}
+                }
             }
-        }
-        added.push_back(std::move(copy));
-    };
-    for(const auto& root:ordered)for(const auto* layer:subtrees.at(root))append(*layer);
-    auto slot=duplicateSlot(d,top->id);
-    const auto keepsStack=[&](const Layer& copy){return copy.parentId!=top->parentId||copy.maskSourceId==top->maskSourceId;};
-    if(!top->maskSourceId.empty()&&!std::all_of(added.begin(),added.end(),keepsStack))
-        for(auto i=slot;i<d.layers.size();++i){if(d.layers[i].parentId!=top->parentId)continue;if(d.layers[i].maskSourceId!=top->maskSourceId)break;slot=i+1;}
-    Document next=d;next.layers.insert(next.layers.begin()+slot,added.begin(),added.end());
+            added.push_back(std::move(copy));
+        };
+        for(const auto& root:group)for(const auto* layer:subtrees.at(root))append(*layer);
+        auto slot=duplicateSlot(d,top->id);
+        const auto keepsStack=[&](const Layer& copy){return copy.parentId!=top->parentId||copy.maskSourceId==top->maskSourceId;};
+        if(!top->maskSourceId.empty()&&!std::all_of(added.begin(),added.end(),keepsStack))
+            for(auto i=slot;i<d.layers.size();++i){if(d.layers[i].parentId!=top->parentId)continue;if(d.layers[i].maskSourceId!=top->maskSourceId)break;slot=i+1;}
+        blocks.emplace_back(slot,std::move(added));
+    }
+    std::stable_sort(blocks.begin(),blocks.end(),[](const auto& a,const auto& b){return a.first>b.first;});
+    Document next=d;for(const auto& [slot,added]:blocks)next.layers.insert(next.layers.begin()+slot,added.begin(),added.end());
     SelectionState after;for(const auto& root:ordered)after.ids.push_back(copies.at(root));
     after.primary=subtrees.contains(selected.primary)?copies.at(selected.primary):after.ids.back();
     return result(d,std::move(next),std::move(after),ordered.size()>1?"Duplicate Layers":"Duplicate Layer");
@@ -240,6 +265,12 @@ CopyResult copySubtree(const Document& source,const std::string& id,const Docume
     auto next=destination;next.layers.insert(next.layers.end(),copied.begin(),copied.end());cancel(limits);output.edit=result(destination,std::move(next),single(output.ids.at(id)),"Copy Layers from Project");return output;
 }
 
+std::optional<Bounds> pixelBounds(const Document& d,bool shownOnly){
+    const auto shown=shownLayerIds(d);double left=HUGE_VAL,top=HUGE_VAL,right=-HUGE_VAL,bottom=-HUGE_VAL;
+    for(const auto& l:d.layers)if(l.raster&&(!shownOnly||shown.contains(l.id)))for(const Point unit:{Point{0,0},Point{1,0},Point{0,1},Point{1,1}}){const auto p=l.transform.fromUnit(unit);left=std::min(left,p.x);top=std::min(top,p.y);right=std::max(right,p.x);bottom=std::max(bottom,p.y);}
+    if(left>right)return {};
+    return Bounds{left,top,right,bottom};
+}
 LayerClip extractLayers(const Document& d,SelectionState selected,const Limits& limits){
     validateDocument(d);cancel(limits);selected=normalizeSelection(d,std::move(selected));
     const IDs picked(selected.ids.begin(),selected.ids.end());
@@ -254,31 +285,34 @@ LayerClip extractLayers(const Document& d,SelectionState selected,const Limits& 
     }
     if(clip.roots.empty())return clip;
     clip.primary=clip.roots.back();if(const auto active=byId.find(selected.primary);active!=byId.end())if(const auto* root=rootOf(*active->second))clip.primary=root->id;
+    for(const auto& l:copied)if(!l.adjustmentJson.empty()&&!l.maskSourceId.empty()&&!included.contains(l.maskSourceId))clip.externalClips.emplace(l.id,l.maskSourceId);
     detachClipping(d,copied,included,limits);
     clip.document=d;clip.document.layers=std::move(copied);clip.document.selection.reset();clip.document.guides.clear();
     validateDocument(clip.document);return clip;
 }
-EditResult pasteLayers(const LayerClip& clip,const Document& destination,const std::string& activeId,bool inPlace,const Limits& limits){
+EditResult pasteLayers(const LayerClip& clip,const Document& destination,const std::string& activeId,bool inPlace,const Limits& limits,std::size_t* releasedClips){
     validateDocument(destination);cancel(limits);
     if(clip.roots.empty())return result(destination,destination,single(activeId),"Paste");
     auto copied=clip.document.layers;checkCopyBudget(destination,copied);
     std::unordered_map<std::string,std::string> ids;for(const auto& l:copied)ids.emplace(l.id,newId());
     Point offset{};
     if(!inPlace&&std::any_of(destination.layers.begin(),destination.layers.end(),[](const Layer& l){return bool(l.raster);})){
-        double left=HUGE_VAL,top=HUGE_VAL,right=-HUGE_VAL,bottom=-HUGE_VAL;
-        for(const auto& l:copied)if(l.raster)for(const Point unit:{Point{0,0},Point{1,0},Point{0,1},Point{1,1}}){const auto p=l.transform.fromUnit(unit);left=std::min(left,p.x);top=std::min(top,p.y);right=std::max(right,p.x);bottom=std::max(bottom,p.y);}
-        if(left<=right)offset={std::floor(destination.width/2.-(left+right)/2+1e-6),std::floor(destination.height/2.-(top+bottom)/2+1e-6)};
+        auto bounds=pixelBounds(clip.document,true);if(!bounds)bounds=pixelBounds(clip.document,false);
+        if(bounds)offset={std::floor(destination.width/2.-(bounds->left+bounds->right)/2+1e-6),std::floor(destination.height/2.-(bounds->top+bounds->bottom)/2+1e-6)};
     }
     const auto at=insertionBeside(destination,activeId);
-    const bool plain=std::none_of(copied.begin(),copied.end(),[](const Layer& l){return l.group||!l.maskSourceId.empty();});
     const IDs roots(clip.roots.begin(),clip.roots.end());
+    const auto keepsClip=[&](const std::string& source){return destination.id==clip.document.id&&std::any_of(destination.layers.begin(),destination.layers.end(),[&](const Layer& l){return l.id==source&&l.parentId==at.parent&&!l.group&&l.adjustmentJson.empty();});};
+    std::vector<std::string> unclipped;
     for(auto& l:copied){
         cancel(limits);
         if(roots.contains(l.id)){l.name+=" copy";l.parentId=at.parent;}else l.parentId=ids.at(l.parentId);
         if(!l.maskSourceId.empty())l.maskSourceId=ids.at(l.maskSourceId);
+        if(const auto external=clip.externalClips.find(l.id);external!=clip.externalClips.end()){if(keepsClip(external->second))l.maskSourceId=external->second;else unclipped.push_back(ids.at(external->first));}
         l.id=ids.at(l.id);l.transform.x+=offset.x;l.transform.y+=offset.y;
         if(l.mask&&l.mask->placement){l.mask->placement->x+=offset.x;l.mask->placement->y+=offset.y;}
     }
+    const bool plain=clip.roots.size()==1&&std::none_of(copied.begin(),copied.end(),[](const Layer& l){return l.group||!l.maskSourceId.empty();});
     auto slot=at.index;
     if(!plain){
         const Layer* below=nullptr;const Layer* above=nullptr;
@@ -287,7 +321,8 @@ EditResult pasteLayers(const LayerClip& clip,const Document& destination,const s
             for(auto i=at.index;i<destination.layers.size();++i){const auto& l=destination.layers[i];if(l.parentId!=at.parent)continue;if(l.maskSourceId!=above->maskSourceId)break;slot=i+1;}
     }
     Document next=destination;next.layers.insert(next.layers.begin()+slot,copied.begin(),copied.end());
-    if(plain)for(auto root=clip.roots.rbegin();root!=clip.roots.rend();++root)adoptClipping(next,ids.at(*root));
+    if(plain)adoptClipping(next,ids.at(clip.roots.front()));
+    if(releasedClips)*releasedClips=std::count_if(unclipped.begin(),unclipped.end(),[&](const std::string& id){return find(next,id)->maskSourceId.empty();});
     SelectionState selected;for(const auto& root:clip.roots)selected.ids.push_back(ids.at(root));selected.primary=ids.at(clip.primary);
     cancel(limits);return result(destination,std::move(next),std::move(selected),"Paste");
 }

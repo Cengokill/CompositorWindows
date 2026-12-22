@@ -496,6 +496,8 @@ private:
     void copyLayers();
     void pasteCopiedLayers(bool inPlace);
     bool holdsCopiedLayers() const;
+    std::optional<QSize> copiedLayersSize() const;
+    void releaseReplacedLayers();
     static QMimeData* imageClipboardData(const Raster&);
     std::optional<layers::LayerClip> layerClip_;
     QByteArray layerClipToken_;

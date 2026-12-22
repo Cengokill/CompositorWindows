@@ -193,6 +193,15 @@ test("layer_shortcuts_work_from_the_focused_layers_panel",[]{
  QTest::keyClick(tree,Qt::Key_V,Qt::ControlModifier|Qt::ShiftModifier);check(p.document->layers.size()==3,"Ctrl+Shift+V in the Layers panel did not paste");
  QTest::keyClick(tree,Qt::Key_J,Qt::ControlModifier);check(p.document->layers.size()==4,"Ctrl+J in the Layers panel did not duplicate");
 });
+test("new_tab_takes_copied_layer_bounds_and_a_replaced_clipboard_releases_the_layers",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;std::vector<uint8_t>half(8*8*4,0);for(int y=0;y<8;++y)for(int x=0;x<4;++x)half[(y*8+x)*4+3]=255;
+ Layer l;l.id=newId();l.transform={2,4,8,8};l.raster=Raster::fromRgba(8,8,half.data(),32);d.layers={l};auto&p=w.addProject(d);action(w,"Copy");
+ action(w,"&New Canvas…");auto*page=w.findChild<QTabWidget*>()->currentWidget();
+ check(control<QDoubleSpinBox>(page,"newCanvasWidth")->value()==8&&control<QDoubleSpinBox>(page,"newCanvasHeight")->value()==8,"New tab did not take the size of the copied layers");
+ action(w,"Close Project");const auto token=QApplication::clipboard()->mimeData()->data(ui::layerClipboardMime);QApplication::clipboard()->setText("elsewhere");QApplication::processEvents();
+ auto*stale=new QMimeData;stale->setData(ui::layerClipboardMime,token);QApplication::clipboard()->setMimeData(stale);QApplication::processEvents();
+ action(w,"Paste");check(p.document->layers.size()==1,"Replaced layers were kept in memory");
+});
 test("copy_with_a_pixel_selection_still_copies_pixels",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;Layer l;l.id=newId();l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});d.layers={l};w.addProject(d);
  action(w,"All");action(w,"Copy");const auto*mime=QApplication::clipboard()->mimeData();check(!mime->hasFormat(ui::layerClipboardMime)&&mime->hasImage(),"Pixel copy was replaced by a layer copy");

@@ -100,6 +100,7 @@ void MainWindow::setupSelectionActions(){
     action(clipboard,"Copy Merged",QKeySequence("Ctrl+Shift+C"),[this]{copySelection(true);});
     action(clipboard,"Paste",QKeySequence::Paste,[this]{pasteSelection();});
     action(clipboard,"Paste in Place",QKeySequence("Ctrl+Shift+V"),[this]{pasteSelection(true);});
+    connect(QApplication::clipboard(),&QClipboard::dataChanged,this,[this]{releaseReplacedLayers();});
     action(clipboard,"Layer via Copy",QKeySequence("Ctrl+J"),[this]{copySelection(false,false,true);});
     action(clipboard,"Clear",{},[this]{pixelEdit(int(editing::PixelEdit::Clear));});
     auto*bar=addToolBar("Selection Options");bar->setObjectName("selectionOptions");

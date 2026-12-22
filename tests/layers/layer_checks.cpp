@@ -215,8 +215,26 @@ void layerClipboard(){
     auto both=extractLayers(stack,selected({"base","member"}));
     auto apart=pasteLayers(both,stack,"base",true);const auto& out=apart.document.layers;
     check(out[1].id=="member"&&out[2].id=="above"&&out[4].maskSourceId==out[3].id&&out[1].maskSourceId=="base"&&out[2].maskSourceId=="base","a pasted stack goes above the stack it was pasted into");
+    auto pair=document({picture("x","",0,0),picture("y","",0,0),base,member},20,20);
+    auto whole=pasteLayers(extractLayers(pair,selected({"x","y"})),pair,"base",true);
+    check(whole.document.layers[2].id=="base"&&whole.document.layers[3].id=="member"&&whole.document.layers[4].name=="x copy"&&whole.document.layers[5].name=="y copy","several layers pasted inside a stack do not split it");
     auto inFolder=pasteLayers(extractLayers(source,selected({"b"})),source,"folder",true);check(inFolder.document.layers[4].id==inFolder.selection.primary&&inFolder.document.layers[4].parentId.empty(),"paste with a folder selected goes beside it");
+    auto tone=layer("tone");tone.adjustmentJson="{}";tone.maskSourceId="base";auto toned=document({base,tone},20,20);
+    auto toneClip=extractLayers(toned,selected({"tone"}));std::size_t released=9;
+    auto kept=pasteLayers(toneClip,toned,"tone",true,{},&released);check(released==0&&kept.document.layers[2].maskSourceId=="base","an adjustment pasted beside its base stays clipped");
+    auto elsewhere=toned;elsewhere.id="elsewhere";auto freed=pasteLayers(toneClip,elsewhere,"tone",true,{},&released);check(released==1&&freed.document.layers[2].maskSourceId.empty(),"an adjustment pasted into another project reports the released clipping");
+    auto stacked=document({base,above},20,20);stacked.id="elsewhere";auto adopted=pasteLayers(toneClip,stacked,"base",true,{},&released);check(released==0&&adopted.document.layers[1].maskSourceId=="base","an adjustment that joins another stack is not reported as released");
 
+    auto first=layer("first",{},true),second=layer("second",{},true);auto foldered=document({first,picture("a","first",0,0),second,picture("b","second",0,0)},20,20);
+    auto apartCopies=duplicateAndOffset(foldered,selected({"a","b"}),{});const auto& copiesOut=apartCopies.document.layers;
+    check(copiesOut.size()==6&&copiesOut[2].name=="a copy"&&copiesOut[2].parentId=="first"&&copiesOut[5].name=="b copy"&&copiesOut[5].parentId=="second","duplicates in place stay in their own folders");
+    auto film=picture("film","",0,0);film.maskSourceId="base";GifAnimation frames;frames.frames={{film.raster,100},{alpha({255,255,255,255}),100}};film.animation=frames;
+    auto veil=picture("base","",0,0);veil.opacity=.5;
+    auto baked=extractLayers(document({veil,film},20,20),selected({"film"}));const auto& reel=baked.document.layers[0];
+    check(reel.raster->pixel(0,0).a==128&&reel.animation->frames[0].raster==reel.raster&&reel.animation->frames[1].raster->pixel(0,0).a==128,"every frame of a clipped animation is baked");
+    auto seen=picture("seen","",0,0),unseen=picture("unseen","",60,0);unseen.visible=false;auto partly=document({seen,unseen},100,100);
+    auto middle=pasteLayers(extractLayers(partly,selected({"seen","unseen"})),partly,"unseen",false);
+    check(middle.document.layers[2].transform.x==49&&middle.document.layers[3].transform.x==109,"hidden layers do not shift a centred paste");
     auto duplicated=duplicateAndOffset(source,selected({"folder","b"}),{});
     check(duplicated.changed&&duplicated.selection.ids.size()==2&&duplicated.document.layers.size()==8&&duplicated.document.layers[5].transform==folder.transform,"duplicate in place copies folders and keeps positions");
     check(duplicateAndOffset(document({layer("blank")}),selected({"blank"}),{}).changed,"a blank layer is duplicated in place");

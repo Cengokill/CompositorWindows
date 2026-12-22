@@ -4,8 +4,10 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QMimeData>
+#include <QStatusBar>
 #include <QVariant>
 #include <algorithm>
+#include <cmath>
 
 namespace compositor {
 namespace {
@@ -68,6 +70,20 @@ bool MainWindow::holdsCopiedLayers() const{
     return mime&&mime->data(ui::layerClipboardMime)==layerClipToken_;
 }
 
+std::optional<QSize> MainWindow::copiedLayersSize() const{
+    const auto& document=layerClip_->document;const auto bounds=layers::pixelBounds(document,true);if(!bounds)return {};
+    const int left=std::max(0,int(std::floor(bounds->left+.001))),top=std::max(0,int(std::floor(bounds->top+.001)));
+    const int right=std::min(document.width,int(std::ceil(bounds->right-.001))),bottom=std::min(document.height,int(std::ceil(bounds->bottom-.001)));
+    if(right<=left||bottom<=top)return {};
+    return QSize(right-left,bottom-top);
+}
+
+void MainWindow::releaseReplacedLayers(){
+    const auto* mime=QApplication::clipboard()->mimeData();
+    if(!layerClip_||!mime||mime->formats().isEmpty()||holdsCopiedLayers())return;
+    layerClip_.reset();layerClipToken_.clear();
+}
+
 void MainWindow::copyLayers(){
     auto* project=current();if(!project||!project->document||!canEditLayers())return;
     auto clip=layers::extractLayers(*project->document,layerSelection());
@@ -80,12 +96,14 @@ void MainWindow::copyLayers(){
 
 void MainWindow::pasteCopiedLayers(bool inPlace){
     auto* project=current();if(!project||!project->document||!canEditLayers())return;
-    auto pasted=layers::pasteLayers(*layerClip_,*project->document,project->active,inPlace);
+    std::size_t released=0;
+    auto pasted=layers::pasteLayers(*layerClip_,*project->document,project->active,inPlace,{},&released);
     if(!pasted.changed)return;
     edit(pasted.action.c_str(),[&](Document& document){
         document=std::move(pasted.document);document.selection.reset();
         project->active=pasted.selection.primary;project->selected=pasted.selection.ids;project->maskSelected=false;
         for(const auto& layer:document.layers)if(layer.id==project->active)project->collapsedGroups.erase(layer.parentId);
     },true,true);
+    if(released)statusBar()->showMessage("Pasted without clipping: the adjustment's base layer is not beside it",5000);
 }
 }
