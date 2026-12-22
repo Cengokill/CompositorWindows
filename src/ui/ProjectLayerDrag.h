@@ -14,6 +14,7 @@
 namespace compositor::ui {
 inline constexpr auto projectLayerMime="application/x-compositor-project-layers";
 inline constexpr auto layerTransferMime="application/x-compositor-layer-transfer";
+inline constexpr auto layerClipboardMime="application/x-compositor-layers";
 inline constexpr auto projectLayerIdentityProperty="compositorDragSession";
 inline QString projectLayerIdentity(QObject* owner){return owner?owner->property(projectLayerIdentityProperty).toString():QString{};}
 struct ProjectLayerPayload{QString session;std::vector<std::string> ids;QPointer<QObject> owner;bool scoped{};};
