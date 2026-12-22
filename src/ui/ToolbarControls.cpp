@@ -243,6 +243,10 @@ QWidget* addToolbarGroup(QToolBar* bar, std::initializer_list<QWidget*> widgets,
     return host;
 }
 QPushButton* addCommandPill(QToolBar* bar, const QString& text, const char* objectName, QAction* command, bool primary) {
+    if (bar->actions().contains(command)) {
+        bar->removeAction(command);
+        command->setVisible(true);
+    }
     auto* button = new QPushButton(text);
     button->setProperty("pill", true);
     button->setProperty("primary", primary);
