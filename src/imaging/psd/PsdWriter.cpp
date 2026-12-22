@@ -250,8 +250,13 @@ struct LayerExport {
     const Document& document;
     const ExportOptions& options;
     const bool deep;
-    std::size_t peakBytes{};
+    std::size_t peakBytes{}, heldBytes{};
     std::uint32_t maximum() const { return deep ? 65535U : 255U; }
+    void plane(Output& out, std::uint64_t lengthAt, const Rect& rect, const RowValues& values) {
+        const auto length = writeChannel(out, rect.width(), rect.height(), deep, values);
+        out.patch32(lengthAt, length);
+        if (!deep) peakBytes = std::max(peakBytes, heldBytes + std::size_t(length));
+    }
     Sampler rendered(const Document& single, const Rect& area) {
         const auto& layer = single.layers.front();
         if (deep && layer.deep && !layer.mask && !layer.effects.active() && layer.opacity == 1 &&
@@ -271,7 +276,8 @@ struct LayerExport {
             if (wide) images.push_back(renderer.renderDeep(single, area.left, top, area.width(), rows, options.cancelled));
             else rasters.push_back(renderer.render(single, area.left, top, area.width(), rows));
         }
-        peakBytes = std::max(peakBytes, std::size_t(area.width()) * std::size_t(area.height()) * (wide ? 8 : 4));
+        heldBytes += std::size_t(area.width()) * std::size_t(area.height()) * (wide ? 8 : 4);
+        peakBytes = std::max(peakBytes, heldBytes);
         if (wide) return [images = std::move(images), area](int x, int y) {
             const int row = y - area.top;
             return wideSample(images[std::size_t(row / bandRows)]->pixel(x - area.left, row % bandRows));
@@ -306,6 +312,7 @@ struct LayerExport {
         const auto& layer = *entry.layer;
         Rect rect;
         Sampler sample;
+        heldBytes = 0;
         const auto area = layer.raster ? canvasBounds(document, layer.transform, spread(layer)) : Rect{};
         if (!area.empty()) {
             auto single = alone(document, layer);
@@ -328,12 +335,12 @@ struct LayerExport {
         }
         for (std::size_t channel = 0; channel < 4; ++channel) {
             check(options);
-            out.patch32(entry.lengthAt[channel], writeChannel(out, rect.width(), rect.height(), deep, [&](int y, std::vector<std::uint16_t>& row) {
+            plane(out, entry.lengthAt[channel], rect, [&](int y, std::vector<std::uint16_t>& row) {
                 for (int x = 0; x < rect.width(); ++x) {
                     const auto value = sample(rect.left + x, rect.top + y);
                     row[std::size_t(x)] = channel == 3 ? value[3] : straight(value[channel], value[3], maximum());
                 }
-            }));
+            });
         }
         out.patchRect(entry.rectAt, rect);
         return rect;
@@ -354,13 +361,14 @@ struct LayerExport {
             outside = 255;
         }
         if (rect.empty()) rect = {0, 0, 1, 1};
-        out.patch32(entry.lengthAt[4], writeChannel(out, rect.width(), rect.height(), deep, [&](int y, std::vector<std::uint16_t>& row) {
+        heldBytes = 0;
+        plane(out, entry.lengthAt[4], rect, [&](int y, std::vector<std::uint16_t>& row) {
             check(options);
             for (int x = 0; x < rect.width(); ++x) {
                 const auto unit = placement.toUnit({rect.left + x + .5, rect.top + y + .5});
                 row[std::size_t(x)] = std::uint16_t(std::lround(graphics::sampleMask(*mask.raster, unit, placement.sampling, exterior) * maximum()));
             }
-        }));
+        });
         out.patchRect(entry.maskAt, rect);
         out.patch8(entry.maskAt + 16, outside);
     }
@@ -400,7 +408,7 @@ public:
         return result;
     }
 };
-void writeComposite(Output& out, const Document& document, bool deep, const ExportOptions& options, const StreamExportLimits& limits,
+std::size_t writeComposite(Output& out, const Document& document, bool deep, const ExportOptions& options, const StreamExportLimits& limits,
     Preview& preview, const std::function<void(std::uint32_t)>& advance) {
     const auto width = std::uint32_t(document.width), height = std::uint32_t(document.height);
     std::vector<std::uint16_t> row(width);
@@ -423,10 +431,11 @@ void writeComposite(Output& out, const Document& document, bool deep, const Expo
             }
             advance(rows);
         }
+        const auto start = out.tell();
         out.u16(1);
         for (const auto& plane : planes) plane.writeCounts(out);
         for (const auto& plane : planes) plane.writeData(out);
-        return;
+        return stripe.size() + std::size_t(out.tell() - start);
     }
     out.u16(0);
     const auto base = out.tell();
@@ -436,11 +445,15 @@ void writeComposite(Output& out, const Document& document, bool deep, const Expo
     const auto flat = aligned ? flatDeepCanvas(document, options) : nullptr;
     SoftwareRenderer renderer;
     std::vector<std::uint8_t> bytes;
+    std::size_t pixelBytes = flat ? flat->samples.size() * sizeof(std::uint16_t) : 0;
     for (std::uint32_t top = 0; top < height; top += limits.stripeRows) {
         check(options);
         const auto rows = std::min(limits.stripeRows, height - top);
         std::shared_ptr<const DeepImage> stripe;
-        if (!flat) stripe = renderer.renderDeep(document, 0, int(top), int(width), int(rows), options.cancelled);
+        if (!flat) {
+            stripe = renderer.renderDeep(document, 0, int(top), int(width), int(rows), options.cancelled);
+            pixelBytes = std::max(pixelBytes, stripe->samples.size() * sizeof(std::uint16_t));
+        }
         const auto sample = [&](std::uint32_t x, std::uint32_t y) {
             if (!flat) return wideSample(stripe->pixel(int(x), int(y)));
             const auto* value = flat->at(int(x), int(top + y));
@@ -460,6 +473,7 @@ void writeComposite(Output& out, const Document& document, bool deep, const Expo
         advance(rows);
     }
     out.seek(base + std::uint64_t(height) * width * 8);
+    return pixelBytes;
 }
 void writeResources(Output& out, double resolution) {
     const auto at = out.tell();
@@ -552,12 +566,12 @@ StreamingExportResult exportPsdAtomic(const Document& document, const std::files
         if (!deep) out.u32(0);
         out.patch32(sectionAt, out.tell() - sectionAt - 4);
         Preview preview(document, limits);
-        writeComposite(out, document, deep, options, limits, preview, advance);
+        const auto compositeBytes = writeComposite(out, document, deep, options, limits, preview, advance);
         result.encodedBytes = out.tell();
         out.close();
         result.preview = preview.image(deep ? 65535 : 255);
-        result.maxRenderPixelBytes = layers.peakBytes;
-        result.peakOwnedPixelBytes = layers.peakBytes + result.preview.pixels.size();
+        result.maxRenderPixelBytes = std::max(layers.peakBytes, compositeBytes);
+        result.peakOwnedPixelBytes = result.maxRenderPixelBytes + result.preview.pixels.size();
     } catch (const ExportCancelled&) {
         throw;
     } catch (...) {
