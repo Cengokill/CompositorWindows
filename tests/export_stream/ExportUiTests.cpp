@@ -214,7 +214,7 @@ int main(int argc,char**argv){
             auto*format=control<QComboBox>(dialog,"exportFormat");auto*scale=control<QComboBox>(dialog,"exportScale");auto*matte=well(dialog);
             auto*page=control<QLabel>(dialog,"exportPageSize");auto*preview_=control<QLabel>(dialog,"exportPreview");auto*save=control<QDialogButtonBox>(dialog,"exportButtons")->button(QDialogButtonBox::Save);
             if(step==0){
-                require(format->count()==6&&format->itemText(5)=="Channel Pack"&&format->itemText(2)=="PDF"&&format->itemText(0)=="PNG"&&format->itemText(1)=="JPEG"&&format->itemText(3)=="TIFF"&&format->itemText(4)=="OpenEXR","Expected export formats in order");
+                require(format->count()==7&&format->itemText(6)=="PSD"&&format->itemText(5)=="Channel Pack"&&format->itemText(2)=="PDF"&&format->itemText(0)=="PNG"&&format->itemText(1)=="JPEG"&&format->itemText(3)=="TIFF"&&format->itemText(4)=="OpenEXR","Expected export formats in order");
                 auto*quality=control<QSlider>(dialog,"exportQuality");
                 require(!scale->isEnabled()&&!matte->isEnabled()&&page->isHidden()&&scale->isHidden()&&!quality->isVisibleTo(dialog),"PNG offered PDF-only or JPEG-only controls");
                 format->setCurrentIndex(2);
@@ -403,12 +403,13 @@ int main(int argc,char**argv){
         exportOnce(window,{},"PNG");require(offered(window)==beside(source,QString::fromUtf8("été 画像.png")),"Another format does not keep the source name and folder");
         require(storedFormat().isEmpty(),"A cancelled export changed the remembered format");
         require(saveSuggestion(window)==beside(source,QString::fromUtf8("été 画像.comp")),"Save does not start beside the source image");});
-    test("export_format_remembered_after_success",[]{QTemporaryDir input;const auto png=writeImage(input,"first.png",imaging::ImageFormat::Png);const auto other=writeImage(input,"second.png",imaging::ImageFormat::Png);const auto psd=writePsd(input,"third.psd");
+    test("export_format_remembered_after_success",[]{QTemporaryDir input;const auto png=writeImage(input,"first.png",imaging::ImageFormat::Png);const auto other=writeImage(input,"second.png",imaging::ImageFormat::Png);const auto psd=writePsd(input,"third.psd");const auto vector=input.filePath("fourth.svg");QFile drawing(vector);require(drawing.open(QIODevice::WriteOnly)&&drawing.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"6\"><rect width=\"8\" height=\"6\" fill=\"red\"/></svg>")>0,"SVG fixture");drawing.close();
         MainWindow window(true);window.openPath(png);imported(window);require(exportOnce(window,input.filePath("out.tif"),"TIFF")=="PNG","A PNG source does not start on PNG");
         require(storedFormat()=="TIFF","A completed export was not remembered");require(exportOnce(window)=="TIFF","The document forgot the format it was exported in");
         MainWindow next(true);next.addProject(blank(32,32));require(exportOnce(next)=="TIFF"&&offered(next)==inDownloads("Untitled.tif"),"A new document does not start on the remembered format");
         MainWindow fromPng(true);fromPng.openPath(other);imported(fromPng);require(exportOnce(fromPng)=="PNG","The source format does not win over the remembered one");
-        MainWindow fromPsd(true);fromPsd.openPath(psd);imported(fromPsd);require(exportOnce(fromPsd)=="TIFF"&&offered(fromPsd)==beside(psd,"third.tif"),"An unsupported source format does not fall back to the remembered one");});
+        MainWindow fromPsd(true);fromPsd.openPath(psd);imported(fromPsd);require(exportOnce(fromPsd)=="PSD"&&offered(fromPsd)==beside(psd,"third.psd"),"A PSD source does not start on PSD");
+        MainWindow fromSvg(true);fromSvg.openPath(vector);imported(fromSvg);require(exportOnce(fromSvg)=="TIFF"&&offered(fromSvg)==beside(vector,"fourth.tif"),"An unsupported source format does not fall back to the remembered one");});
     test("saved_project_takes_over_naming",[]{QTemporaryDir input,output;const auto source=writeImage(input,"photo.png",imaging::ImageFormat::Png);const auto project=output.filePath("poster.comp");MainWindow window(true);window.openPath(source);imported(window);
         window.setProperty("testNativeSavePath",project);command(window,"file.save")->trigger();until([&]{return QFileInfo(project).isDir()&&tabTitle(window)=="poster.comp";},"Project save did not finish");
         exportOnce(window);require(offered(window)==inDownloads("poster.png"),"The saved project does not name the export");
@@ -424,7 +425,16 @@ int main(int argc,char**argv){
         const QPoint middle(window.width()/2,window.height()/2);QDragEnterEvent enter(middle,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(&window,&enter);QDropEvent drop(middle,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(&window,&drop);require(drop.isAccepted(),"Image drop refused");imported(window);
         exportOnce(window);require(offered(window)==inDownloads("Untitled.png"),"A temporary dropped image became the source");});
     test("photoshop_source",[]{QTemporaryDir input;const auto path=writePsd(input,"layered.psd");
-        MainWindow window(true);window.openPath(path);imported(window);require(exportOnce(window)=="PNG"&&offered(window)==beside(path,"layered.png"),"A Photoshop document does not start from its file");});
+        MainWindow window(true);window.openPath(path);imported(window);require(exportOnce(window)=="PSD"&&offered(window)==beside(path,"layered.psd"),"A Photoshop document does not start from its file");});
+    test("psd_layers_and_changes",[]{QTemporaryDir output;auto d=blank(16,12);auto title=solid("Title",exact(1,1,4,4),{0,0,0,255});title.text=TextContent{"Hi"};d.layers={solid("Back",exact(0,0,16,12),{10,20,30,255}),title};
+        MainWindow window(true);auto& project=window.addProject(d);const auto before=project.document;const auto target=output.filePath("layers.psd");window.setProperty("testNativeSavePath",target);
+        int stage=0;drive(window,[&]{auto* dialog=window.findChild<QDialog*>("imageExportDialog");if(!dialog)return;auto* format=control<QComboBox>(dialog,"exportFormat");auto* save=control<QDialogButtonBox>(dialog,"exportButtons")->button(QDialogButtonBox::Save);auto* changes=control<QLabel>(dialog,"exportChanges");
+            if(stage==0){require(!changes->isVisibleTo(dialog),"The Changes row shows for PNG");require(format->findText("PSD")==format->count()-1,"PSD is not the last format");format->setCurrentIndex(format->findText("PSD"));
+                require(changes->isVisibleTo(dialog)&&changes->text()==QString::fromUtf8("Text drawn as pixels: \xE2\x80\x9CTitle\xE2\x80\x9D"),"The Changes row does not name the text layer");
+                require(!control<QComboBox>(dialog,"exportColorMode")->isEnabled()&&!control<QSlider>(dialog,"exportQuality")->isVisibleTo(dialog)&&!well(dialog)->isVisibleTo(dialog)&&!control<QComboBox>(dialog,"exportScale")->isVisibleTo(dialog),"PSD offers settings of other formats");stage=1;}
+            else if(stage==1&&save->isEnabled()){require(dialog->property("readyExportPath").toString().endsWith(".psd"),"No PSD was prepared");stage=2;save->click();}});
+        require(stage==2&&read(target).startsWith("8BPS"),"The PSD was not written");require(offered(window)==inDownloads("Untitled.psd")&&storedFormat()=="PSD","The PSD name or format was not kept");
+        require(project.document==before&&project.history.undoCount()==0&&!project.projectBusy,"Exporting PSD changed the project");});
     test("channel_pack_stays_with_its_document",[]{QTemporaryDir output;MainWindow window(true);window.addProject(blank(32,32));exportOnce(window,output.filePath("pack.png"),"Channel Pack");
         require(exportOnce(window)=="Channel Pack","The document forgot Channel Pack");require(storedFormat().isEmpty(),"Channel Pack was remembered for other documents");
         MainWindow next(true);next.addProject(blank(32,32));require(exportOnce(next)=="PNG","A new document starts on Channel Pack");});

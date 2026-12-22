@@ -145,6 +145,15 @@ struct StackRowRenderer {
     }
 };
 }
+imaging::RgbaRows canvasRows(const Document& document, const imaging::ExportOptions& options) {
+    auto stack = std::make_shared<StackRowRenderer>(document, options);
+    return [stack, width = document.width](std::uint32_t top, std::uint32_t rows, std::span<std::uint8_t> output, std::size_t stride) {
+        stack->fill(0, 0, width, top, rows, output, stride);
+    };
+}
+std::shared_ptr<const DeepImage> flatDeepCanvas(const Document& document, const imaging::ExportOptions& options) {
+    return flatDeepExport(document) ? flattenDeep(document, options) : nullptr;
+}
 imaging::StreamingExportResult exportDocumentAtomic(const Document& document, const std::filesystem::path& path,
     imaging::ExportOptions options, const imaging::StreamExportLimits& limits, const imaging::ExportProgress& progress) {
     imaging::validateExportExtent(std::uint32_t(document.width), std::uint32_t(document.height));

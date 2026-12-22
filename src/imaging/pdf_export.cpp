@@ -26,6 +26,7 @@ using detail::fitPreview;
 using detail::Handle;
 using detail::ok;
 using detail::regularFile;
+using detail::srgbProfile;
 using detail::TemporaryFile;
 
 // The minimum scale is 1 %, a Windows choice; the dialog offers 25 % and above.
@@ -98,16 +99,6 @@ std::vector<DataRange> pngImageData(const std::filesystem::path& png, std::uint3
     }
     if (ranges.empty()) throw malformed();
     return ranges;
-}
-
-// The Windows sRGB profile, embedded so the page is tagged with the same color space as the JPEG export.
-std::vector<std::uint8_t> srgbProfile() {
-    wchar_t system[MAX_PATH]{};
-    if (!GetSystemDirectoryW(system, MAX_PATH)) throw std::runtime_error("Cannot locate Windows sRGB profile");
-    std::ifstream in(std::filesystem::path(system) / L"spool/drivers/color/sRGB Color Space Profile.icm", std::ios::binary);
-    std::vector<std::uint8_t> profile((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (profile.size() < 128 || profile.size() > 1024 * 1024) throw std::runtime_error("Cannot read Windows sRGB profile");
-    return profile;
 }
 
 // One page holding one image XObject, the PNG's pixels. Object numbers: 1 catalog, 2 page tree, 3 page, 4 image,

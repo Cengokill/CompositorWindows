@@ -37,10 +37,6 @@ struct NormalizedDeep { std::shared_ptr<const Raster> raster; std::vector<float>
 NormalizedDeep normalizeDeep(const DeepImage&,const std::function<bool()>& cancelled={});
 std::shared_ptr<const DeepImage> restoreDeep(const Raster&,const std::vector<float>& scales,const std::function<bool()>& cancelled={});
 inline std::uint16_t promote8(std::uint8_t value) { return std::uint16_t(std::uint16_t(value) * 257); }
-// Photoshop's 16-bit RGB scale stores white as 32768. Expanding by two reaches 65535.
-inline std::uint16_t scalePhotoshop16(std::uint16_t sample) {
-    return sample >= 32768 ? std::uint16_t{65535} : std::uint16_t(sample * 2);
-}
 inline std::uint8_t ditherChannel(std::uint16_t value, int x, int y) {
     static constexpr int bayer[4][4]{{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
     const int level = (int(value) * 255 + bayer[y & 3][x & 3] * 256) / 65535;

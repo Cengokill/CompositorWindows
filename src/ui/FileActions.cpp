@@ -8,6 +8,7 @@
 #include "imaging/heif_codec.h"
 #include "imaging/gif_codec.h"
 #include "imaging/psd/PsdDocument.h"
+#include "imaging/psd/PsdWriter.h"
 #include <QSlider>
 #include "core/DocumentExport.h"
 #include "ImportActions.h"
@@ -226,8 +227,7 @@ QString chooseNativeSaveDestination(MainWindow* window,const QString& directory,
     if(!guard)return {};
     return *path;
 }
-// The Format combo's entries, in order. The index is also what the export tests select.
-enum class ExportKind {Png,Jpeg,Pdf,Tiff,Exr,ChannelPack,Gif};
+enum class ExportKind {Png,Jpeg,Pdf,Tiff,Exr,ChannelPack,Gif,Psd};
 QString withExportSuffix(QString path,ExportKind kind){
     QFileInfo info(path);
     const auto suffix=info.suffix().toLower();
@@ -238,9 +238,10 @@ QString withExportSuffix(QString path,ExportKind kind){
     case ExportKind::Tiff:if(suffix=="tif"||suffix=="tiff")return path;break;
     case ExportKind::Exr:if(suffix=="exr")return path;break;
     case ExportKind::Gif:if(suffix=="gif")return path;break;
+    case ExportKind::Psd:if(suffix=="psd")return path;break;
     }
     const auto stem=info.completeBaseName().isEmpty()?QStringLiteral("Untitled"):info.completeBaseName();
-    const char* extension=kind==ExportKind::Jpeg?".jpg":kind==ExportKind::Pdf?".pdf":kind==ExportKind::Tiff?".tif":kind==ExportKind::Exr?".exr":kind==ExportKind::Gif?".gif":".png";
+    const char* extension=kind==ExportKind::Jpeg?".jpg":kind==ExportKind::Pdf?".pdf":kind==ExportKind::Tiff?".tif":kind==ExportKind::Exr?".exr":kind==ExportKind::Gif?".gif":kind==ExportKind::Psd?".psd":".png";
     return QDir::cleanPath(QDir(info.path()).filePath(stem+extension));
 }
 QString chooseNativeExportDestination(MainWindow* window,ExportKind kind,const QString& suggested,const wchar_t* title=L"Export Image"){
@@ -250,8 +251,9 @@ QString chooseNativeExportDestination(MainWindow* window,ExportKind kind,const Q
     static const wchar_t tiffFilter[]=L"TIFF\0*.tif;*.tiff\0All files\0*.*\0";
     static const wchar_t exrFilter[]=L"OpenEXR image\0*.exr\0\0";
     static const wchar_t gifFilter[]=L"GIF\0*.gif\0All files\0*.*\0";
-    const wchar_t* filter=kind==ExportKind::Gif?gifFilter:kind==ExportKind::Exr?exrFilter:kind==ExportKind::Jpeg?jpegFilter:kind==ExportKind::Pdf?pdfFilter:kind==ExportKind::Tiff?tiffFilter:pngFilter;
-    const wchar_t* defaultExtension=kind==ExportKind::Jpeg?L"jpg":kind==ExportKind::Pdf?L"pdf":kind==ExportKind::Tiff?L"tif":kind==ExportKind::Exr?L"exr":kind==ExportKind::Gif?L"gif":L"png";
+    static const wchar_t psdFilter[]=L"Photoshop\0*.psd\0All files\0*.*\0";
+    const wchar_t* filter=kind==ExportKind::Psd?psdFilter:kind==ExportKind::Gif?gifFilter:kind==ExportKind::Exr?exrFilter:kind==ExportKind::Jpeg?jpegFilter:kind==ExportKind::Pdf?pdfFilter:kind==ExportKind::Tiff?tiffFilter:pngFilter;
+    const wchar_t* defaultExtension=kind==ExportKind::Jpeg?L"jpg":kind==ExportKind::Pdf?L"pdf":kind==ExportKind::Tiff?L"tif":kind==ExportKind::Exr?L"exr":kind==ExportKind::Gif?L"gif":kind==ExportKind::Psd?L"psd":L"png";
     auto path=chooseNativeSaveDestination(window,MainWindow::userDownloadsDirectory(),suggested,filter,title,defaultExtension);
     if(path.isEmpty())return {};
     return withExportSuffix(path,kind);
@@ -279,7 +281,7 @@ QString imageProjectSuggestion(const QString& sourceImage){
 // The Format entry that writes a file of this kind back out, or empty when there is none.
 QString exportFormatForSuffix(const QString& suffix){
     const auto s=suffix.toLower();
-    return s=="png"?"PNG":s=="jpg"||s=="jpeg"?"JPEG":s=="tif"||s=="tiff"?"TIFF":s=="exr"?"OpenEXR":s=="gif"?"GIF":"";
+    return s=="png"?"PNG":s=="jpg"||s=="jpeg"?"JPEG":s=="tif"||s=="tiff"?"TIFF":s=="exr"?"OpenEXR":s=="gif"?"GIF":s=="psd"?"PSD":"";
 }
 // The folder a multi-layer export writes into. Empty when cancelled or when no picker could be shown.
 QString chooseNativeExportFolder(MainWindow* window){
@@ -927,10 +929,12 @@ void MainWindow::exportImage(){
         QObject::connect(&slider,&QSlider::valueChanged,&value,show);show(slider.value());
         return row;
     };
-    ui::CapsuleDropdown format;format.useGlassPopup();format.setObjectName("exportFormat");format.addItems({"PNG","JPEG","PDF","TIFF","OpenEXR","Channel Pack"});if(animated)format.addItem("GIF");layout.addRow("Format",&format);
-    const auto kind=[&]{return ExportKind(format.currentIndex());};
+    ui::CapsuleDropdown format;format.useGlassPopup();format.setObjectName("exportFormat");
+    for(const auto& [name,value]:{std::pair{"PNG",ExportKind::Png},{"JPEG",ExportKind::Jpeg},{"PDF",ExportKind::Pdf},{"TIFF",ExportKind::Tiff},{"OpenEXR",ExportKind::Exr},{"Channel Pack",ExportKind::ChannelPack}})format.addItem(name,int(value));
+    if(animated)format.addItem("GIF",int(ExportKind::Gif));format.addItem("PSD",int(ExportKind::Psd));layout.addRow("Format",&format);
+    const auto kind=[&]{return ExportKind(format.currentData().toInt());};
     // OpenEXR keeps linear float pixels and ignores the output profile, so CMYK is offered for the other formats only.
-    const auto cmykAllowed=[&]{return kind()!=ExportKind::Png&&kind()!=ExportKind::Exr&&kind()!=ExportKind::ChannelPack&&kind()!=ExportKind::Gif;};
+    const auto cmykAllowed=[&]{return kind()!=ExportKind::Png&&kind()!=ExportKind::Exr&&kind()!=ExportKind::ChannelPack&&kind()!=ExportKind::Gif&&kind()!=ExportKind::Psd;};
     std::array<ui::CapsuleDropdown,4> channels;
     const std::array<const char*,4> labels{"Red","Green","Blue","Alpha"};
     const std::array<QStringList,4> names{QStringList{"r","red"},QStringList{"g","green"},QStringList{"b","blue"},QStringList{"a","alpha"}};
@@ -958,6 +962,8 @@ void MainWindow::exportImage(){
     QCheckBox interlaced("Interlaced");interlaced.setObjectName("exportPngInterlaced");layout.addRow(QString(),&interlaced);
     // The selected background fills transparent pixels in formats or modes that do not preserve alpha.
     ui::ColorWell matte;matte.setObjectName("exportMatte");matte.setFixedSize(matte.sizeHint());QColor matteColor=Qt::white;layout.addRow("Background",&matte);
+    QStringList psdChanges;for(const auto& line:imaging::psdExportNotes(snapshot))psdChanges.append(QString::fromStdString(line));
+    QLabel changes(psdChanges.join('\n'));changes.setObjectName("exportChanges");changes.setTextFormat(Qt::PlainText);changes.setWordWrap(true);layout.addRow("Changes",&changes);
     // Start on the format this document was last exported in, else its source image's, else the last one used anywhere.
     const auto sourceImage=p->path.isEmpty()?p->sourceImage:QString();
     int initialFormat=format.findText(p->exportFormat);
@@ -1016,10 +1022,12 @@ void MainWindow::exportImage(){
         options.matteR=uint8_t(matteColor.red());options.matteG=uint8_t(matteColor.green());options.matteB=uint8_t(matteColor.blue());options.cancelled=[flag=cancel]{return flag->load();};
         const bool gif=kind()==ExportKind::Gif;
         const bool pack=kind()==ExportKind::ChannelPack;
+        const bool psd=kind()==ExportKind::Psd;
         std::array<std::string,4> sources;for(size_t c=0;c<channels.size();++c)sources[c]=channels[c].currentData().toString().toStdString();
-        const auto path=temp.filePath(QString("preview-%1.%2").arg(generation).arg((kind()==ExportKind::Png||pack)?"png":kind()==ExportKind::Jpeg?"jpg":kind()==ExportKind::Tiff?"tif":kind()==ExportKind::Exr?"exr":gif?"gif":"pdf"));
-        watcher.setFuture(QtConcurrent::run([snapshot,path,options,percent,gif,pack,sources,animated,activeLayer]{Prepared out;out.path=path;try{
-            if(pack)out.result=exportChannelPackAtomic(snapshot,nativePath(path),sources,options,{},[percent](uint32_t done,uint32_t total){percent->store(total?uint32_t(100ULL*done/total):0);});
+        const auto path=temp.filePath(QString("preview-%1.%2").arg(generation).arg((kind()==ExportKind::Png||pack)?"png":kind()==ExportKind::Jpeg?"jpg":kind()==ExportKind::Tiff?"tif":kind()==ExportKind::Exr?"exr":gif?"gif":psd?"psd":"pdf"));
+        watcher.setFuture(QtConcurrent::run([snapshot,path,options,percent,gif,pack,psd,sources,animated,activeLayer]{Prepared out;out.path=path;try{
+            if(psd)out.result=imaging::exportPsdAtomic(snapshot,nativePath(path),options,{},[percent](uint32_t done,uint32_t total){percent->store(total?uint32_t(100ULL*done/total):0);});
+            else if(pack)out.result=exportChannelPackAtomic(snapshot,nativePath(path),sources,options,{},[percent](uint32_t done,uint32_t total){percent->store(total?uint32_t(100ULL*done/total):0);});
             else if(!gif)out.result=exportDocumentAtomic(snapshot,nativePath(path),options,{},[percent](uint32_t done,uint32_t total){percent->store(total?uint32_t(100ULL*done/total):0);});
             else{
                 auto document=snapshot;
@@ -1081,7 +1089,7 @@ void MainWindow::exportImage(){
     });
     connect(&debounce,&QTimer::timeout,&dialog,start);
     connect(&progress,&QTimer::timeout,&dialog,[&]{if(running&&runningGeneration==generation)showResult(QString("Encoding %1%").arg(percent->load()),false);});
-    auto applyKind=[&]{for(auto& box:channels)layout.setRowVisible(&box,kind()==ExportKind::ChannelPack);const bool matteUsed=kind()==ExportKind::Jpeg||kind()==ExportKind::Pdf||(kind()==ExportKind::Png&&!transparency.isChecked())||(kind()==ExportKind::Tiff&&colorMode.currentIndex()==1);colorMode.setEnabled(cmykAllowed());profileButton.setEnabled(cmykAllowed()&&colorMode.currentIndex()==1);quality.setEnabled(kind()==ExportKind::Jpeg);matte.setEnabled(matteUsed);layout.setRowVisible(&matte,matteUsed||kind()==ExportKind::Png);scale.setEnabled(kind()==ExportKind::Pdf);layout.setRowVisible(&qualityRow,kind()==ExportKind::Jpeg);layout.setRowVisible(&jpegMode,kind()==ExportKind::Jpeg);layout.setRowVisible(&transparency,kind()==ExportKind::Png);layout.setRowVisible(&interlaced,kind()==ExportKind::Png);layout.setRowVisible(&scale,kind()==ExportKind::Pdf);layout.setRowVisible(&pageSize,kind()==ExportKind::Pdf);animatedPreview.setVisible(kind()==ExportKind::Gif);};
+    auto applyKind=[&]{for(auto& box:channels)layout.setRowVisible(&box,kind()==ExportKind::ChannelPack);const bool matteUsed=kind()==ExportKind::Jpeg||kind()==ExportKind::Pdf||(kind()==ExportKind::Png&&!transparency.isChecked())||(kind()==ExportKind::Tiff&&colorMode.currentIndex()==1);colorMode.setEnabled(cmykAllowed());profileButton.setEnabled(cmykAllowed()&&colorMode.currentIndex()==1);quality.setEnabled(kind()==ExportKind::Jpeg);matte.setEnabled(matteUsed);layout.setRowVisible(&matte,matteUsed||kind()==ExportKind::Png);scale.setEnabled(kind()==ExportKind::Pdf);layout.setRowVisible(&qualityRow,kind()==ExportKind::Jpeg);layout.setRowVisible(&jpegMode,kind()==ExportKind::Jpeg);layout.setRowVisible(&transparency,kind()==ExportKind::Png);layout.setRowVisible(&interlaced,kind()==ExportKind::Png);layout.setRowVisible(&scale,kind()==ExportKind::Pdf);layout.setRowVisible(&pageSize,kind()==ExportKind::Pdf);layout.setRowVisible(&changes,kind()==ExportKind::Psd&&!psdChanges.isEmpty());animatedPreview.setVisible(kind()==ExportKind::Gif);};
     for(auto& box:channels)connect(&box,&QComboBox::currentIndexChanged,&dialog,changed);
     connect(&colorMode,&QComboBox::currentIndexChanged,&dialog,[&]{applyKind();changed();});
     connect(&profileButton,&QPushButton::clicked,&dialog,[&]{const auto path=chooseNativeCmykProfilePath();if(path.isEmpty())return;try{auto profile=imaging::readCmykProfile(nativePath(path));outputProfile=std::move(profile);profileButton.setText(QString::fromStdString(outputProfile->name));changed();}catch(const std::exception& error){QMessageBox::critical(&dialog,"CMYK profile",error.what());}});
@@ -1100,7 +1108,7 @@ void MainWindow::exportImage(){
     const auto response=dialog.exec();closed=true;stopAnimation();debounce.stop();progress.stop();cancel->store(true);watcher.waitForFinished();
     if(response!=QDialog::Accepted||readyPath.isEmpty())return;
     const auto chosen=kind();
-    auto suggested=(p->path.isEmpty()?QString("Untitled"):QFileInfo(p->path).completeBaseName())+((chosen==ExportKind::Png||chosen==ExportKind::ChannelPack)?".png":chosen==ExportKind::Jpeg?".jpg":chosen==ExportKind::Tiff?".tif":chosen==ExportKind::Exr?".exr":chosen==ExportKind::Gif?".gif":".pdf");
+    auto suggested=(p->path.isEmpty()?QString("Untitled"):QFileInfo(p->path).completeBaseName())+((chosen==ExportKind::Png||chosen==ExportKind::ChannelPack)?".png":chosen==ExportKind::Jpeg?".jpg":chosen==ExportKind::Tiff?".tif":chosen==ExportKind::Exr?".exr":chosen==ExportKind::Gif?".gif":chosen==ExportKind::Psd?".psd":".pdf");
     // A document opened from an image goes back beside it, under its name.
     if(!sourceImage.isEmpty()){suggested=withExportSuffix(sourceImage,chosen);if(!QFileInfo(suggested).dir().exists())suggested=QFileInfo(suggested).fileName();}
     const auto destination=chooseNativeExportDestination(this,chosen,suggested);if(destination.isEmpty())return;

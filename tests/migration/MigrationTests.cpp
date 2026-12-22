@@ -282,7 +282,45 @@ static void behavior_contract() {
     QTemporaryDir rawDir; auto rawPath = std::filesystem::path(rawDir.filePath("missing.cr2").toStdWString()); QFile raw(rawDir.filePath("missing.cr2")); check(raw.open(QIODevice::WriteOnly), "raw fixture"); raw.write("not raw"); raw.close();
     bool rawRejected = false; try { imaging::decodeRaw(rawPath, {}); } catch (const std::exception& error) { rawRejected = isRawRejection(error.what()); } check(rawRejected, "malformed RAW was not reported");
 }
+static void psd_folder_mask_budget() {
+    struct Channel { int id; std::vector<uint8_t> data; };
+    std::vector<uint8_t> info, planes, file;
+    const auto u16 = [](std::vector<uint8_t>& out, int v) { out.push_back(uint8_t(v >> 8)); out.push_back(uint8_t(v)); };
+    const auto u32 = [&](std::vector<uint8_t>& out, uint32_t v) { u16(out, int(v >> 16)); u16(out, int(v & 0xFFFF)); };
+    const auto ascii = [](std::vector<uint8_t>& out, const char* s) { while (*s) out.push_back(uint8_t(*s++)); };
+    const auto record = [&](const std::vector<Channel>& channels, int section, int maskWidth, int maskHeight) {
+        for (const int edge : {0, 0, 1, 1}) u32(info, uint32_t(edge));
+        u16(info, int(channels.size()));
+        for (const auto& channel : channels) { u16(info, channel.id); u32(info, uint32_t(channel.data.size())); planes.insert(planes.end(), channel.data.begin(), channel.data.end()); }
+        ascii(info, "8BIMnorm"); info.insert(info.end(), {255, 0, 0, 0});
+        std::vector<uint8_t> extra;
+        u32(extra, maskWidth ? 20u : 0u);
+        if (maskWidth) { for (const int edge : {0, 0, maskHeight, maskWidth}) u32(extra, uint32_t(edge)); extra.insert(extra.end(), {255, 0, 0, 0}); }
+        u32(extra, 0); extra.insert(extra.end(), {1, 'L', 0, 0});
+        if (section) { ascii(extra, "8BIMlsct"); u32(extra, 4); u32(extra, uint32_t(section)); }
+        u32(info, uint32_t(extra.size())); info.insert(info.end(), extra.begin(), extra.end());
+    };
+    const Channel red{0, {0, 0, 255}}, green{1, {0, 0, 0}}, blue{2, {0, 0, 0}};
+    constexpr int maskWidth = 5120, maskHeight = 5000;
+    Channel large{-2, {0, 1}};
+    for (int y = 0; y < maskHeight; ++y) u16(large.data, maskWidth / 128 * 2);
+    for (int i = 0; i < maskHeight * (maskWidth / 128); ++i) { large.data.push_back(129); large.data.push_back(255); }
+    record({}, 3, 0, 0);
+    record({red, green, blue}, 0, 0, 0);
+    record({{-2, {0, 0, 255}}}, 1, 1, 1);
+    record({red, green, blue, large}, 0, maskWidth, maskHeight);
+    std::vector<uint8_t> layers; u16(layers, 4); layers.insert(layers.end(), info.begin(), info.end()); layers.insert(layers.end(), planes.begin(), planes.end());
+    ascii(file, "8BPS"); u16(file, 1); file.insert(file.end(), 6, 0); u16(file, 3); u32(file, 8000); u32(file, 10000); u16(file, 8); u16(file, 3); u32(file, 0); u32(file, 0);
+    u32(file, uint32_t(layers.size() + 4)); u32(file, uint32_t(layers.size())); file.insert(file.end(), layers.begin(), layers.end());
+    const auto imported = imaging::readPsd(file.data(), file.size());
+    const auto& read = imported.document.layers;
+    check(read.size() == 3 && std::none_of(read.begin(), read.end(), [](const Layer& layer) { return layer.group && layer.mask; }), "a folder mask over the budget was kept");
+    check(std::any_of(read.begin(), read.end(), [](const Layer& layer) { return !layer.group && layer.mask && layer.mask->raster->width == maskWidth; }), "the layer mask above the folder was lost");
+    check(imported.report.find("folder mask exceeds") != std::string::npos && imported.warnings.size() == 1 && imported.warnings[0].find("folder mask exceeds") != std::string::npos, "the skipped folder mask was not reported");
+}
+
 static void psd_contract() {
+    psd_folder_mask_budget();
     const HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     struct ReleaseCom { HRESULT hr; ~ReleaseCom() { if (SUCCEEDED(hr)) CoUninitialize(); } } release{apartment};
     std::vector<uint8_t> bytes; auto u16 = [&](int v) { bytes.push_back(uint8_t(v >> 8)); bytes.push_back(uint8_t(v)); }; auto u32 = [&](uint32_t v) { for (int i = 24; i >= 0; i -= 8) bytes.push_back(uint8_t(v >> i)); };
@@ -374,7 +412,7 @@ static void psd_contract() {
     std::vector<uint8_t> deep; auto d16 = [&](int v) { deep.push_back(uint8_t(v >> 8)); deep.push_back(uint8_t(v)); }; auto d32 = [&](uint32_t v) { for (int s = 24; s >= 0; s -= 8) deep.push_back(uint8_t(v >> s)); }; auto dascii = [&](const char* s) { while (*s) deep.push_back(uint8_t(*s++)); };
     dascii("8BPS"); d16(1); for (int i = 0; i < 6; ++i) deep.push_back(0); d16(3); d32(2); d32(2); d16(16); d16(3); d32(0); d32(0); d32(0);
     d16(0);
-    for (int i = 0; i < 4; ++i) { deep.push_back(255); deep.push_back(0); }
+    for (int i = 0; i < 4; ++i) { deep.push_back(255); deep.push_back(255); }
     for (int i = 0; i < 16; ++i) deep.push_back(0);
     auto deepImported = imaging::readPsd(deep.data(), deep.size());
     check(deepImported.document.layers.size() == 1 && deepImported.document.layers[0].raster && deepImported.document.layers[0].raster->pixel(0, 0) == Pixel{255, 0, 0, 255} && deepImported.document.layers[0].deep && deepImported.document.layers[0].deep->at(0, 0)[0] == 65535 && deepImported.report.find("converted") == std::string::npos, "16-bit PSD white was not preserved");
@@ -554,7 +592,7 @@ static std::vector<uint8_t> mergedRgb(const std::filesystem::path& path, int wid
     std::vector<uint8_t> rgb(size_t(width) * size_t(height) * 3);
     for (int channel = 0; channel < 3; ++channel) for (int i = 0; i < width * height; ++i) {
         need(at, 2);
-        const auto sample = scalePhotoshop16(uint16_t(uint16_t(uint8_t(bytes[at])) << 8 | uint8_t(bytes[at + 1])));
+        const auto sample = uint16_t(uint16_t(uint8_t(bytes[at])) << 8 | uint8_t(bytes[at + 1]));
         rgb[size_t(i) * 3 + channel] = uint8_t((int(sample) * 255 + 32767) / 65535);
         at += 2;
     }
@@ -614,7 +652,7 @@ static void instagram_layers() {
     // 8-bit shapes and text. That preview matches the scaled merged image in the large,
     // and a broken scale (for example keeping only the high byte) pushes the mean far past this.
     if (mean > 40) throw std::runtime_error("composite drift mean " + std::to_string(mean) + " max " + std::to_string(maxError));
-    check(document.layers[0].deep && document.layers[0].deep->at(0, 0)[0] == 65535 && document.layers[0].raster->pixel(0, 0).r == 255, "16-bit background was not scaled to full range");
+    check(document.layers[0].deep && document.layers[0].deep->at(0, 0)[0] == 65535 && document.layers[0].raster->pixel(0, 0).r == 255, "16-bit background was not read as full range");
 }
 static int pngBitDepth(const std::filesystem::path& path) {
     QFile file(QString::fromStdWString(path.wstring()));
@@ -639,9 +677,9 @@ static void deep_contract() {
         return imaging::readPsd(file.data(), file.size());
     };
     auto distinct = sample(1, 2, 0x0100, 0x0180);
-    check(distinct.document.layers.size() == 1 && distinct.document.layers[0].deep && distinct.document.layers[0].deep->at(0, 0)[0] == 512 && distinct.document.layers[0].deep->at(1, 0)[0] == 768, "16-bit PSD samples that share a high byte collapsed");
-    auto white = sample(2, 1, 0x8000, 0);
-    check(white.document.layers[0].deep && white.document.layers[0].deep->at(0, 0)[0] == 65535 && white.document.layers[0].raster->pixel(0, 0).r == 255, "Photoshop 16-bit white was not scaled to full range");
+    check(distinct.document.layers.size() == 1 && distinct.document.layers[0].deep && distinct.document.layers[0].deep->at(0, 0)[0] == 256 && distinct.document.layers[0].deep->at(1, 0)[0] == 384, "16-bit PSD samples that share a high byte collapsed");
+    auto white = sample(2, 1, 0xFFFF, 0);
+    check(white.document.layers[0].deep && white.document.layers[0].deep->at(0, 0)[0] == 65535 && white.document.layers[0].raster->pixel(0, 0).r == 255, "16-bit PSD white was not read as full range");
     QTemporaryDir directory; check(directory.isValid(), "16-bit project directory");
     const auto path = std::filesystem::path(directory.path().toStdWString()) / L"Deep.comp";
     ProjectStore store(makeWicProjectCodec());
@@ -678,7 +716,7 @@ static void deep_contract() {
     check(filled.deep && filled.deep->at(0, 0)[0] == 65535 && filled.deep->at(0, 0)[1] == 0 && filled.deep->at(0, 0)[3] == 65535, "Fill did not keep 16-bit color");
     auto inverted = editing::editLayer(distinct.document.layers[0], distinct.document, editing::PixelEdit::Invert, {});
     check(inverted.deep && inverted.deep->format == DeepImage::Format::Unorm16, "Invert dropped 16-bit pixels");
-    check(inverted.deep->at(0, 0)[0] == uint16_t(65535 - 512) && inverted.deep->at(1, 0)[0] == uint16_t(65535 - 768), "Invert collapsed 16-bit neighbors");
+    check(inverted.deep->at(0, 0)[0] == uint16_t(65535 - 256) && inverted.deep->at(1, 0)[0] == uint16_t(65535 - 384), "Invert collapsed 16-bit neighbors");
     Document edited = distinct.document; edited.layers[0] = inverted;
     const auto editedPath = std::filesystem::path(directory.path().toStdWString()) / L"Edited.comp";
     store.save(editedPath, edited, inverted.id);

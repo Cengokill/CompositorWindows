@@ -14,6 +14,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 #include <vector>
 #include <windows.h>
 namespace compositor::imaging {
@@ -33,7 +34,7 @@ struct Reader {
     std::string ascii(size_t n) { need(n); std::string out(reinterpret_cast<const char*>(data + at), n); at += n; return out; }
 };
 Blend blendOf(const std::string& key, std::string& report) {
-    if (key == "norm") return Blend::Normal; if (key == "mul ") return Blend::Multiply; if (key == "scrn") return Blend::Screen;
+    if (key == "norm" || key == "pass") return Blend::Normal; if (key == "mul ") return Blend::Multiply; if (key == "scrn") return Blend::Screen;
     if (key == "over") return Blend::Overlay; if (key == "dark") return Blend::Darken; if (key == "lite") return Blend::Lighten;
     if (key == "diff") return Blend::Difference; if (key == "div ") return Blend::ColorDodge; if (key == "idiv") return Blend::ColorBurn;
     if (key == "hue ") return Blend::Hue; if (key == "sat ") return Blend::Saturation; if (key == "colr") return Blend::Color;
@@ -280,9 +281,9 @@ std::vector<uint8_t> decodeChannel(Reader& in, uint64_t width, uint64_t height, 
     if (deep) deep->assign(size_t(pixels), 0);
     for (int y = 0; y < cropHeight; ++y) for (int x = 0; x < cropWidth; ++x) {
         const size_t i = size_t(y) * size_t(cropWidth) + size_t(x);
-        const uint16_t scaled = scalePhotoshop16(uint16_t(uint16_t(raw[i * 2]) << 8 | raw[i * 2 + 1]));
-        if (deep) (*deep)[i] = scaled;
-        out[i] = ditherChannel(scaled, int((cropLeft + uint64_t(x)) & 3), int((cropTop + uint64_t(y)) & 3));
+        const uint16_t value = uint16_t(uint16_t(raw[i * 2]) << 8 | raw[i * 2 + 1]);
+        if (deep) (*deep)[i] = value;
+        out[i] = ditherChannel(value, int((cropLeft + uint64_t(x)) & 3), int((cropTop + uint64_t(y)) & 3));
     }
     return out;
 }
@@ -342,6 +343,36 @@ bool inIntRange(double value) {
     return std::isfinite(value)
         && value >= static_cast<double>(std::numeric_limits<int>::min())
         && value <= static_cast<double>(std::numeric_limits<int>::max());
+}
+void installFolderMask(Layer& layer, std::vector<uint8_t> plane, int planeWidth, const Transform& area, uint8_t outside, int canvasWidth, int canvasHeight) {
+    auto gray = std::make_shared<GrayRaster>();
+    const int planeHeight = plane.empty() ? 0 : int(plane.size() / size_t(planeWidth));
+    if (!outside && planeHeight) { gray->width = planeWidth; gray->height = planeHeight; gray->pixels = std::move(plane); layer.transform = area; }
+    else {
+        layer.transform = {0, 0, double(canvasWidth), double(canvasHeight)};
+        if (!outside) { gray->width = gray->height = 1; gray->pixels = {0}; }
+        else {
+            gray->width = canvasWidth; gray->height = canvasHeight; gray->pixels.assign(size_t(canvasWidth) * size_t(canvasHeight), outside);
+            const int left = int(area.x), top = int(area.y);
+            for (int y = std::max(0, -top); y < planeHeight && top + y < canvasHeight; ++y)
+                for (int x = std::max(0, -left); x < planeWidth && left + x < canvasWidth; ++x)
+                    gray->pixels[size_t(top + y) * size_t(canvasWidth) + size_t(left + x)] = plane[size_t(y) * size_t(planeWidth) + size_t(x)];
+        }
+    }
+    layer.mask->raster = std::move(gray);
+}
+struct FolderMask { size_t layer{}; Mask mask; std::vector<uint8_t> plane; int planeWidth{}; Transform area; uint8_t outside{}; };
+void reportSkippedFolderMask(const Layer& layer, std::string& report, std::vector<std::string>& warnings) { warnings.push_back(layer.name + ": the folder mask exceeds the project pixel budget and was skipped."); report += warnings.back() + "\n"; }
+void installFolderMasks(Document& document, std::vector<FolderMask>& pending, std::string& report, std::vector<std::string>& warnings) {
+    uint64_t installed = 0; for (const auto& layer : document.layers) if (layer.mask) installed += uint64_t(layer.mask->raster->width) * layer.mask->raster->height;
+    for (auto& folder : pending) {
+        auto& layer = document.layers[folder.layer];
+        const uint64_t needed = folder.outside ? uint64_t(document.width) * document.height : std::max<uint64_t>(folder.plane.size(), 1);
+        if (installed + needed > maxRasterPixels) { reportSkippedFolderMask(layer, report, warnings); continue; }
+        layer.mask = std::move(folder.mask);
+        installFolderMask(layer, std::move(folder.plane), folder.planeWidth, folder.area, folder.outside, document.width, document.height);
+        installed += needed;
+    }
 }
 struct ShapePaint { std::shared_ptr<const Raster> raster; Transform transform; };
 std::optional<ShapePaint> rasterizeRoundedRect(const std::vector<uint8_t>& fill, const std::vector<uint8_t>& geometry, const std::vector<uint8_t>& stroke) {
@@ -709,7 +740,7 @@ PsdImport readPsd(const uint8_t* bytes, size_t size,CmykProfilePtr fallback) {
             if (!depthLayers && info) in.at = infoAt;
             if (depthLayers || info) {
             const auto signedCount=in.i16();mergedTransparency=signedCount<0;auto count = std::abs(signedCount); if (count > 256) throw std::runtime_error("Too many PSD layers");
-            struct Record { int top, left, bottom, right; Blend blend; uint8_t opacity; std::string name, blendWarning, id, parentId; bool group{}, closer{}, visible{true}, hasMask{}, clipped{}; int maskTop{}, maskLeft{}, maskBottom{}, maskRight{}; uint8_t maskFlags{}; std::optional<PhotoshopArtboardRect> artboard; const PhotoshopArtboardRect* owner{}; std::vector<std::pair<int16_t, uint64_t>> channels; std::vector<uint8_t> typeTool, fill, solidFill, geometry, strokeData, vectorPath; };
+            struct Record { int top, left, bottom, right; Blend blend; uint8_t opacity; std::string name, blendWarning, id, parentId; bool group{}, closer{}, visible{true}, hasMask{}, clipped{}; int maskTop{}, maskLeft{}, maskBottom{}, maskRight{}; uint8_t maskFlags{}, maskDefault{255}; std::optional<PhotoshopArtboardRect> artboard; const PhotoshopArtboardRect* owner{}; std::vector<std::pair<int16_t, uint64_t>> channels; std::vector<uint8_t> typeTool, fill, solidFill, geometry, strokeData, vectorPath; };
             std::vector<Record> records;
             for (int i = 0; i < count; ++i) {
                 Record record; record.top = in.i32(); record.left = in.i32(); record.bottom = in.i32(); record.right = in.i32();
@@ -720,7 +751,7 @@ PsdImport readPsd(const uint8_t* bytes, size_t size,CmykProfilePtr fallback) {
                 if (extraEnd > in.size) extraEnd = in.size;
                 auto maskSize = in.u32(); auto maskAt = in.at;
                 if (maskSize >= 20 && maskAt + maskSize <= extraEnd) {
-                    record.maskTop = in.i32(); record.maskLeft = in.i32(); record.maskBottom = in.i32(); record.maskRight = in.i32(); in.u8(); record.maskFlags = in.u8(); record.hasMask = true;
+                    record.maskTop = in.i32(); record.maskLeft = in.i32(); record.maskBottom = in.i32(); record.maskRight = in.i32(); record.maskDefault = in.u8(); record.maskFlags = in.u8(); record.hasMask = true;
                 }
                 if (maskAt <= extraEnd && maskSize <= extraEnd - maskAt) in.at = maskAt + size_t(maskSize);
                 auto blendSize = in.at + 4 <= extraEnd ? in.u32() : 0; if (in.at <= extraEnd && blendSize <= extraEnd - in.at) in.skip(blendSize); else in.at = extraEnd;
@@ -761,19 +792,25 @@ PsdImport readPsd(const uint8_t* bytes, size_t size,CmykProfilePtr fallback) {
                 if (!record.group || record.hasMask || !record.visible || record.opacity != 255 || r.right<=r.left || r.bottom<=r.top || l < -2147483648. || t < -2147483648. || rr > 2147483647. || b > 2147483647. || rr-l>30000 || b-t>30000 || (rr-l)*(b-t)>100000000)
                     throw std::runtime_error("Unsupported Photoshop artboard bounds or folder properties");
             }
-            if (hasArtboard) {
+            {
                 std::vector<Record*> ancestors;
                 for (auto it=records.rbegin();it!=records.rend();++it) {
                     auto& record=*it;
-                    if (record.closer) { if (ancestors.empty()) throw std::runtime_error("Invalid Photoshop folder hierarchy"); ancestors.pop_back(); continue; }
+                    if (record.closer) {
+                        if (!ancestors.empty()) ancestors.pop_back();
+                        else if (hasArtboard) throw std::runtime_error("Invalid Photoshop folder hierarchy");
+                        continue;
+                    }
                     record.id=newId();
                     if (!ancestors.empty()) { record.parentId=ancestors.back()->id; record.owner=ancestors.back()->owner; }
                     if (record.artboard) { if (record.owner) throw std::runtime_error("Nested Photoshop artboards are unsupported"); record.owner=&*record.artboard; }
                     if (record.group) ancestors.push_back(&record);
                 }
-                if (!ancestors.empty()) throw std::runtime_error("Invalid Photoshop folder hierarchy");
+                if (hasArtboard && !ancestors.empty()) throw std::runtime_error("Invalid Photoshop folder hierarchy");
             }
-            std::vector<std::string> folders;
+            struct ClipBase { std::string id; bool folder{}; };
+            std::unordered_map<std::string,ClipBase> clipBases;
+            std::vector<FolderMask> folderMasks; uint64_t folderMaskPixels=0;
             uint64_t retainedPixels=0,retainedMaskPixels=0,retainedBytes=0;
             for (auto& record : records) {
                 const auto* activeBoard=record.owner;
@@ -838,7 +875,7 @@ PsdImport readPsd(const uint8_t* bytes, size_t size,CmykProfilePtr fallback) {
                 const int decodeMaskHeight = cropMask ? maskCropHeight : int(maskSourceHeight);
                 const uint64_t decodeMaskLeft = cropMask ? maskCropLeft : 0;
                 const uint64_t decodeMaskTop = cropMask ? maskCropTop : 0;
-                const bool maskFits = hasVisibleLayer && (maskSourceFits || maskCropFits);
+                const bool maskFits = (hasVisibleLayer || record.group) && (maskSourceFits || maskCropFits);
                 const bool hasVectorData = !record.fill.empty() || !record.geometry.empty() || !record.strokeData.empty();
                 if (!record.group && !record.closer && !hasVisibleLayer && !hasVectorData && record.typeTool.empty())
                     report += (record.name.empty() ? "Layer" : record.name) + " is outside the document canvas and was skipped.\n";
@@ -862,7 +899,7 @@ PsdImport readPsd(const uint8_t* bytes, size_t size,CmykProfilePtr fallback) {
                     try {
                         uint16_t compression = length >= 2 ? in.u16() : 0;
                         const size_t packed = length >= 2 ? size_t(length - 2) : 0;
-                        if (!record.group && !record.closer && maskFits && id == -2)
+                        if (!record.closer && maskFits && id == -2)
                             maskPlane = decodeChannel(in, uint64_t(maskSourceWidth), uint64_t(maskSourceHeight), decodeMaskLeft, decodeMaskTop, decodeMaskWidth, decodeMaskHeight, compression, int(depth), packed);
                         else if ((sourceFits || cropFits) && hasVisibleLayer && !record.group && !record.closer && (id == 0 || id == 1 || id == 2 || id == -1 || (cmyk && id == 3))) {
                             std::vector<uint16_t> samples;
@@ -878,42 +915,60 @@ PsdImport readPsd(const uint8_t* bytes, size_t size,CmykProfilePtr fallback) {
                     in.at = end;
                 }
                 try {
-                if (record.closer) { if (!hasArtboard && !folders.empty()) folders.pop_back(); continue; }
+                if (record.closer) continue;
+                if (!record.clipped) clipBases[record.parentId] = {};
                 if (!record.group && !hasVisibleLayer && !hasVectorData && record.typeTool.empty()) continue;
                 if (!record.group && !sourceFits && !cropFits && !hasVectorData && record.typeTool.empty()) continue;
                 if (activeBoard && !record.group && hasVisibleLayer && (sourceFits || cropFits) && (red.size()!=decodedPixels || green.size()!=decodedPixels || blue.size()!=decodedPixels) && !hasVectorData && record.typeTool.empty())
                     throw std::runtime_error("Photoshop artboard layer has missing color channels");
                 if(color&&!record.group&&!record.closer&&hasVisibleLayer)convertInks(*color,decodeWidth,red,green,blue,key,red16,green16,blue16,key16);
-                Layer layer; layer.id = hasArtboard ? record.id : newId(); layer.name = record.name.empty() ? "Layer" : record.name; layer.opacity = record.opacity / 255.; layer.blend = record.group ? Blend::Normal : record.blend; layer.group = record.group; layer.visible = record.visible;
+                Layer layer; layer.id = record.id; layer.name = record.name.empty() ? "Layer" : record.name; layer.opacity = record.opacity / 255.; layer.blend = record.group ? Blend::Normal : record.blend; layer.group = record.group; layer.visible = record.visible;
                 layer.transform = record.group
                     ? Transform{double(record.left), double(record.top), double(std::max<int64_t>(sourceWidth, 1)), double(std::max<int64_t>(sourceHeight, 1))}
                     : cropOversizedSource && cropFits
                         ? Transform{double(visibleLeft), double(visibleTop), double(cropWidth), double(cropHeight)}
                         : Transform{double(record.left), double(record.top), double(std::max<int64_t>(sourceWidth, 1)), double(std::max<int64_t>(sourceHeight, 1))};
-                layer.parentId = hasArtboard ? record.parentId : folders.empty() ? std::string{} : folders.back();
+                layer.parentId = record.parentId;
                 if (record.artboard) boards.push_back({layer.id,layer.name,*record.artboard});
-                if (record.group && !hasArtboard) folders.push_back(layer.id);
-                else if ((sourceFits || cropFits) && red.size() == size_t(decodedPixels) && green.size() == red.size() && blue.size() == red.size()) installImage(layer, decodeWidth, decodeHeight, red, green, blue, alpha, red16, green16, blue16, alpha16);
+                if (record.group && !hasArtboard) layer.transform = {0, 0, double(result.document.width), double(result.document.height)};
+                if (!record.group && (sourceFits || cropFits) && red.size() == size_t(decodedPixels) && green.size() == red.size() && blue.size() == red.size()) installImage(layer, decodeWidth, decodeHeight, red, green, blue, alpha, red16, green16, blue16, alpha16);
                 std::string shapeReason;
                 if (!cmyk && !record.group && !record.closer && !record.fill.empty()) shapeReason = convertVectorShape(layer, record.fill, record.geometry, record.vectorPath, record.strokeData, result.document.width, result.document.height);
                 if (!cmyk && !layer.raster && !record.group) { if (auto painted = rasterizeRoundedRect(record.fill, record.geometry, record.strokeData)) { layer.raster = std::move(painted->raster); layer.transform = painted->transform; } }
                 if (!shapeReason.empty()) warnings.push_back(layer.name + (layer.raster ? " stays as pixels: " : " could not be imported: ") + shapeReason + ".");
                 const size_t decodedMaskPixels = size_t(decodeMaskWidth) * size_t(decodeMaskHeight);
-                if (maskFits && maskPlane.size() == decodedMaskPixels) {
-                    if (record.maskFlags & 0x04) for (auto& value : maskPlane) value = uint8_t(255 - value);
+                const bool decodedMask = maskFits && maskPlane.size() == decodedMaskPixels;
+                if (decodedMask && (record.maskFlags & 0x04)) for (auto& value : maskPlane) value = uint8_t(255 - value);
+                const Transform maskArea = cropMask
+                    ? Transform{double(maskVisibleLeft), double(maskVisibleTop), double(maskCropWidth), double(maskCropHeight)}
+                    : Transform{double(record.maskLeft), double(record.maskTop), double(maskSourceWidth), double(maskSourceHeight)};
+                Mask mask; mask.enabled = (record.maskFlags & 0x02) == 0; mask.linked = (record.maskFlags & 0x01) == 0;
+                if (record.group && !hasArtboard && record.hasMask) {
+                    const uint8_t outside = (record.maskFlags & 0x04) ? uint8_t(255 - record.maskDefault) : record.maskDefault;
+                    if (!decodedMask) maskPlane.clear();
+                    if (maskPlane.size() > maxRasterPixels - folderMaskPixels) reportSkippedFolderMask(layer, report, warnings);
+                    else { folderMaskPixels += maskPlane.size(); folderMasks.push_back({result.document.layers.size(), mask, std::move(maskPlane), decodeMaskWidth, maskArea, outside}); }
+                } else if (decodedMask) {
                     auto gray = std::make_shared<GrayRaster>(); gray->width = decodeMaskWidth; gray->height = decodeMaskHeight; gray->pixels = std::move(maskPlane);
-                    Mask mask; mask.raster = std::move(gray); mask.enabled = (record.maskFlags & 0x02) == 0; mask.linked = true;
+                    mask.raster = std::move(gray);
                     if (record.maskLeft != record.left || record.maskTop != record.top || record.maskRight != record.right || record.maskBottom != record.bottom)
-                        mask.placement = cropMask
-                            ? Transform{double(maskVisibleLeft), double(maskVisibleTop), double(maskCropWidth), double(maskCropHeight)}
-                            : Transform{double(record.maskLeft), double(record.maskTop), double(maskSourceWidth), double(maskSourceHeight)};
+                        mask.placement = maskArea;
                     layer.mask = std::move(mask);
                 }
                 if(cmyk&&!record.group&&(hasVectorData||!record.typeTool.empty()))warnings.push_back(layer.name+": CMYK text/vector content remains rasterized.");
                 if (!cmyk && !record.group && !record.typeTool.empty()) { auto imported = readPhotoshopText(record.typeTool.data(), record.typeTool.size()); if (!imported.note.empty()) { report += layer.name + ": " + imported.note; if (imported.note.back() != '\n') report.push_back('\n'); if(activeBoard) warnings.push_back(layer.name + ": " + imported.note); } if (imported.editable) { if (layer.raster) layer.text = imported.text; else { try { auto drawn = text::rasterize(imported.text); layer.text = imported.text; layer.raster = drawn.raster; layer.transform.x = imported.x; layer.transform.y = imported.y; layer.transform.width = drawn.width; layer.transform.height = drawn.height; } catch (const std::exception&) { layer.text.reset(); report += layer.name + ": Editable Photoshop text becomes pixels and can't be retyped.\n"; if(activeBoard) warnings.push_back(layer.name + ": Text could not be made editable."); } } } }
-                if (layer.group || layer.raster || layer.text || layer.mask) result.document.layers.push_back(std::move(layer));
+                if (layer.group || layer.raster || layer.text || layer.mask) {
+                    if (!record.clipped) clipBases[record.parentId] = {layer.id, layer.group};
+                    else if (const auto base = clipBases.find(record.parentId); !hasArtboard && base != clipBases.end()) {
+                        if (layer.group || base->second.folder) report += layer.name + ": clipping with a folder is not supported; it is shown unclipped.\n";
+                        else if (!base->second.id.empty()) layer.maskSourceId = base->second.id;
+                        else { layer.visible = false; report += layer.name + " is clipped to a layer without pixels and was hidden.\n"; }
+                    }
+                    result.document.layers.push_back(std::move(layer));
+                }
                 } catch (const std::exception& error) { if(cmyk||hasArtboard)throw; report += (record.name.empty() ? "Layer" : record.name) + " (" + std::to_string(sourceWidth) + "x" + std::to_string(sourceHeight) + "): " + error.what() + "\n"; }
             }
+            installFolderMasks(result.document, folderMasks, report, warnings);
             in.at = std::max(in.at, infoEnd);
             }
         } catch (const std::exception& error) {

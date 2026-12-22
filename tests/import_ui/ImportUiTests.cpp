@@ -79,7 +79,7 @@ void finish(MainWindow&w){auto*q=ui::ImportQueue::find(&w);require(q,"Missing ac
 QPoint canvasPoint(MainWindow&w,Point p){auto*c=w.canvas();const auto view=c->viewMapping().toView(p);return c->mapTo(&w,QPoint(int(std::round(view.x)),int(std::round(view.y))));}
 enum class PsdFixtureCompression { Raw, PackBits, Zip, ZipPrediction, ZipFixedHuffman, Unsupported };
 using PsdFixtureBlocks=std::vector<std::pair<std::string,std::vector<uint8_t>>>;
-struct PsdFixtureLayer { int top{},left{},bottom{},right{}; std::array<std::vector<uint8_t>,3> channels; std::array<uint8_t,3> solidChannels{}; bool generatedSolid{}; PsdFixtureCompression compression{PsdFixtureCompression::Raw}; std::string name{"Fixture"}; uint8_t opacity{255}; bool hidden{}; PsdFixtureBlocks blocks; std::vector<uint8_t> mask; int maskLeft{},maskTop{},maskRight{},maskBottom{}; };
+struct PsdFixtureLayer { int top{},left{},bottom{},right{}; std::array<std::vector<uint8_t>,3> channels; std::array<uint8_t,3> solidChannels{}; bool generatedSolid{}; PsdFixtureCompression compression{PsdFixtureCompression::Raw}; std::string name{"Fixture"}; uint8_t opacity{255}; bool hidden{}; PsdFixtureBlocks blocks; std::vector<uint8_t> mask; int maskLeft{},maskTop{},maskRight{},maskBottom{}; bool clipped{}; };
 void psdU16(std::vector<uint8_t>& out,uint16_t value){out.push_back(uint8_t(value>>8));out.push_back(uint8_t(value));}
 void psdU32(std::vector<uint8_t>& out,uint32_t value){for(int shift=24;shift>=0;shift-=8)out.push_back(uint8_t(value>>shift));}
 void psdU64(std::vector<uint8_t>& out,uint64_t value){for(int shift=56;shift>=0;shift-=8)out.push_back(uint8_t(value>>shift));}
@@ -144,7 +144,7 @@ std::vector<uint8_t> psdFixture(int documentWidth,int documentHeight,const std::
         psdU32(record,uint32_t(layer.top));psdU32(record,uint32_t(layer.left));psdU32(record,uint32_t(layer.bottom));psdU32(record,uint32_t(layer.right));psdU16(record,layer.mask.empty()?3:4);
         for(int channel=0;channel<3;++channel){auto packed=psdChannelData(layer,size_t(channel),width,height,psb);psdU16(record,uint16_t(channel));if(psb)psdU64(record,uint64_t(packed.size()));else psdU32(record,uint32_t(packed.size()));channelData.push_back(std::move(packed));}
         if(!layer.mask.empty()){std::vector<uint8_t> packed;psdU16(packed,0);packed.insert(packed.end(),layer.mask.begin(),layer.mask.end());psdU16(record,uint16_t(-2));if(psb)psdU64(record,packed.size());else psdU32(record,uint32_t(packed.size()));channelData.push_back(std::move(packed));}
-        record.insert(record.end(),{'8','B','I','M','n','o','r','m'});record.push_back(layer.opacity);record.push_back(0);record.push_back(layer.hidden?0x02:0);record.push_back(0);
+        record.insert(record.end(),{'8','B','I','M','n','o','r','m'});record.push_back(layer.opacity);record.push_back(layer.clipped?1:0);record.push_back(layer.hidden?0x02:0);record.push_back(0);
         std::vector<uint8_t> extra;if(layer.mask.empty())psdU32(extra,0);else{psdU32(extra,20);psdU32(extra,uint32_t(layer.maskTop));psdU32(extra,uint32_t(layer.maskLeft));psdU32(extra,uint32_t(layer.maskBottom));psdU32(extra,uint32_t(layer.maskRight));extra.insert(extra.end(),4,0);}psdU32(extra,0);extra.push_back(uint8_t(layer.name.size()));extra.insert(extra.end(),layer.name.begin(),layer.name.end());while(extra.size()%4)extra.push_back(0);
         for(const auto& [key,data]:layer.blocks){extra.insert(extra.end(),{'8','B','I','M'});extra.insert(extra.end(),key.begin(),key.end());psdU32(extra,uint32_t(data.size()));extra.insert(extra.end(),data.begin(),data.end());if(data.size()%2)extra.push_back(0);}
         psdU32(record,uint32_t(extra.size()));record.insert(record.end(),extra.begin(),extra.end());records.push_back(std::move(record));
@@ -625,6 +625,36 @@ int main(int argc,char**argv){QApplication app(argc,argv);int passed=0,failed=0;
         const auto bytes=psdFixture(20,10,{sectionLayer("end",3),sectionLayer("end",3),pixel,sectionLayer("Folder",1),sectionLayer("Board",1,{{"artb",artboardRect(10,0,18,8)}})});
         const auto imported=imaging::readPsd(bytes.data(),bytes.size());require(imported.artboards.size()==1,"Artboard missing");const auto& layers=imported.artboards[0].document.layers;
         require(layers.size()==2&&layers[1].group&&layers[0].parentId==layers[1].id&&layers[0].transform.x==1,"Nested folder or placement changed");
+    });
+    test("psd_folders_keep_hierarchy_clipping_and_folder_mask",[&]{
+        for(bool psb:{false,true}){
+            auto below=solidPsdLayer(0,0,4,4,10,0,0);below.name="Below";
+            auto inner=solidPsdLayer(1,1,2,2,0,20,0);inner.name="Inner";
+            auto base=solidPsdLayer(0,0,2,1,0,0,30);base.name="Base";
+            auto clipped=solidPsdLayer(0,0,4,4,40,40,0);clipped.name="Clipped";clipped.clipped=true;
+            auto second=solidPsdLayer(0,0,4,4,0,50,50);second.name="Second";second.clipped=true;
+            auto above=solidPsdLayer(3,3,1,1,60,0,60);above.name="Above";
+            auto outer=sectionLayer("Outer",1);outer.maskLeft=1;outer.maskTop=0;outer.maskRight=3;outer.maskBottom=2;outer.mask={255,0,255,0};
+            const auto bytes=psdFixture(4,4,{below,sectionLayer("end",3),sectionLayer("end",3),inner,sectionLayer("Nested",1),base,clipped,second,outer,above},psb);
+            const auto imported=imaging::readPsd(bytes.data(),bytes.size());const auto& layers=imported.document.layers;
+            require(layers.size()==8,"Folder or layer records were lost");
+            const auto named=[&](const char* name)->const Layer&{for(const auto& layer:layers)if(layer.name==name)return layer;throw std::runtime_error(std::string("Layer missing: ")+name);};
+            require(named("Below").parentId.empty()&&named("Above").parentId.empty()&&named("Outer").parentId.empty(),"A root layer moved into a folder");
+            require(named("Outer").group&&named("Nested").group&&named("Nested").parentId==named("Outer").id&&named("Inner").parentId==named("Nested").id,"Nested folder contents were lost");
+            require(named("Base").parentId==named("Outer").id&&named("Clipped").parentId==named("Outer").id&&named("Second").parentId==named("Outer").id,"Folder contents were lost");
+            require(named("Base").maskSourceId.empty()&&named("Clipped").maskSourceId==named("Base").id&&named("Second").maskSourceId==named("Base").id&&named("Above").maskSourceId.empty(),"Clipping stack was lost");
+            const auto& folder=named("Outer");
+            require(folder.mask&&folder.mask->raster&&folder.mask->raster->width==2&&folder.mask->raster->height==2,"Folder mask was lost");
+            require(folder.transform.x==1&&folder.transform.y==0&&folder.transform.width==2&&folder.transform.height==2&&!folder.mask->placement,"Folder mask was misplaced");
+            const auto rendered=SoftwareRenderer{}.render(imported.document,0,0,4,4);
+            require(rendered->pixel(1,0)==Pixel{0,50,50,255}&&rendered->pixel(1,1)==Pixel{0,20,0,255}&&rendered->pixel(0,0)==Pixel{10,0,0,255}&&rendered->pixel(2,1)==Pixel{10,0,0,255}&&rendered->pixel(3,3)==Pixel{60,0,60,255},"Imported folder stack renders differently");
+        }
+        auto lone=solidPsdLayer(0,0,1,1,1,2,3);lone.name="Lone";lone.clipped=true;
+        const auto unbased=psdFixture(1,1,{lone});require(imaging::readPsd(unbased.data(),unbased.size()).document.layers[0].maskSourceId.empty(),"A clipped layer without a base kept a clipping link");
+        auto pixel=solidPsdLayer(0,0,1,1,4,5,6);pixel.name="Pixel";
+        const auto unbalanced=psdFixture(1,1,{pixel,sectionLayer("Stray",1),sectionLayer("end",3)});
+        const auto tolerated=imaging::readPsd(unbalanced.data(),unbalanced.size());
+        require(std::any_of(tolerated.document.layers.begin(),tolerated.document.layers.end(),[](const Layer& layer){return layer.name=="Pixel"&&layer.raster;}),"Unbalanced folder records dropped the layers");
     });
     // Optional ag-psd test/read-write/artboards/src.psd, kept outside this repository.
     if (const auto fixture=qEnvironmentVariable("COMPOSITOR_ARTBOARD_FIXTURE");!fixture.isEmpty()) test("psd_external_artboard_fixture",[&]{
