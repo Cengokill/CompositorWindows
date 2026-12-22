@@ -224,7 +224,8 @@ test("text_goes_to_the_top_of_the_selected_folder",[]{
  const auto loaded=store.load(project).document;check(loaded.layers[4].text&&loaded.layers[4].parentId==outer&&loaded.layers[5].id==empty,"Reopened project lost the text placement");
  action(w,"Undo New Text Layer");check(p.document->layers.size()==6,"Undo did not remove the text");action(w,"Redo New Text Layer");check(p.document==after,"Redo lost the text placement");action(w,"Undo New Text Layer");
  type(inner);check(placed(3,inner),"Text was not placed at the top of the nested folder");action(w,"Undo New Text Layer");
- type(empty);check(placed(5,empty)&&p.document->layers[6].id==top,"Text was not placed inside the empty folder");
+ type(empty);check(placed(5,empty)&&p.document->layers[6].id==top,"Text was not placed inside the empty folder");action(w,"Undo New Text Layer");
+ p.active=outer;p.selected={outer};p.canvas->pointerDown({10,10},{});p.canvas->pointerMove({80,50},{});p.canvas->pointerUp({80,50},{});action(w,"Done");check(placed(4,outer),"Paragraph text was not placed at the top of the selected folder");
 });
 test("text_goes_above_the_layer_active_when_typing_began",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
