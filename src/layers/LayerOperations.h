@@ -13,6 +13,8 @@ struct Limits {std::uint64_t maxWorkingBytes{1200000000};std::function<bool()> c
 SelectionState normalizeSelection(const Document&,SelectionState);
 std::vector<Entry> entries(const Document&,bool topFirst=false,const std::unordered_set<std::string>& collapsed={});
 std::unordered_set<std::string> descendants(const Document&,const std::string&);
+struct Insertion {std::size_t index{};std::string parent;};
+Insertion insertionAbove(const Document&,const std::string& activeId);
 EditResult addGroup(const Document&,SelectionState);
 EditResult group(const Document&,SelectionState);
 bool canPlace(const Document&,const std::string& id,const std::string& parent);

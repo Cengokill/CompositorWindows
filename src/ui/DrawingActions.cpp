@@ -235,12 +235,8 @@ std::optional<PlacedShape> placeShape(const Document& source,const std::string& 
     auto layer=editing::createShapeLayer(rect,style,std::move(name),rasterScale);
     if(!layer)return {};
     if(!layerId.empty())layer->id=layerId;
-    // SelectionClipboard.addPixelLayer inserts immediately above the active
-    // record, including a folder's record; it keeps the existing selection.
     PlacedShape placed{source,layer->id,editing::decodeShapeStyle(layer->shapeJson)};
-    auto& next=placed.document;const auto at=std::find_if(next.layers.begin(),next.layers.end(),[&](const Layer& value){return value.id==activeId;});
-    const auto insertion=at==next.layers.end()?next.layers.size():size_t(at-next.layers.begin())+1;
-    if(at!=next.layers.end())layer->parentId=at->group?at->id:at->parentId;
+    auto& next=placed.document;const auto [insertion,parent]=layers::insertionAbove(next,activeId);layer->parentId=parent;
     next.layers.insert(next.layers.begin()+insertion,std::move(*layer));layers::adoptClipping(next,placed.layerId);validateDocument(next);
     return placed;
 }

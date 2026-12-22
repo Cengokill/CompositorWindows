@@ -669,7 +669,7 @@ void MainWindow::beginText(Point point,bool forceNew,bool extend,int clickCount)
     textSelecting_=false;
     if(textSession_&&!finishText())return;
     auto* project=current();if(!project||!project->document)return;
-    TextSession session;session.owner=project;session.originX=point.x;session.originY=point.y;session.style=textDefaults_;
+    TextSession session;session.owner=project;session.anchorLayerId=project->active;session.originX=point.x;session.originY=point.y;session.style=textDefaults_;
     if(!forceNew){
         for(auto layer=project->document->layers.rbegin();layer!=project->document->layers.rend();++layer){
             if(layer->group||!layer->text||!shown(*project->document,layer->id)||!containsText(layer->transform,point))continue;
@@ -789,7 +789,7 @@ void MainWindow::beginParagraph(Point start,Point end){
     if(!canEditLayers()||!current()||!current()->document)return;
     if(textSession_&&!finishText())return;
     auto* project=current();if(!project||!project->document)return;
-    TextSession session;session.owner=project;session.originX=std::min(start.x,end.x);session.originY=std::min(start.y,end.y);session.style=textDefaults_;
+    TextSession session;session.owner=project;session.anchorLayerId=project->active;session.originX=std::min(start.x,end.x);session.originY=std::min(start.y,end.y);session.style=textDefaults_;
     session.style.value.clear();session.style.colorRuns.clear();session.style.fontRuns.clear();session.style.value=kPlaceholderText;
     session.style.red=foreground_.redF();session.style.green=foreground_.greenF();session.style.blue=foreground_.blueF();session.style.alpha=foreground_.alphaF();
     session.style.boxWidth=std::clamp(std::abs(end.x-start.x),16.,30000.);session.style.boxHeight=std::clamp(std::abs(end.y-start.y),16.,30000.);
@@ -826,7 +826,7 @@ bool MainWindow::finishText(){
             if(blank){clear();if(project==current())refresh(false,false);return true;}
             if(!text::textRunsValid(session.style))throw std::runtime_error("Invalid text");
             auto drawn=text::rasterize(session.style);
-            commit("New Text Layer",[&](Document& document){Layer layer;layer.id=newId();layer.name=layerNameFor(session.style.value);layer.text=session.style;layer.raster=drawn.raster;layer.transform={session.originX,session.originY,double(drawn.width),double(drawn.height)};document.layers.push_back(std::move(layer));project->active=document.layers.back().id;project->selected={project->active};project->maskSelected=false;});
+            commit("New Text Layer",[&](Document& document){Layer layer;layer.id=newId();layer.name=layerNameFor(session.style.value);layer.text=session.style;layer.raster=drawn.raster;layer.transform={session.originX,session.originY,double(drawn.width),double(drawn.height)};const auto [insertion,parent]=layers::insertionAbove(document,session.anchorLayerId);layer.parentId=parent;const auto id=layer.id;document.layers.insert(document.layers.begin()+insertion,std::move(layer));layers::adoptClipping(document,id);project->active=id;project->selected={id};project->maskSelected=false;});
         }else{
             auto found=std::find_if(project->document->layers.begin(),project->document->layers.end(),[&](const Layer& layer){return layer.id==session.layerId;});
             if(found==project->document->layers.end()){clear();if(project==current())refresh(false,false);return true;}
