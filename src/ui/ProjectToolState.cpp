@@ -60,7 +60,7 @@ void MainWindow::captureToolState(EditorProject& project) const {
     state.tool=tool_;state.foreground=foreground_;state.background=background_;
     state.brushMode=brushMode_;
     state.brushSettings=brushSettings_;state.cloneSettings=cloneSettings_;state.blurSettings=blurSettings_;state.healingMode=healingMode_;
-    state.gradientSettings=gradientSettings_;state.shapeStyle=shapeStyle_;
+    state.gradientSettings=gradientSettings_;state.shapeStyle=shapeStyle_;state.shapeFillChoice=shapeFillChoice_;
     state.ellipse=ellipse_;state.selectionAntialias=selectionAntialias_;state.selectionMode=selectionMode_;
     state.cropRatioChoice=cropRatioChoice_;state.lassoKind=lassoKind_;
     state.selectionModifyAmount=selectionModifyAmount_;
@@ -75,7 +75,7 @@ void MainWindow::restoreToolState(const EditorProject& project) {
     tool_=state.tool;foreground_=state.foreground;background_=state.background;
     brushMode_=state.brushMode;
     brushSettings_=state.brushSettings;cloneSettings_=state.cloneSettings;blurSettings_=state.blurSettings;healingMode_=state.healingMode;
-    gradientSettings_=state.gradientSettings;shapeStyle_=state.shapeStyle;
+    gradientSettings_=state.gradientSettings;shapeStyle_=state.shapeStyle;shapeFillChoice_=state.shapeFillChoice;
     ellipse_=state.ellipse;selectionAntialias_=state.selectionAntialias;selectionMode_=state.selectionMode;
     cropRatioChoice_=state.cropRatioChoice;lassoKind_=state.lassoKind;
     selectionModifyAmount_=state.selectionModifyAmount;

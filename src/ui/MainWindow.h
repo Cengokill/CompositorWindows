@@ -185,6 +185,7 @@ private:
     QColor background_{Qt::white};
     editing::GradientSettings gradientSettings_;
     editing::ShapeStyle shapeStyle_;
+    std::optional<ShapeFillChoice> shapeFillChoice_;
     // The layer whose style shapeStyle_ last loaded, and the stored style it matched; the bar reloads when either changes (e.g. undo).
     std::string shapeStyleLayer_;
     editing::ShapeStyle shapeStyleSynced_;
@@ -391,6 +392,7 @@ private:
     std::optional<double> cropRatio();
     void changeCropRatio();
     void cancelShape();
+    QColor nextShapeFill();
     void refreshShapePreview();
     void refreshShapeControls();
     void applyShapeStyleToSelection(std::optional<bool> smoothing={},std::optional<QColor> fill={});

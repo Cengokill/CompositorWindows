@@ -128,17 +128,16 @@ void MainWindow::setupDrawingActions(){
     ui::addToolbarTitle(bar,"Shape","shapeTitle");
     auto*kind=new ui::SegmentedControl({"Rectangle","Ellipse","Line"});kind->setObjectName("shapeKind");kind->setAccessibleName("Shape kind");bar->addWidget(kind);kind->changed=[this](int i){if(refreshing_)return;cancelShape();shapeStyle_.kind=editing::ShapeKind(i);applyShapeStyleToSelection();finishShapeStyleEdit();refresh(false,false);};
     const auto shapeNumber=[this](const char* objectName,const char* accessibleName,double minimum,double maximum,int decimals){auto*field=ui::makeNumberField(minimum,maximum,minimum,accessibleName,decimals);field->setObjectName(objectName);field->releaseFocus=[this]{if(canvas())canvas()->setFocus();};connect(field,&QDoubleSpinBox::editingFinished,this,[this]{finishShapeStyleEdit();});return field;};
-    // The fill well edits the selected shape; with none selected it sets the color of the next shape, like the Brush color.
     auto*fill=new ui::ColorWell;fill->setObjectName("shapeFillColor");fill->setAccessibleName("Shape color");
     connect(fill,&QAbstractButton::clicked,this,[this]{
         const auto* layer=active();
         const bool shapeLayer=layer&&!layer->shapeJson.empty();
-        QColor initial=foreground_;
+        QColor initial=nextShapeFill();
         if(shapeLayer){const auto stored=editing::decodeShapeStyle(layer->shapeJson);initial=QColor::fromRgbF(stored.red,stored.green,stored.blue);}
         const auto color=QColorDialog::getColor(initial,this,"Fill color");
         if(!color.isValid())return;
-        if(shapeLayer){background_=color;finishShapeStyleEdit();applyShapeStyleToSelection(std::nullopt,color);finishShapeStyleEdit();}
-        else foreground_=color;
+        if(shapeLayer){finishShapeStyleEdit();applyShapeStyleToSelection(std::nullopt,color);finishShapeStyleEdit();shapeFillChoice_=ShapeFillChoice{color,foreground_};}
+        else{foreground_=color;shapeFillChoice_.reset();}
         refreshGradient();refresh(false,false);
     });
     ui::addToolbarGroup(bar,{ui::makeCaption("Fill"),fill},"shapeFillGroup");
@@ -182,7 +181,7 @@ void MainWindow::setupDrawingActions(){
             if(style.kind!=editing::ShapeKind::Rectangle)style.smoothing=false;
             else if(stored.kind==editing::ShapeKind::Rectangle)style.smoothing=stored.smoothing;
             if(style.kind==editing::ShapeKind::Line)style.strokeEnabled=false;
-            style.red=foreground_.redF();style.green=foreground_.greenF();style.blue=foreground_.blueF();
+            const auto color=nextShapeFill();style.red=color.redF();style.green=color.greenF();style.blue=color.blueF();
             *active()=editing::restyleShape(*active(),style);
         });
     });
@@ -241,13 +240,17 @@ std::optional<PlacedShape> placeShape(const Document& source,const std::string& 
     return placed;
 }
 }
+QColor MainWindow::nextShapeFill(){
+    if(shapeFillChoice_&&shapeFillChoice_->foreground.rgb()!=foreground_.rgb())shapeFillChoice_.reset();
+    return shapeFillChoice_?shapeFillChoice_->fill:foreground_;
+}
 void MainWindow::refreshShapePreview(){
     auto* project=current();if(!project||!project->canvas)return;
     std::shared_ptr<const Document> preview;
     if(const auto rect=visibleShapeDraft();rect&&project->document){
         const double longest=std::max({rect->width,rect->height,1.});
         try{
-            if(auto placed=placeShape(*project->document,project->active,*rect,shapeDraftStyle_,foreground_,"Shape preview",shapeDraftId_,std::min({1.,project->canvas->zoom,2048/longest})))
+            if(auto placed=placeShape(*project->document,project->active,*rect,shapeDraftStyle_,nextShapeFill(),"Shape preview",shapeDraftId_,std::min({1.,project->canvas->zoom,2048/longest})))
                 preview=std::make_shared<const Document>(std::move(placed->document));
         }catch(const std::exception& error){statusBar()->showMessage(error.what());}
     }
@@ -317,7 +320,7 @@ bool MainWindow::updateDrawing(Point point,Qt::KeyboardModifiers modifiers,bool 
     if(!finish){refresh(false,false);return true;}
     const auto rect=*shapeDraftRect_;const auto style=shapeDraftStyle_;cancelShape();
     if(!canEditLayers()){refresh(false,false);return true;}
-    auto placed=placeShape(*p->document,p->active,rect,style,foreground_,editing::nextShapeName(*p->document,style.kind),{},1);
+    auto placed=placeShape(*p->document,p->active,rect,style,nextShapeFill(),editing::nextShapeName(*p->document,style.kind),{},1);
     if(!placed){refresh(false,false);return true;}
     auto next=std::move(placed->document);auto activeId=std::move(placed->layerId);
     auto selected=std::vector<std::string>{activeId};
@@ -363,7 +366,6 @@ void MainWindow::refreshShapeControls(){
     }
     const bool controls=tool_==Tool::Shape||(shapeLayer&&!gradientTool&&tool_!=Tool::Crop);
     for(const char* name:{"shapeTitle","shapeFillGroup","shapeRestyleButton"})if(auto* control=findChild<QWidget*>(name))setToolbarControlVisible(bar,control,controls);
-    if(auto* fill=dynamic_cast<ui::ColorWell*>(findChild<QAbstractButton*>("shapeFillColor")))fill->setColor(shapeLayer?QColor::fromRgbF(shapeStyle_.red,shapeStyle_.green,shapeStyle_.blue):foreground_);
     if(auto* kind=ui::findSegmentedControl(this,"shapeKind")){kind->setCurrentIndex(int(shapeStyle_.kind));setToolbarControlVisible(bar,kind,controls);}
     const bool rectangleControls=controls&&shapeStyle_.kind==editing::ShapeKind::Rectangle;
     const bool lineControls=controls&&shapeStyle_.kind==editing::ShapeKind::Line;
@@ -399,7 +401,6 @@ void MainWindow::refreshShapeControls(){
     refreshShapePreview();
 }
 // Bar controls edit a selected shape directly and keep its fill, unlike Update Shape Style.
-// fill is only for a confirmed background colour while the Shape tool is active.
 void MainWindow::applyShapeStyleToSelection(std::optional<bool> smoothing,std::optional<QColor> fill){
     if(!shapeDraftId_.empty()||!active()||active()->shapeJson.empty()||!canEditLayers())return;
     const auto stored=editing::decodeShapeStyle(active()->shapeJson);
