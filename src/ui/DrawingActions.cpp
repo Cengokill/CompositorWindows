@@ -132,6 +132,7 @@ void MainWindow::setupDrawingActions(){
     connect(fill,&QAbstractButton::clicked,this,[this]{
         const auto* layer=active();
         const bool shapeLayer=layer&&!layer->shapeJson.empty();
+        if(shapeLayer&&!canEditLayers())return;
         QColor initial=nextShapeFill();
         if(shapeLayer){const auto stored=editing::decodeShapeStyle(layer->shapeJson);initial=QColor::fromRgbF(stored.red,stored.green,stored.blue);}
         const auto color=QColorDialog::getColor(initial,this,"Fill color");
