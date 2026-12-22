@@ -3,6 +3,9 @@
 #include "imaging/wic_codec.h"
 #include "imaging/hdr_codec.h"
 #include "imaging/cmyk.h"
+#include "imaging/psd/PsdDocument.h"
+#include "imaging/psd/PsdWriter.h"
+#include "core/DeepImage.h"
 #include "../cmyk/ProfileFixture.h"
 #include <QCoreApplication>
 #include <QTemporaryDir>
@@ -435,4 +438,190 @@ void layer_png_cancel_deep(){
     only(temp,2);
 }
 
-int main(int argc,char**argv){QCoreApplication app(argc,argv);const auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);try{REQUIRE(SUCCEEDED(hr));std::map<std::string,void(*)()> tests{{"reduce_noise_partition",reduce_noise_partition},{"layer_png_isolation",layer_png_isolation},{"layer_png_trim_deep",layer_png_trim_deep},{"layer_png_cancel_atomic",layer_png_cancel_atomic},{"layer_png_cancel_deep",layer_png_cancel_deep},{"sharpen_partition",sharpen_partition},{"lens_inactive_large",lens_inactive_large},{"lens_partition",lens_partition},{"tonal_partition",tonal_partition},{"vignette_partition",vignette_partition},{"channel_pack",channel_pack},{"extent_guard",extent_guard},{"row_png",row_png},{"png_options",png_options},{"large_png_interlaced",large_png_interlaced},{"deep_png_interlaced",deep_png_interlaced},{"canonical_partition",canonical_partition},{"jpeg_matte_preview",jpeg_matte_preview},{"jpeg_modes",jpeg_modes},{"jpeg_large_standard",[]{large_jpeg_mode(JpegMode::Standard);}},{"jpeg_large_optimized",[]{large_jpeg_mode(JpegMode::Optimized);}},{"jpeg_large_progressive",[]{large_jpeg_mode(JpegMode::Progressive);}},{"cancel_atomic",cancel_atomic},{"row_failure_atomic",row_failure_atomic},{"copy_atomic",copy_atomic},{"pdf_page_size",pdf_page_size},{"pdf_scale_background",pdf_scale_background},{"pdf_scale_stripes",pdf_scale_stripes},{"pdf_cancel_atomic",pdf_cancel_atomic},{"large_pdf",large_pdf},{"large_blank",[]{large(false);}},{"large_narrow",[]{large(true);}}};REQUIRE(argc==2&&tests.contains(argv[1]));tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";CoUninitialize();return 0;}catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<"\n";if(SUCCEEDED(hr))CoUninitialize();return 1;}}
+struct PsdBytes {
+    std::vector<uint8_t> data; size_t at{};
+    uint32_t u8(){REQUIRE(at<data.size());return data[at++];}
+    uint32_t u16(){const auto high=u8();return (high<<8)|u8();}
+    uint32_t u32(){const auto high=u16();return (high<<16)|u16();}
+    std::string ascii(size_t count){std::string text;for(size_t i=0;i<count;++i)text.push_back(char(u8()));return text;}
+    void skip(size_t count){REQUIRE(count<=data.size()-at);at+=count;}
+};
+struct PsdRecord {
+    int top{},left{},bottom{},right{},opacity{},clipping{},flags{},section{},maskTop{},maskLeft{},maskBottom{},maskRight{},maskDefault{},maskFlags{};
+    bool mask{}; std::string blend,name; std::u16string unicode;
+    std::vector<std::pair<int,uint32_t>> channels; std::map<int,std::vector<uint16_t>> planes;
+};
+struct PsdFile {
+    int width{},height{},depth{}; bool deepBlock{}; double resolution{}; size_t profileBytes{};
+    std::vector<PsdRecord> records; std::array<std::vector<uint16_t>,4> composite;
+};
+std::vector<uint16_t> psdRows(PsdBytes& in,size_t width,size_t height,int depth,bool compressed,const std::vector<uint32_t>& counts){
+    std::vector<uint16_t> out;
+    if(!compressed){for(size_t i=0;i<width*height;++i)out.push_back(uint16_t(depth==16?in.u16():in.u8()));return out;}
+    REQUIRE(depth==8);
+    for(size_t y=0;y<height;++y){const auto end=in.at+counts[y];const auto before=out.size();
+        while(in.at<end){const int header=int8_t(in.u8());if(header>=0)for(int i=0;i<=header;++i)out.push_back(uint16_t(in.u8()));else{REQUIRE(header!=-128);const auto value=in.u8();out.insert(out.end(),size_t(1-header),uint16_t(value));}}
+        REQUIRE(in.at==end&&out.size()==before+width);
+    }
+    return out;
+}
+std::vector<uint16_t> psdChannel(PsdBytes& in,size_t width,size_t height,int depth){
+    const auto compression=in.u16();REQUIRE(compression<=1);std::vector<uint32_t> counts;
+    if(compression==1)for(size_t y=0;y<height;++y)counts.push_back(in.u16());
+    return psdRows(in,width,height,depth,compression==1,counts);
+}
+PsdFile parsePsd(const std::filesystem::path& name){
+    PsdBytes in{bytes(name)};PsdFile file;
+    REQUIRE(in.ascii(4)=="8BPS"&&in.u16()==1);in.skip(6);REQUIRE(in.u16()==4);file.height=int(in.u32());file.width=int(in.u32());file.depth=int(in.u16());REQUIRE(in.u16()==3&&in.u32()==0);
+    const auto resourceBytes=in.u32();const auto resourceEnd=in.at+resourceBytes;
+    while(in.at<resourceEnd){REQUIRE(in.ascii(4)=="8BIM");const auto id=in.u16();REQUIRE(in.u16()==0);const auto length=in.u32();const auto next=in.at+length+length%2;
+        if(id==1005){file.resolution=in.u32()/65536.;}else if(id==1039)file.profileBytes=length;in.at=next;}
+    REQUIRE(in.at==resourceEnd);
+    const auto sectionBytes=in.u32();const auto sectionEnd=in.at+sectionBytes;
+    auto infoBytes=in.u32();
+    if(file.depth==16){REQUIRE(infoBytes==0&&in.u32()==0&&in.ascii(8)=="8BIMLr16");infoBytes=in.u32();file.deepBlock=true;REQUIRE(infoBytes%4==0);}
+    const auto infoEnd=in.at+infoBytes;
+    const int count=-int(int16_t(in.u16()));REQUIRE(count>=0);
+    file.records.resize(size_t(count));
+    for(auto& record:file.records){
+        record.top=int(in.u32());record.left=int(in.u32());record.bottom=int(in.u32());record.right=int(in.u32());
+        for(auto channels=in.u16();channels;--channels){const int id=int16_t(in.u16());record.channels.push_back({id,in.u32()});}
+        REQUIRE(in.ascii(4)=="8BIM");record.blend=in.ascii(4);record.opacity=int(in.u8());record.clipping=int(in.u8());record.flags=int(in.u8());REQUIRE(in.u8()==0);
+        const auto extraBytes=in.u32();const auto extraEnd=in.at+extraBytes;
+        const auto maskBytes=in.u32();REQUIRE(maskBytes==0||maskBytes==20);
+        if(maskBytes){record.mask=true;record.maskTop=int(in.u32());record.maskLeft=int(in.u32());record.maskBottom=int(in.u32());record.maskRight=int(in.u32());record.maskDefault=int(in.u8());record.maskFlags=int(in.u8());in.skip(2);}
+        REQUIRE(in.u32()==0);const auto length=in.u8();record.name=in.ascii(length);in.skip((4-(length+1)%4)%4);
+        while(in.at<extraEnd){REQUIRE(in.ascii(4)=="8BIM");const auto key=in.ascii(4);const auto size=in.u32();const auto next=in.at+size;
+            if(key=="luni")for(auto units=in.u32();units;--units)record.unicode.push_back(char16_t(in.u16()));
+            else if(key=="lsct"){record.section=int(in.u32());if(size==12)REQUIRE(in.ascii(8)=="8BIMpass");}
+            in.at=next;}
+        REQUIRE(in.at==extraEnd);
+    }
+    for(auto& record:file.records)for(const auto& [id,length]:record.channels){
+        const auto end=in.at+length;const bool mask=id==-2;
+        const int width=mask?record.maskRight-record.maskLeft:record.right-record.left,height=mask?record.maskBottom-record.maskTop:record.bottom-record.top;
+        record.planes[id]=psdChannel(in,size_t(width),size_t(height),file.depth);REQUIRE(in.at==end);
+    }
+    REQUIRE(in.at<=infoEnd&&infoEnd-in.at<4);in.at=infoEnd;
+    if(file.depth==8)REQUIRE(in.u32()==0);
+    REQUIRE(in.at==sectionEnd);
+    const auto compression=in.u16();std::vector<uint32_t> counts;
+    if(compression==1)for(size_t y=0;y<size_t(file.height)*4;++y)counts.push_back(in.u16());
+    for(size_t c=0;c<4;++c){const std::vector<uint32_t> plane=compression==1?std::vector<uint32_t>(counts.begin()+std::ptrdiff_t(c*size_t(file.height)),counts.begin()+std::ptrdiff_t((c+1)*size_t(file.height))):std::vector<uint32_t>{};
+        file.composite[c]=psdRows(in,size_t(file.width),size_t(file.height),file.depth,compression==1,plane);}
+    REQUIRE(in.at==in.data.size());
+    return file;
+}
+std::shared_ptr<const Raster> speckled(int width,int height){std::vector<uint8_t> source(size_t(width)*height*4);pattern()(0,uint32_t(height),source,size_t(width)*4);return Raster::fromRgba(width,height,source.data(),size_t(width)*4);}
+std::shared_ptr<const GrayRaster> gray(int width,int height,std::vector<uint8_t> values){return std::make_shared<GrayRaster>(GrayRaster{width,height,std::move(values)});}
+Layer pixels(const char* name,Transform transform,std::shared_ptr<const Raster> raster){Layer layer;layer.id=newId();layer.name=name;layer.transform=transform;layer.raster=std::move(raster);return layer;}
+Layer folder(const char* name,const Document& d){Layer layer;layer.id=newId();layer.name=name;layer.group=true;layer.transform={0,0,double(d.width),double(d.height)};return layer;}
+Document layered(){
+    auto d=blank(32,24);d.resolution=144;
+    d.layers.push_back(pixels("Background",{0,0,32,24},Raster::filled(32,24,{40,60,80,255})));
+    auto outer=folder("Outer",d);outer.mask=Mask{gray(2,1,{255,40})};
+    auto inner=folder("Inner",d);inner.parentId=outer.id;inner.opacity=.6;
+    auto base=pixels("Base",{3,4,13,9},speckled(13,9));base.parentId=inner.id;base.opacity=.8;base.blend=Blend::Screen;base.mask=Mask{gray(3,2,{255,128,0,64,255,200})};
+    auto clipped=pixels("Clipped",{0,0,32,24},Raster::filled(32,24,{150,20,30,200}));clipped.parentId=inner.id;clipped.maskSourceId=base.id;clipped.blend=Blend::Multiply;
+    auto hidden=pixels("H\xC3\xA9llo \xE2\x80\x94 \xCE\xA9",{1,1,4,4},Raster::filled(4,4,{0,255,0,255}));hidden.parentId=inner.id;hidden.visible=false;
+    d.layers.push_back(outer);d.layers.push_back(inner);d.layers.push_back(base);d.layers.push_back(clipped);d.layers.push_back(hidden);
+    d.layers.push_back(pixels("Rotated",{18,5,8,4,90,true,false},speckled(8,4)));
+    auto outline=pixels("Outline",{22,14,6,6},Raster::filled(6,6,{200,200,0,255}));outline.effects.specified=true;outline.effects.stroke.enabled=true;outline.effects.stroke.size=2;outline.effects.stroke.color={0,0,0,255};
+    d.layers.push_back(outline);
+    auto off=pixels("Off",{4,15,8,6},Raster::filled(8,6,{90,0,90,180}));off.mask=Mask{gray(2,2,{0,255,255,0}),false,false};
+    d.layers.push_back(off);
+    d.layers.push_back(pixels("Empty",{2,2,4,4},Raster::filled(4,4,{})));
+    return d;
+}
+std::string tree(const Document& d,const std::string& parent={}){
+    std::string out;
+    for(const auto& layer:d.layers)if(layer.parentId==parent){
+        std::string base;for(const auto& other:d.layers)if(other.id==layer.maskSourceId)base=other.name;
+        out+=layer.name+"|"+(layer.group?"folder":"layer")+"|"+(layer.visible?"shown":"hidden")+"|"+std::to_string(std::lround(layer.opacity*255))+"|"+std::to_string(int(layer.blend))+"|"+base+"|"+(layer.mask?std::string(layer.mask->enabled?"mask":"off")+(layer.mask->linked?"":" unlinked"):std::string())+"{"+(layer.group?tree(d,layer.id):std::string())+"}";
+    }
+    return out;
+}
+void same(const Document& expected,const Document& actual,int tolerance){
+    const auto a=SoftwareRenderer().render(expected,0,0,expected.width,expected.height)->rgba(),b=SoftwareRenderer().render(actual,0,0,actual.width,actual.height)->rgba();
+    REQUIRE(a.size()==b.size());for(size_t i=0;i<a.size();++i)REQUIRE(std::abs(int(a[i])-int(b[i]))<=tolerance);
+}
+const Layer& named(const Document& d,const char* name){for(const auto& layer:d.layers)if(layer.name==name)return layer;throw std::runtime_error(std::string("Missing layer ")+name);}
+void psd_roundtrip(){
+    QTemporaryDir temp;auto target=path(temp,"layers.psd");const auto d=layered();const auto before=d;StreamExportLimits limits;limits.stripeRows=5;uint32_t done=0,total=0;
+    const auto result=exportPsdAtomic(d,target,{},limits,[&](uint32_t completed,uint32_t all){REQUIRE(completed>done&&completed<=all);done=completed;total=all;});
+    REQUIRE(d==before&&done==total&&total>0&&result.encodedBytes==bytes(target).size()&&result.preview.width==32&&result.preview.height==24);
+    const auto imported=readPsd(target);
+    REQUIRE(tree(imported.document)==tree(d)&&imported.report.find("became Normal")==std::string::npos);
+    REQUIRE(named(imported.document,"Outline").effects==LayerEffects{}&&named(imported.document,"Outline").raster->width>6);
+    same(d,imported.document,2);only(temp,1);
+}
+void psd_structure(){
+    QTemporaryDir temp;auto target=path(temp,"structure.psd");const auto d=layered();StreamExportLimits limits;limits.stripeRows=7;exportPsdAtomic(d,target,{},limits);
+    const auto file=parsePsd(target);
+    REQUIRE(file.width==32&&file.height==24&&file.depth==8&&!file.deepBlock&&file.resolution==144&&file.profileBytes>128);
+    const std::vector<std::string> order{"Background","</Layer group>","</Layer group>","Base","Clipped","H?llo ? ?","Inner","Outer","Rotated","Outline","Off","Empty"};
+    REQUIRE(file.records.size()==order.size());for(size_t i=0;i<order.size();++i)REQUIRE(file.records[i].name==order[i]);
+    const auto& background=file.records[0];REQUIRE(background.blend=="norm"&&background.opacity==255&&!background.mask&&background.right==32&&background.bottom==24);
+    REQUIRE(file.records[1].section==3&&file.records[2].section==3&&file.records[6].section==1&&file.records[7].section==1&&file.records[6].blend=="pass"&&file.records[6].opacity==153);
+    REQUIRE(file.records[3].blend=="scrn"&&file.records[3].opacity==204&&file.records[3].clipping==0&&file.records[4].blend=="mul "&&file.records[4].clipping==1);
+    REQUIRE(file.records[5].unicode==u"H\u00e9llo \u2014 \u03a9"&&(file.records[5].flags&2)&&!(file.records[4].flags&2));
+    const auto& outer=file.records[7];REQUIRE(outer.mask&&outer.maskDefault==0&&outer.maskLeft==0&&outer.maskTop==0&&outer.maskRight==32&&outer.maskBottom==24);
+    REQUIRE(!file.records[9].mask&&file.records[10].mask&&file.records[10].maskFlags==3);
+    REQUIRE(file.records[8].right-file.records[8].left==4&&file.records[8].bottom-file.records[8].top==8);
+    const auto canvas=SoftwareRenderer().render(d,0,0,d.width,d.height)->rgba();
+    for(size_t i=0;i<size_t(32)*24;++i){const unsigned a=canvas[i*4+3];for(size_t c=0;c<3;++c)REQUIRE(file.composite[c][i]==(a?std::min(255u,(canvas[i*4+c]*255u+a/2)/a):0u));REQUIRE(file.composite[3][i]==a);}
+    for(size_t i=0;i<size_t(32)*24;++i)REQUIRE(background.planes.at(0)[i]==40&&background.planes.at(1)[i]==60&&background.planes.at(2)[i]==80&&background.planes.at(-1)[i]==255);
+}
+void psd_sixteen_bit(){
+    QTemporaryDir temp;auto target=path(temp,"deep.psd");auto d=blank(3,2);
+    auto deep=std::make_shared<DeepImage>();deep->width=3;deep->height=2;deep->samples={65535,0,1,65535,12345,23456,34567,65535,1,2,3,4,0,0,0,0,30000,20000,10000,40000,65535,65535,65535,65535};
+    auto layer=pixels("Deep",{0,0,3,2},rasterFromDeep(*deep));layer.deep=deep;layer.mask=Mask{gray(3,2,{255,255,128,255,0,255})};d.layers.push_back(layer);
+    auto flatLayer=pixels("Eight",{1,1,1,1},Raster::filled(1,1,{10,20,30,255}));flatLayer.visible=false;d.layers.push_back(flatLayer);
+    exportPsdAtomic(d,target);const auto file=parsePsd(target);
+    REQUIRE(file.depth==16&&file.deepBlock&&file.records.size()==2);
+    const auto& record=file.records[0];REQUIRE(record.left==0&&record.top==0&&record.right==3&&record.bottom==2);
+    for(size_t i=0;i<6;++i){const unsigned a=deep->samples[i*4+3];REQUIRE(record.planes.at(-1)[i]==a);for(int c=0;c<3;++c)REQUIRE(record.planes.at(c)[i]==(a?std::min(65535u,(deep->samples[i*4+size_t(c)]*65535u+a/2)/a):0u));}
+    REQUIRE(record.planes.at(-2)[2]==128*257&&record.planes.at(-2)[4]==0&&record.planes.at(-2)[0]==65535);
+    const auto& eight=file.records[1];REQUIRE(eight.planes.at(0)==std::vector<uint16_t>{2570}&&eight.planes.at(1)==std::vector<uint16_t>{5140}&&eight.planes.at(2)==std::vector<uint16_t>{7710});
+    const auto flat=flatDeepCanvas(d,{});REQUIRE(bool(flat));
+    for(size_t i=0;i<6;++i){const unsigned a=flat->samples[i*4+3];REQUIRE(file.composite[3][i]==a);for(int c=0;c<3;++c)REQUIRE(file.composite[size_t(c)][i]==(a?std::min(65535u,(flat->samples[i*4+size_t(c)]*65535u+a/2)/a):0u));}
+    const auto imported=readPsd(target);const auto& back=named(imported.document,"Deep");REQUIRE(back.deep&&back.mask&&back.deep->samples.size()==deep->samples.size());for(size_t i=0;i<deep->samples.size();++i)REQUIRE(std::abs(int(back.deep->samples[i])-int(deep->samples[i]))<=1);
+    auto scaled=d;scaled.layers[0].transform={0,0,6,4};scaled.width=6;scaled.height=4;exportPsdAtomic(scaled,target);const auto large=parsePsd(target);REQUIRE(large.depth==16&&large.records[0].right==6&&large.composite[3].size()==24);
+}
+void psd_notes_clipping(){
+    QTemporaryDir temp;auto target=path(temp,"notes.psd");auto d=blank(8,8);
+    d.layers.push_back(pixels("Base",{0,0,4,8},Raster::filled(4,8,{255,255,255,255})));
+    d.layers.push_back(pixels("Between",{0,0,1,1},Raster::filled(1,1,{9,9,9,255})));
+    auto distant=pixels("Far",{0,0,8,8},Raster::filled(8,8,{200,0,0,255}));distant.maskSourceId=d.layers[0].id;d.layers.push_back(distant);
+    auto title=pixels("Title",{5,1,2,2},Raster::filled(2,2,{0,0,0,255}));title.text=TextContent{"Hello"};d.layers.push_back(title);
+    auto shape=pixels("Box",{5,4,2,2},Raster::filled(2,2,{0,90,0,255}));shape.shapeJson="{}";d.layers.push_back(shape);
+    auto glow=pixels("Glow",{6,6,1,1},Raster::filled(1,1,{0,0,90,255}));glow.effects.specified=true;glow.effects.colorOverlay.enabled=true;d.layers.push_back(glow);
+    Layer adjustment;adjustment.id=newId();adjustment.name="Grain";adjustment.adjustmentJson=effects::defaultAdjustmentJson("Grain");d.layers.push_back(adjustment);
+    const auto notes=psdExportNotes(d);
+    const std::vector<std::string> expected{"Text drawn as pixels: \xE2\x80\x9CTitle\xE2\x80\x9D","Shapes drawn as pixels: \xE2\x80\x9C" "Box\xE2\x80\x9D","Effects drawn into the pixels: \xE2\x80\x9CGlow\xE2\x80\x9D","Adjustment layers left out: \xE2\x80\x9CGrain\xE2\x80\x9D","Clipping drawn into the pixels: \xE2\x80\x9C" "Far\xE2\x80\x9D"};
+    REQUIRE(notes==expected);
+    REQUIRE(psdExportNotes(layered())==std::vector<std::string>{"Effects drawn into the pixels: \xE2\x80\x9COutline\xE2\x80\x9D"});
+    d.layers[3].text.reset();d.layers[4].shapeJson.clear();
+    exportPsdAtomic(d,target);const auto file=parsePsd(target);
+    REQUIRE(file.records.size()==6&&std::none_of(file.records.begin(),file.records.end(),[](const PsdRecord& r){return r.name=="Grain";}));
+    const auto& baked=file.records[2];REQUIRE(baked.name=="Far"&&baked.clipping==0&&baked.left==0&&baked.right==4&&baked.top==0&&baked.bottom==8);
+    auto concealed=d;concealed.layers[0].visible=false;exportPsdAtomic(concealed,target);REQUIRE((parsePsd(target).records[2].flags&2)!=0);exportPsdAtomic(d,target);
+    auto bright=blank(1,1);auto glare=pixels("Glare",{0,0,1,1},Raster::filled(1,1,{255,255,255,255}));auto values=makeDeep(1,1);values->setPixel(0,0,{2.f,1.f,.5f,1.f});glare.deep=values;bright.layers.push_back(glare);
+    REQUIRE(psdExportNotes(bright)==std::vector<std::string>{"HDR values brighter than white are clipped"});exportPsdAtomic(bright,path(temp,"bright.psd"));const auto clipped=parsePsd(path(temp,"bright.psd"));
+    REQUIRE(clipped.depth==16&&clipped.composite[0][0]==65535&&clipped.composite[1][0]==65535&&clipped.records[0].planes.at(0)[0]==65535&&clipped.records[0].planes.at(2)[0]==32768);
+    auto withoutAdjustment=d;withoutAdjustment.layers.pop_back();same(withoutAdjustment,readPsd(target).document,1);
+    auto crowded=blank(4,4);for(int i=0;i<5;++i){Layer item=pixels("T",{0,0,1,1},Raster::filled(1,1,{0,0,0,255}));item.name="T"+std::to_string(i);item.text=TextContent{"x"};crowded.layers.push_back(item);}
+    REQUIRE(psdExportNotes(crowded)==std::vector<std::string>{"Text drawn as pixels: \xE2\x80\x9CT4\xE2\x80\x9D, \xE2\x80\x9CT3\xE2\x80\x9D, \xE2\x80\x9CT2\xE2\x80\x9D and 2 more"});
+}
+void psd_cancel(){
+    QTemporaryDir temp;auto target=path(temp,"keep.psd");original(target);const auto saved=bytes(target);const auto d=layered();const auto before=d;
+    int polls=0;ExportOptions count;count.cancelled=[&]{++polls;return false;};exportPsdAtomic(d,path(temp,"count.psd"),count);REQUIRE(polls>20);
+    std::filesystem::remove(path(temp,"count.psd"));
+    for(const int stop:{1,polls/4,polls/2,polls-1}){
+        int seen=0;ExportOptions options;options.cancelled=[&]{return ++seen>=stop;};bool cancelled=false;
+        try{exportPsdAtomic(d,target,options);}catch(const ExportCancelled&){cancelled=true;}
+        REQUIRE(cancelled&&bytes(target)==saved&&d==before);only(temp,1);
+    }
+    auto huge=blank(30000,30000);rejects([&]{exportPsdAtomic(huge,target);});REQUIRE(bytes(target)==saved);only(temp,1);
+}
+int main(int argc,char**argv){QCoreApplication app(argc,argv);const auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);try{REQUIRE(SUCCEEDED(hr));std::map<std::string,void(*)()> tests{{"reduce_noise_partition",reduce_noise_partition},{"layer_png_isolation",layer_png_isolation},{"layer_png_trim_deep",layer_png_trim_deep},{"layer_png_cancel_atomic",layer_png_cancel_atomic},{"layer_png_cancel_deep",layer_png_cancel_deep},{"sharpen_partition",sharpen_partition},{"lens_inactive_large",lens_inactive_large},{"lens_partition",lens_partition},{"tonal_partition",tonal_partition},{"vignette_partition",vignette_partition},{"channel_pack",channel_pack},{"extent_guard",extent_guard},{"row_png",row_png},{"png_options",png_options},{"large_png_interlaced",large_png_interlaced},{"deep_png_interlaced",deep_png_interlaced},{"canonical_partition",canonical_partition},{"jpeg_matte_preview",jpeg_matte_preview},{"jpeg_modes",jpeg_modes},{"jpeg_large_standard",[]{large_jpeg_mode(JpegMode::Standard);}},{"jpeg_large_optimized",[]{large_jpeg_mode(JpegMode::Optimized);}},{"jpeg_large_progressive",[]{large_jpeg_mode(JpegMode::Progressive);}},{"cancel_atomic",cancel_atomic},{"row_failure_atomic",row_failure_atomic},{"copy_atomic",copy_atomic},{"pdf_page_size",pdf_page_size},{"pdf_scale_background",pdf_scale_background},{"pdf_scale_stripes",pdf_scale_stripes},{"pdf_cancel_atomic",pdf_cancel_atomic},{"large_pdf",large_pdf},{"psd_roundtrip",psd_roundtrip},{"psd_structure",psd_structure},{"psd_sixteen_bit",psd_sixteen_bit},{"psd_notes_clipping",psd_notes_clipping},{"psd_cancel",psd_cancel},{"large_blank",[]{large(false);}},{"large_narrow",[]{large(true);}}};REQUIRE(argc==2&&tests.contains(argv[1]));tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<"\n";CoUninitialize();return 0;}catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<"\n";if(SUCCEEDED(hr))CoUninitialize();return 1;}}

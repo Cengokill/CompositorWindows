@@ -15,10 +15,13 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace compositor::imaging::detail {
 // The preview size: the image scaled down to fit maxWidth x maxHeight with its aspect ratio kept, never enlarged.
@@ -40,6 +43,14 @@ inline Microsoft::WRL::ComPtr<IWICImagingFactory> factory() {
     Microsoft::WRL::ComPtr<IWICImagingFactory> value;
     ok(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&value)), "Create export imaging factory");
     return value;
+}
+inline std::vector<std::uint8_t> srgbProfile() {
+    wchar_t system[MAX_PATH]{};
+    if (!GetSystemDirectoryW(system, MAX_PATH)) throw std::runtime_error("Cannot locate Windows sRGB profile");
+    std::ifstream in(std::filesystem::path(system) / L"spool/drivers/color/sRGB Color Space Profile.icm", std::ios::binary);
+    std::vector<std::uint8_t> profile((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (profile.size() < 128 || profile.size() > 1024 * 1024) throw std::runtime_error("Cannot read Windows sRGB profile");
+    return profile;
 }
 struct Handle {
     HANDLE value{INVALID_HANDLE_VALUE};

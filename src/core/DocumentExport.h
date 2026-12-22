@@ -14,6 +14,8 @@ imaging::StreamingExportResult exportDocumentAtomic(const Document&, const std::
 // hidden clipping sources, whose coverage still cuts a clipped layer. A clipping base therefore exports without the
 // layers clipped to it, and a clipped layer exports cut by its base without the base. Throws for an unknown id.
 Document isolateLayerForExport(const Document&, const std::string& id);
+imaging::RgbaRows canvasRows(const Document&, const imaging::ExportOptions&);
+std::shared_ptr<const DeepImage> flatDeepCanvas(const Document&, const imaging::ExportOptions&);
 // Writes layer `id` alone as a PNG trimmed to its non-transparent pixels, rendered at the canvas position it has in the
 // document, so it matches the canvas pixel for pixel. Returns nullopt, writing nothing, when no pixel is visible
 // (an adjustment, an empty layer, a folder whose contents are all hidden). Cancellation and failure leave an existing

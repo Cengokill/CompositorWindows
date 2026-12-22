@@ -67,7 +67,7 @@ The [user guide](docs/user-guide.md) describes each workflow and its limits.
 - Several projects at once, each in its own tab.
 - A project is a `.comp` folder. Copy or back up the whole folder. **File → Open Project** can open several folders at a time.
 - Import PNG, JPEG, TIFF, HEIC, PDF (one layer per page), animated GIF, camera RAW with a development step, SVG, EXR and Radiance HDR, and Photoshop PSD and PSB.
-- Export PNG, JPEG, TIFF, PDF, animated GIF and OpenEXR, with a live preview of the size. Channel Pack writes layers into the red, green, blue and alpha channels of a PNG.
+- Export PNG, JPEG, TIFF, PDF, animated GIF, OpenEXR and layered PSD, with a live preview of the size. Channel Pack writes layers into the red, green, blue and alpha channels of a PNG.
 - Focus Stack combines photos taken at different focus distances.
 - CMYK profiles, with Proof Colors and CMYK export.
 - Canvas-only full screen (**F11**), a navigator minimap when the view is zoomed, and a pixel grid at high zoom.
