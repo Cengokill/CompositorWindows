@@ -29,6 +29,8 @@ struct ProjectFilterSettings {
     void rememberAdjustment(const std::string& json);
 };
 
+struct ShapeFillChoice {QColor fill,foreground;};
+
 // Session choices for implemented controls. Kept by EditorProject, never in a
 // saved Document or History snapshot. Clone alignment, selected layers, group
 // collapse and viewport already have project-owned storage in EditorProject.
@@ -40,6 +42,7 @@ struct ProjectToolState {
     retouch::Mode healingMode{retouch::Mode::HealContentAware};
     editing::GradientSettings gradientSettings;
     editing::ShapeStyle shapeStyle;
+    std::optional<ShapeFillChoice> shapeFillChoice;
     editing::SelectionMode selectionMode{editing::SelectionMode::Replace};
     QString cropRatioChoice{"Free"};
     editing::LassoKind lassoKind{editing::LassoKind::Freehand};
