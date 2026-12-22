@@ -190,4 +190,55 @@ void duplicateOffset(){
     check(!duplicateAndOffset(hidden,selected({"a"}),{1,0}).changed,"a hidden layer is not duplicated");
     check(!duplicateAndOffset(document({layer("blank")}),selected({"blank"}),{1,0}).changed,"a blank layer is not duplicated");
 }
-int main(int argc,char** argv){try{const std::vector<std::pair<std::string,void(*)()>> cases{{"hierarchy",hierarchy},{"grouping",grouping},{"moves_duplicate",movesAndDuplicate},{"depth",depth},{"clipping",clipping},{"selected_clipping",selectedClipping},{"selected_visibility",selectedVisibility},{"bake_delete",bakeAndDelete},{"multi_history",multiDeleteAndHistory},{"copy_graph",copyGraph},{"merge",merging},{"duplicate_offset",duplicateOffset},{"insertion",insertionSlot}};bool ran=false;for(const auto& [name,run]:cases)if(argc==1||name==argv[1]){run();std::cout<<"PASS layers."<<name<<'\n';ran=true;}check(ran,"Unknown test case");return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<'\n';return 1;}}
+void layerClipboard(){
+    auto picture=[](const char* id,const char* parent,double x,double y){auto l=layer(id,parent);l.transform.x=x;l.transform.y=y;l.raster=alpha({255,255,255,255});return l;};
+    auto folder=layer("folder",{},true);auto child=picture("child","folder",10,4);auto a=picture("a","",2,2),skipped=picture("skipped","",0,0),b=picture("b","",6,8);
+    a.mask=solidMask(128);a.opacity=.5;a.blend=Blend::Multiply;a.effects.specified=true;a.effects.stroke.enabled=true;b.text=TextContent{"Hello"};
+    auto source=document({a,skipped,folder,child,b},20,20);
+    auto clip=extractLayers(source,selected({"b","a","folder","child"},"a"));
+    check(clip.roots==std::vector<std::string>{"a","folder","b"}&&clip.primary=="a"&&clip.document.layers.size()==4,"copy keeps roots in stacking order and skips unselected layers");
+    auto blank=layer("target");auto destination=document({blank},40,30);
+    auto unused=pasteLayers(clip,destination,"target",false);
+    check(get(unused.document,unused.selection.primary).transform.x==2,"a document without pixels keeps the original coordinates");
+    auto background=picture("background","",0,0);destination=document({background},40,30);
+    auto centred=pasteLayers(clip,destination,"background",false);const auto& pasted=centred.document.layers;
+    check(pasted.size()==5&&centred.selection.ids.size()==3&&pasted[1].name=="a copy"&&pasted[2].name=="folder copy"&&pasted[3].name=="child"&&pasted[4].name=="b copy","paste order and names");
+    check(pasted[3].parentId==pasted[2].id&&pasted[1].id!="a"&&centred.selection.primary==pasted[1].id,"paste remaps ids and selects the copies");
+    check(pasted[1].transform.x==15&&pasted[1].transform.y==11&&pasted[3].transform.x==23&&pasted[4].transform.x==19&&pasted[4].transform.y==17,"paste centres the block and keeps relative positions");
+    check(pasted[1].mask==a.mask&&pasted[1].opacity==.5&&pasted[1].blend==Blend::Multiply&&pasted[1].effects==a.effects&&pasted[1].raster==a.raster&&pasted[4].text==b.text,"paste keeps layer data");
+    auto inPlace=pasteLayers(clip,destination,"background",true);check(inPlace.document.layers[1].transform==a.transform&&inPlace.document.layers[4].transform==b.transform,"paste in place keeps coordinates");
+
+    auto base=picture("base","",0,0),member=picture("member","",0,0),above=picture("above","",0,0);member.maskSourceId="base";above.maskSourceId="base";
+    auto stack=document({base,member,above},20,20);
+    auto lone=extractLayers(stack,selected({"member"}));check(lone.document.layers.size()==1&&lone.document.layers[0].maskSourceId.empty()&&lone.document.layers[0].raster!=member.raster,"a member copied without its base is baked");
+    auto joined=pasteLayers(lone,stack,"member",true);check(joined.document.layers[2].id==joined.selection.primary&&joined.document.layers[2].maskSourceId=="base","one layer pasted inside a stack joins it");
+    auto both=extractLayers(stack,selected({"base","member"}));
+    auto apart=pasteLayers(both,stack,"base",true);const auto& out=apart.document.layers;
+    check(out[1].id=="member"&&out[2].id=="above"&&out[4].maskSourceId==out[3].id&&out[1].maskSourceId=="base"&&out[2].maskSourceId=="base","a pasted stack goes above the stack it was pasted into");
+    auto pair=document({picture("x","",0,0),picture("y","",0,0),base,member},20,20);
+    auto whole=pasteLayers(extractLayers(pair,selected({"x","y"})),pair,"base",true);
+    check(whole.document.layers[2].id=="base"&&whole.document.layers[3].id=="member"&&whole.document.layers[4].name=="x copy"&&whole.document.layers[5].name=="y copy","several layers pasted inside a stack do not split it");
+    auto inFolder=pasteLayers(extractLayers(source,selected({"b"})),source,"folder",true);check(inFolder.document.layers[4].id==inFolder.selection.primary&&inFolder.document.layers[4].parentId.empty(),"paste with a folder selected goes beside it");
+    auto tone=layer("tone");tone.adjustmentJson="{}";tone.maskSourceId="base";auto toned=document({base,tone},20,20);
+    auto toneClip=extractLayers(toned,selected({"tone"}));std::size_t released=9;
+    auto kept=pasteLayers(toneClip,toned,"tone",true,{},&released);check(released==0&&kept.document.layers[2].maskSourceId=="base","an adjustment pasted beside its base stays clipped");
+    auto elsewhere=toned;elsewhere.id="elsewhere";auto freed=pasteLayers(toneClip,elsewhere,"tone",true,{},&released);check(released==1&&freed.document.layers[2].maskSourceId.empty(),"an adjustment pasted into another project reports the released clipping");
+    auto stacked=document({base,above},20,20);stacked.id="elsewhere";auto adopted=pasteLayers(toneClip,stacked,"base",true,{},&released);check(released==0&&adopted.document.layers[1].maskSourceId=="base","an adjustment that joins another stack is not reported as released");
+
+    auto first=layer("first",{},true),second=layer("second",{},true);auto foldered=document({first,picture("a","first",0,0),second,picture("b","second",0,0)},20,20);
+    auto apartCopies=duplicateAndOffset(foldered,selected({"a","b"}),{});const auto& copiesOut=apartCopies.document.layers;
+    check(copiesOut.size()==6&&copiesOut[2].name=="a copy"&&copiesOut[2].parentId=="first"&&copiesOut[5].name=="b copy"&&copiesOut[5].parentId=="second","duplicates in place stay in their own folders");
+    auto film=picture("film","",0,0);film.maskSourceId="base";GifAnimation frames;frames.frames={{film.raster,100},{alpha({255,255,255,255}),100}};film.animation=frames;
+    auto veil=picture("base","",0,0);veil.opacity=.5;
+    auto baked=extractLayers(document({veil,film},20,20),selected({"film"}));const auto& reel=baked.document.layers[0];
+    check(reel.raster->pixel(0,0).a==128&&reel.animation->frames[0].raster==reel.raster&&reel.animation->frames[1].raster->pixel(0,0).a==128,"every frame of a clipped animation is baked");
+    auto seen=picture("seen","",0,0),unseen=picture("unseen","",60,0);unseen.visible=false;auto partly=document({seen,unseen},100,100);
+    auto middle=pasteLayers(extractLayers(partly,selected({"seen","unseen"})),partly,"unseen",false);
+    check(middle.document.layers[2].transform.x==49&&middle.document.layers[3].transform.x==109,"hidden layers do not shift a centred paste");
+    auto duplicated=duplicateAndOffset(source,selected({"folder","b"}),{});
+    check(duplicated.changed&&duplicated.selection.ids.size()==2&&duplicated.document.layers.size()==8&&duplicated.document.layers[5].transform==folder.transform,"duplicate in place copies folders and keeps positions");
+    check(duplicateAndOffset(document({layer("blank")}),selected({"blank"}),{}).changed,"a blank layer is duplicated in place");
+    check(!duplicateAndOffset(source,{},{}).changed,"an empty selection duplicates nothing");
+    Limits cancelled;cancelled.cancelled=[]{return true;};fails([&]{extractLayers(source,selected({"a"}),cancelled);},"copy honours cancellation");
+}
+int main(int argc,char** argv){try{const std::vector<std::pair<std::string,void(*)()>> cases{{"hierarchy",hierarchy},{"grouping",grouping},{"moves_duplicate",movesAndDuplicate},{"depth",depth},{"clipping",clipping},{"selected_clipping",selectedClipping},{"selected_visibility",selectedVisibility},{"bake_delete",bakeAndDelete},{"multi_history",multiDeleteAndHistory},{"copy_graph",copyGraph},{"merge",merging},{"duplicate_offset",duplicateOffset},{"insertion",insertionSlot},{"layer_clipboard",layerClipboard}};bool ran=false;for(const auto& [name,run]:cases)if(argc==1||name==argv[1]){run();std::cout<<"PASS layers."<<name<<'\n';ran=true;}check(ran,"Unknown test case");return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<'\n';return 1;}}

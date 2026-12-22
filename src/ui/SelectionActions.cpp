@@ -99,6 +99,8 @@ void MainWindow::setupSelectionActions(){
     action(clipboard,"Copy",QKeySequence::Copy,[this]{copySelection(false);});
     action(clipboard,"Copy Merged",QKeySequence("Ctrl+Shift+C"),[this]{copySelection(true);});
     action(clipboard,"Paste",QKeySequence::Paste,[this]{pasteSelection();});
+    action(clipboard,"Paste in Place",QKeySequence("Ctrl+Shift+V"),[this]{pasteSelection(true);});
+    connect(QApplication::clipboard(),&QClipboard::dataChanged,this,[this]{releaseReplacedLayers();});
     action(clipboard,"Layer via Copy",QKeySequence("Ctrl+J"),[this]{copySelection(false,false,true);});
     action(clipboard,"Clear",{},[this]{pixelEdit(int(editing::PixelEdit::Clear));});
     auto*bar=addToolBar("Selection Options");bar->setObjectName("selectionOptions");
@@ -347,26 +349,22 @@ void MainWindow::addPixelLayer(std::shared_ptr<const Raster> raster,Point origin
     edit(operation,[&](Document& document){
         Layer layer;layer.id=newId();layer.raster=std::move(raster);layer.transform={origin.x,origin.y,double(layer.raster->width),double(layer.raster->height)};
         int number=1;while(std::any_of(document.layers.begin(),document.layers.end(),[&](const Layer& item){return item.name=="Layer "+std::to_string(number);}))++number;layer.name="Layer "+std::to_string(number);
-        auto [insertion,parent]=layers::insertionAbove(document,current()->active);layer.parentId=parent;
-        auto selected=std::find_if(document.layers.begin(),document.layers.end(),[&](const Layer& item){return item.id==current()->active;});
-        if(besideFolder&&selected!=document.layers.end()&&selected->group){
-            layer.parentId=selected->parentId;insertion=size_t(selected-document.layers.begin())+1;
-            const auto children=layers::descendants(document,selected->id);
-            while(insertion<document.layers.size()&&children.contains(document.layers[insertion].id))++insertion;
-        }
+        const auto [insertion,parent]=besideFolder?layers::insertionBeside(document,current()->active):layers::insertionAbove(document,current()->active);layer.parentId=parent;
         current()->active=layer.id;current()->selected={layer.id};current()->maskSelected=false;
         const auto id=layer.id;document.layers.insert(document.layers.begin()+insertion,std::move(layer));layers::adoptClipping(document,id);document.selection.reset();
     });
 }
 void MainWindow::copySelection(bool merged,bool cut,bool viaLayer){
     auto*p=current();if(!p||!p->document||(!merged&&!active()))return;
-    if(viaLayer&&!p->document->selection){layerCommand(3);return;}
+    if(viaLayer&&!p->document->selection){layerCommand(18);return;}
+    if(!merged&&!cut&&!viaLayer&&!p->document->selection&&!(p->maskSelected&&active()->mask)){copyLayers();return;}
     auto result=editing::copyPixels(*p->document,merged?std::nullopt:std::optional<std::string_view>(p->active),SoftwareRenderer(),nullptr,p->maskSelected);if(!result)return;
     if(viaLayer){addPixelLayer(result->raster,result->origin,"Layer via Copy");return;}
-    auto bytes=result->raster->rgba();QImage image(bytes.data(),result->raster->width,result->raster->height,result->raster->width*4,QImage::Format_RGBA8888_Premultiplied);auto*mime=new QMimeData;mime->setImageData(image.copy());QByteArray png;QBuffer buffer(&png);buffer.open(QIODevice::WriteOnly);image.save(&buffer,"PNG");mime->setData("image/png",png);mime->setData("application/x-compositor-origin",QJsonDocument(QJsonObject{{"x",result->origin.x},{"y",result->origin.y}}).toJson());QApplication::clipboard()->setMimeData(mime);
+    auto*mime=imageClipboardData(*result->raster);mime->setData("application/x-compositor-origin",QJsonDocument(QJsonObject{{"x",result->origin.x},{"y",result->origin.y}}).toJson());QApplication::clipboard()->setMimeData(mime);
     if(cut)pixelEdit(int(editing::PixelEdit::Clear));
 }
-void MainWindow::pasteSelection(){
+void MainWindow::pasteSelection(bool inPlace){
+    if(holdsCopiedLayers()){pasteCopiedLayers(inPlace);return;}
     const auto*mime=QApplication::clipboard()->mimeData();auto image=QApplication::clipboard()->image();if(image.isNull()&&mime->hasFormat("image/png"))image=QImage::fromData(mime->data("image/png"));if(image.isNull())return;
     image=image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);auto raster=Raster::fromRgba(image.width(),image.height(),image.constBits(),size_t(image.bytesPerLine()));
     auto* project=current();if(!project||!project->document)return;

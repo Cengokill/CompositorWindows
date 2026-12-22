@@ -5,6 +5,7 @@
 #include <QInputDialog>
 #include <QTimer>
 #include "ui/LayerPanel.h"
+#include "ui/ProjectLayerDrag.h"
 #include "core/DocumentExport.h"
 #include "persistence/ProjectStore.h"
 #include <QComboBox>
@@ -146,6 +147,64 @@ test("paste_inherits_parent_floors_external_center_and_duplicate_shares_source",
  QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);action(w,"Paste");
  const auto& pasted=p.document->layers.back();check(pasted.parentId=="g"&&pasted.name=="Layer 2"&&pasted.transform.x==36&&pasted.transform.y==23,"Paste parent/name/floor origin wrong");
  const auto source=pasted.raster;const auto transform=pasted.transform;action(w,"Layer via Copy");check(p.document->layers.size()==4&&p.document->layers.back().raster==source&&p.document->layers.back().transform==transform&&p.document->layers.back().parentId=="g","Layer via Copy without selection resampled or lost parent");
+});
+test("copied_layers_paste_into_another_project_as_one_step",[]{
+ MainWindow w(true);
+ auto make=[](const std::string&id,double x,Pixel color){Layer l;l.id=id;l.name=id;l.transform={x,4,8,8};l.raster=Raster::filled(8,8,color);return l;};
+ Document d;d.id=newId();d.width=96;d.height=64;const auto a=newId(),b=newId(),c=newId();
+ d.layers={make(a,2,{200,0,0,255}),make(b,20,{0,200,0,255}),make(c,40,{0,0,200,255})};d.layers[0].name="A";d.layers[1].name="B";d.layers[2].name="C";d.layers[2].opacity=.5;
+ Document other;other.id=newId();other.width=60;other.height=40;other.layers={make(newId(),0,{9,9,9,255})};
+ auto&source=w.addProject(d);auto&target=w.addProject(other);auto*tabs=w.findChild<QTabWidget*>();
+ tabs->setCurrentWidget(source.page);source.active=c;source.selected={a,c};action(w,"Copy");
+ for(auto*item:w.findChildren<QAction*>())if(item->text()=="Cut")check(!item->isEnabled(),"Cut is enabled for a layer selection");
+ check(source.document==std::optional(d)&&source.history.undoCount()==0,"Copy changed the source");
+ const auto*mime=QApplication::clipboard()->mimeData();check(mime->hasFormat(ui::layerClipboardMime)&&mime->hasImage(),"Clipboard lacks layers or the image for other applications");
+ const auto image=QApplication::clipboard()->image();check(image.width()==46&&image.height()==8,"Merged image was not cropped to the copied layers");
+ tabs->setCurrentWidget(target.page);target.selected={target.active};const auto previous=target.selected;action(w,"Paste");
+ check(target.document->layers.size()==3&&target.document->layers[1].name=="A copy"&&target.document->layers[2].name=="C copy"&&target.document->layers[2].opacity==.5,"Paste lost layers, order or data");
+ check(target.document->layers[2].transform.x-target.document->layers[1].transform.x==38&&target.document->layers[1].transform.x==7&&target.document->layers[1].transform.y==16,"Paste did not centre the block");
+ check(target.history.undoCount()==1&&target.selected.size()==2&&source.document==std::optional(d),"Paste was not one step selecting the copies");
+ const auto pasted=target.document;const auto copies=target.selected;
+ QTemporaryDir dir;check(dir.isValid(),"temporary project directory");const auto path=std::filesystem::path(dir.filePath("Pasted.comp").toStdWString());ProjectStore store(makeWicProjectCodec());store.save(path,*pasted,target.active);
+ check(store.load(path).document.layers.size()==3,"Reopened project lost pasted layers");
+ action(w,"Undo Paste");check(target.document==std::optional(other)&&target.selected==previous,"Undo did not remove the paste and restore the selection");
+ action(w,"Redo Paste");check(target.document==pasted&&target.selected==copies,"Redo lost the pasted layers or their selection");
+ action(w,"Paste in Place");check(target.document->layers.size()==5&&target.document->layers[3].transform.x==2&&target.document->layers[4].transform.x==40,"Paste in Place moved the layers");
+ QImage outside(5,3,QImage::Format_ARGB32);outside.fill(Qt::red);QApplication::clipboard()->setImage(outside);action(w,"Paste");
+ check(target.document->layers.size()==6&&target.document->layers.back().raster->width==5,"An image copied elsewhere did not replace the copied layers");
+});
+test("layer_via_copy_duplicates_the_selection_without_the_clipboard",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ const auto folder=newId(),child=newId(),loose=newId();
+ Layer group;group.id=folder;group.group=true;group.name="Group";group.transform={0,0,96,64};
+ Layer inner;inner.id=child;inner.parentId=folder;inner.name="Child";inner.transform={3,4,8,8};inner.raster=Raster::filled(8,8,{20,50,70,255});
+ Layer other=inner;other.id=loose;other.parentId.clear();other.name="Loose";
+ d.layers={group,inner,other};auto&p=w.addProject(d);QApplication::clipboard()->setText("kept");
+ p.active=loose;p.selected={folder,loose};action(w,"Layer via Copy");
+ check(p.document->layers.size()==6&&p.selected.size()==2&&p.history.undoCount()==1&&p.document->layers.back().transform==other.transform,"Layer via Copy did not duplicate the selection in place");
+ check(QApplication::clipboard()->text()=="kept","Layer via Copy used the clipboard");
+ action(w,"Undo Duplicate Layers");check(p.document==std::optional(d)&&p.selected==std::vector<std::string>{folder,loose},"Undo did not restore the selection");
+});
+test("layer_shortcuts_work_from_the_focused_layers_panel",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;Layer l;l.id=newId();l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});d.layers={l};auto&p=w.addProject(d);
+ w.show();w.activateWindow();QApplication::processEvents();auto*tree=control<QTreeWidget>(&w,"layersTree");tree->setFocus();QApplication::processEvents();check(tree->hasFocus(),"Layers panel did not take focus");
+ QTest::keyClick(tree,Qt::Key_C,Qt::ControlModifier);check(QApplication::clipboard()->mimeData()->hasFormat(ui::layerClipboardMime),"Ctrl+C in the Layers panel did not copy the layer");
+ QTest::keyClick(tree,Qt::Key_V,Qt::ControlModifier);check(p.document->layers.size()==2,"Ctrl+V in the Layers panel did not paste");
+ QTest::keyClick(tree,Qt::Key_V,Qt::ControlModifier|Qt::ShiftModifier);check(p.document->layers.size()==3,"Ctrl+Shift+V in the Layers panel did not paste");
+ QTest::keyClick(tree,Qt::Key_J,Qt::ControlModifier);check(p.document->layers.size()==4,"Ctrl+J in the Layers panel did not duplicate");
+});
+test("new_tab_takes_copied_layer_bounds_and_a_replaced_clipboard_releases_the_layers",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;std::vector<uint8_t>half(8*8*4,0);for(int y=0;y<8;++y)for(int x=0;x<4;++x)half[(y*8+x)*4+3]=255;
+ Layer l;l.id=newId();l.transform={2,4,8,8};l.raster=Raster::fromRgba(8,8,half.data(),32);d.layers={l};auto&p=w.addProject(d);action(w,"Copy");
+ action(w,"&New Canvas…");auto*page=w.findChild<QTabWidget*>()->currentWidget();
+ check(control<QDoubleSpinBox>(page,"newCanvasWidth")->value()==8&&control<QDoubleSpinBox>(page,"newCanvasHeight")->value()==8,"New tab did not take the size of the copied layers");
+ action(w,"Close Project");const auto token=QApplication::clipboard()->mimeData()->data(ui::layerClipboardMime);QApplication::clipboard()->setText("elsewhere");QApplication::processEvents();
+ auto*stale=new QMimeData;stale->setData(ui::layerClipboardMime,token);QApplication::clipboard()->setMimeData(stale);QApplication::processEvents();
+ action(w,"Paste");check(p.document->layers.size()==1,"Replaced layers were kept in memory");
+});
+test("copy_with_a_pixel_selection_still_copies_pixels",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;Layer l;l.id=newId();l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});d.layers={l};w.addProject(d);
+ action(w,"All");action(w,"Copy");const auto*mime=QApplication::clipboard()->mimeData();check(!mime->hasFormat(ui::layerClipboardMime)&&mime->hasImage(),"Pixel copy was replaced by a layer copy");
 });
 test("paste_with_folder_selected_creates_sibling_above_folder",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;

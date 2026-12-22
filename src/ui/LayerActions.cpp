@@ -195,6 +195,10 @@ void MainWindow::layerCommand(int command){
         }break;
         case 12:applyLayerEdit(layers::releaseSelectedClipping(d,selection));break;
         case 13:applyLayerEdit(layers::ungroup(d,selection));break;
+        case 18:{
+            auto copies=layers::duplicateAndOffset(d,selection,{});if(!copies.changed)break;
+            edit(copies.action.c_str(),[&](Document& document){document=std::move(copies.document);p->active=copies.selection.primary;p->selected=copies.selection.ids;p->maskSelected=false;},true,true);
+        }break;
     }
 }
 void MainWindow::setupLayerActions(){

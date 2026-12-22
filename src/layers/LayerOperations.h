@@ -15,6 +15,7 @@ std::vector<Entry> entries(const Document&,bool topFirst=false,const std::unorde
 std::unordered_set<std::string> descendants(const Document&,const std::string&);
 struct Insertion {std::size_t index{};std::string parent;};
 Insertion insertionAbove(const Document&,const std::string& activeId);
+Insertion insertionBeside(const Document&,const std::string& activeId);
 EditResult addGroup(const Document&,SelectionState);
 EditResult group(const Document&,SelectionState);
 bool canPlace(const Document&,const std::string& id,const std::string& parent);
@@ -34,6 +35,11 @@ struct CopyResult {EditResult edit;std::unordered_map<std::string,std::string> i
 // Cross-project copy carries a folder subtree, remaps IDs, and bakes dependencies
 // outside the copy. Point defaults to destination canvas center.
 CopyResult copySubtree(const Document& source,const std::string& id,const Document& destination,std::optional<Point> point={},const Limits& = {});
+struct Bounds {double left{},top{},right{},bottom{};};
+std::optional<Bounds> pixelBounds(const Document&,bool shownOnly);
+struct LayerClip {Document document;std::vector<std::string> roots;std::string primary;std::unordered_map<std::string,std::string> externalClips;};
+LayerClip extractLayers(const Document&,SelectionState,const Limits& = {});
+EditResult pasteLayers(const LayerClip&,const Document& destination,const std::string& activeId,bool inPlace,const Limits& = {},std::size_t* releasedClips=nullptr);
 bool canLink(const Document&,const std::string& source,const std::string& target);
 bool canToggleClipping(const Document&,const std::string&);
 EditResult link(const Document&,SelectionState,const std::string& source,const std::string& target);

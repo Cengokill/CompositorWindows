@@ -492,7 +492,15 @@ private:
     bool nativeEventFilter(const QByteArray&,void*,qintptr*) override;
     void copySelection(bool merged,bool cut=false,bool viaLayer=false);
     void addPixelLayer(std::shared_ptr<const Raster>,Point,const char*,bool besideFolder=false);
-    void pasteSelection();
+    void pasteSelection(bool inPlace=false);
+    void copyLayers();
+    void pasteCopiedLayers(bool inPlace);
+    bool holdsCopiedLayers() const;
+    std::optional<QSize> copiedLayersSize() const;
+    void releaseReplacedLayers();
+    static QMimeData* imageClipboardData(const Raster&);
+    std::optional<layers::LayerClip> layerClip_;
+    QByteArray layerClipToken_;
     void pixelEdit(int operation);
     void setupLayerActions();
     void newBlankLayer();

@@ -45,7 +45,7 @@ enum class CommandGate {
     SingleLayer,Duplicate,Parent,MoveUp,MoveDown,Merge,Clipping,OtherProject,Mask,AddMask,ImageAlpha,
     Selection,ModifySelection,Copy,Cut,CopyMerged,Paste,Paint,Clear,Invert,Adjust,NewAdjustment,
     EditAdjustment,ContentAwareFill,Transform,TransformDraft,TransformControls,ShapeStyle,Tool,Palette,
-    ApplyTransform,ApplyGradient,ApplyCrop,RepeatLastFilter,ConvertToSixteenBit,ConvertToEightBit
+    ApplyTransform,ApplyGradient,ApplyCrop,RepeatLastFilter,ConvertToSixteenBit,ConvertToEightBit,LayerViaCopy
 };
 enum class CommandPreparation { None,FinishAppearance,CommitTransformAndGradient,ProjectOperation };
 enum class TextCommand { None,Undo,Redo,Cut,Copy,Paste,SelectAll };

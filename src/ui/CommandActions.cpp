@@ -23,7 +23,7 @@ ui::CommandState MainWindow::commandState(EditorProject* owner){
     state.colorPicker=!colorPicker_.isNull();state.lassoDraft=selectionGesture_.active();
     state.moveTool=tool_==Tool::Move;
     const auto* mime=QApplication::clipboard()->mimeData();
-    state.clipboardImage=mime&&(mime->hasImage()||mime->hasFormat("image/png"));
+    state.clipboardImage=mime&&(mime->hasImage()||mime->hasFormat("image/png")||holdsCopiedLayers());
     if(!project)return state;
     state.projectBusy=project->projectBusy;state.importing=project->importing;
     populateEditPanelCommandState(state,project);
