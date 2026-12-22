@@ -140,6 +140,15 @@ void depth(){
     fails([&]{convertDepth(large,all,BitDepth::Sixteen);},"six 100 MP blank layers exceed the project pixel budget");check(large==before,"rejected conversion changes nothing");
 }
 }
+void insertionSlot(){
+    const auto d=document({layer("outer",{},true),layer("inner","outer",true),layer("leaf","inner"),layer("side","outer"),layer("empty",{},true),layer("top")});
+    auto is=[&](const char* active,std::size_t index,const char* parent){const auto slot=insertionAbove(d,active);return slot.index==index&&slot.parent==parent;};
+    check(is("outer",4,"outer"),"a folder takes new layers above all of its contents");
+    check(is("inner",3,"inner"),"a nested folder takes new layers above its own contents");
+    check(is("empty",5,"empty"),"an empty folder takes new layers inside it");
+    check(is("leaf",3,"inner"),"a layer takes new layers just above it in the same folder");
+    check(is("",6,"")&&is("missing",6,""),"without an active layer new layers go on top");
+}
 void duplicateOffset(){
     auto a=layer("a"),b=layer("b"),c=layer("c");a.raster=alpha({255,255,255,255});b.raster=a.raster;c.raster=a.raster;
     a.mask=solidMask(128);a.mask->raster=std::make_shared<GrayRaster>(GrayRaster{2,2,{255,0,255,0}});a.mask->placement=Transform{4,5,2,2};
@@ -181,4 +190,4 @@ void duplicateOffset(){
     check(!duplicateAndOffset(hidden,selected({"a"}),{1,0}).changed,"a hidden layer is not duplicated");
     check(!duplicateAndOffset(document({layer("blank")}),selected({"blank"}),{1,0}).changed,"a blank layer is not duplicated");
 }
-int main(int argc,char** argv){try{const std::vector<std::pair<std::string,void(*)()>> cases{{"hierarchy",hierarchy},{"grouping",grouping},{"moves_duplicate",movesAndDuplicate},{"depth",depth},{"clipping",clipping},{"selected_clipping",selectedClipping},{"selected_visibility",selectedVisibility},{"bake_delete",bakeAndDelete},{"multi_history",multiDeleteAndHistory},{"copy_graph",copyGraph},{"merge",merging},{"duplicate_offset",duplicateOffset}};bool ran=false;for(const auto& [name,run]:cases)if(argc==1||name==argv[1]){run();std::cout<<"PASS layers."<<name<<'\n';ran=true;}check(ran,"Unknown test case");return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<'\n';return 1;}}
+int main(int argc,char** argv){try{const std::vector<std::pair<std::string,void(*)()>> cases{{"hierarchy",hierarchy},{"grouping",grouping},{"moves_duplicate",movesAndDuplicate},{"depth",depth},{"clipping",clipping},{"selected_clipping",selectedClipping},{"selected_visibility",selectedVisibility},{"bake_delete",bakeAndDelete},{"multi_history",multiDeleteAndHistory},{"copy_graph",copyGraph},{"merge",merging},{"duplicate_offset",duplicateOffset},{"insertion",insertionSlot}};bool ran=false;for(const auto& [name,run]:cases)if(argc==1||name==argv[1]){run();std::cout<<"PASS layers."<<name<<'\n';ran=true;}check(ran,"Unknown test case");return 0;}catch(const std::exception& error){std::cerr<<"FAIL "<<error.what()<<'\n';return 1;}}

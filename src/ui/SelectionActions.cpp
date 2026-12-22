@@ -347,14 +347,12 @@ void MainWindow::addPixelLayer(std::shared_ptr<const Raster> raster,Point origin
     edit(operation,[&](Document& document){
         Layer layer;layer.id=newId();layer.raster=std::move(raster);layer.transform={origin.x,origin.y,double(layer.raster->width),double(layer.raster->height)};
         int number=1;while(std::any_of(document.layers.begin(),document.layers.end(),[&](const Layer& item){return item.name=="Layer "+std::to_string(number);}))++number;layer.name="Layer "+std::to_string(number);
-        auto selected=std::find_if(document.layers.begin(),document.layers.end(),[&](const Layer& item){return item.id==current()->active;});size_t insertion=document.layers.size();
-        if(selected!=document.layers.end()){
-            insertion=size_t(selected-document.layers.begin())+1;
-            if(besideFolder&&selected->group){
-                layer.parentId=selected->parentId;
-                const auto children=layers::descendants(document,selected->id);
-                while(insertion<document.layers.size()&&children.contains(document.layers[insertion].id))++insertion;
-            }else layer.parentId=selected->group?selected->id:selected->parentId;
+        auto [insertion,parent]=layers::insertionAbove(document,current()->active);layer.parentId=parent;
+        auto selected=std::find_if(document.layers.begin(),document.layers.end(),[&](const Layer& item){return item.id==current()->active;});
+        if(besideFolder&&selected!=document.layers.end()&&selected->group){
+            layer.parentId=selected->parentId;insertion=size_t(selected-document.layers.begin())+1;
+            const auto children=layers::descendants(document,selected->id);
+            while(insertion<document.layers.size()&&children.contains(document.layers[insertion].id))++insertion;
         }
         current()->active=layer.id;current()->selected={layer.id};current()->maskSelected=false;
         const auto id=layer.id;document.layers.insert(document.layers.begin()+insertion,std::move(layer));layers::adoptClipping(document,id);document.selection.reset();

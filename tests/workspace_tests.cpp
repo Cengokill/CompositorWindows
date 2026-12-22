@@ -211,6 +211,40 @@ test("paste_joins_clipping_stack_only_inside_it",[]{
  p.active=b;p.selected={b};action(w,"Paste");check(created().maskSourceId.empty(),"Paste above the top clipped member was clipped");
  action(w,"Undo Paste");p.active=a;p.selected={a};action(w,"All");action(w,"Layer via Copy");check(p.document->layers.size()==4&&p.document->layers[2].id==p.active&&created().maskSourceId==base,"Layer via Copy inside a clipping stack did not join it");
 });
+test("text_goes_to_the_top_of_the_selected_folder",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ auto make=[&](const std::string&id,const std::string&parent,bool group){Layer l;l.id=id;l.parentId=parent;l.name=id;l.group=group;l.transform={0,0,96,64};return l;};
+ const auto outer=newId(),inner=newId(),leaf=newId(),side=newId(),empty=newId(),top=newId();
+ d.layers={make(outer,"",true),make(inner,outer,true),make(leaf,inner,false),make(side,outer,false),make(empty,"",true),make(top,"",false)};auto&p=w.addProject(d);
+ action(w,"Type (T)");
+ auto type=[&](const std::string&selected){p.active=selected;p.selected={selected};p.canvas->pointerDown({20,20},{});p.canvas->pointerUp({20,20},{});action(w,"Done");};
+ auto placed=[&](size_t index,const std::string&parent){return p.document->layers[index].id==p.active&&p.document->layers[index].text&&p.document->layers[index].parentId==parent;};
+ p.collapsedGroups.insert(outer);type(outer);check(placed(4,outer)&&p.history.undoCount()==1&&p.collapsedGroups.contains(outer),"Text was not placed at the top of the root folder");
+ const auto after=p.document;QTemporaryDir dir;check(dir.isValid(),"temporary project directory");const auto project=std::filesystem::path(dir.filePath("Text.comp").toStdWString());ProjectStore store(makeWicProjectCodec());store.save(project,*p.document,p.active);
+ const auto loaded=store.load(project).document;check(loaded.layers[4].text&&loaded.layers[4].parentId==outer&&loaded.layers[5].id==empty,"Reopened project lost the text placement");
+ action(w,"Undo New Text Layer");check(p.document->layers.size()==6,"Undo did not remove the text");action(w,"Redo New Text Layer");check(p.document==after,"Redo lost the text placement");action(w,"Undo New Text Layer");
+ type(inner);check(placed(3,inner),"Text was not placed at the top of the nested folder");action(w,"Undo New Text Layer");
+ type(empty);check(placed(5,empty)&&p.document->layers[6].id==top,"Text was not placed inside the empty folder");
+});
+test("text_goes_above_the_layer_active_when_typing_began",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ const auto folder=newId(),base=newId(),a=newId(),b=newId(),top=newId();
+ auto make=[&](const std::string&id,const std::string&parent,const std::string&source){Layer l;l.id=id;l.parentId=parent;l.maskSourceId=source;l.name=id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
+ Layer group=make(folder,"","");group.group=true;group.raster.reset();d.layers={group,make(base,folder,""),make(a,folder,base),make(b,folder,base),make(top,"","")};auto&p=w.addProject(d);
+ action(w,"Type (T)");
+ auto begin=[&]{p.active=a;p.selected={a};p.canvas->pointerDown({20,20},{});p.canvas->pointerUp({20,20},{});};
+ begin();QTest::keyClick(p.canvas,Qt::Key_Escape);check(p.document==std::optional(d)&&p.history.undoCount()==0,"Cancelled text changed the document");
+ begin();p.active=top;p.selected={top};action(w,"Done");
+ const auto&created=p.document->layers[3];check(created.id==p.active&&created.text&&created.parentId==folder&&created.maskSourceId==base&&p.history.undoCount()==1,"Text did not stay above the layer active when typing began");
+});
+test("layer_via_copy_of_a_folder_mask_goes_to_the_top_of_the_folder",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ Layer folder;folder.id="folder";folder.group=true;folder.name="Folder";folder.transform={0,0,96,64};folder.mask=Mask{std::make_shared<GrayRaster>(GrayRaster{1,1,{255}})};
+ Layer child;child.id="child";child.parentId="folder";child.name="Child";child.transform={0,0,96,64};
+ Layer top;top.id="top";top.name="Top";top.transform={0,0,96,64};
+ d.layers={folder,child,top};auto&p=w.addProject(d);p.active="folder";p.selected={"folder"};p.maskSelected=true;action(w,"All");action(w,"Layer via Copy");
+ check(p.document->layers.size()==4&&p.document->layers[2].id==p.active&&p.document->layers[2].parentId=="folder"&&p.document->layers[3].id=="top","Layer via Copy was not placed at the top of the folder");
+});
 test("duplicating_a_clipping_base_places_copy_above_the_stack",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
  auto make=[&](const char*id,const char*base){Layer l;l.id=id;l.maskSourceId=base;l.name=id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};

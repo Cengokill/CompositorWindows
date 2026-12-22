@@ -202,6 +202,7 @@ private:
     struct TextSession {
         EditorProject* owner{};
         std::string layerId;
+        std::string anchorLayerId;
         double originX{},originY{};
         // Origin when the session opened. Done without an edit compares against this,
         // so an automatic ink alignment does not replace the imported pixels.
