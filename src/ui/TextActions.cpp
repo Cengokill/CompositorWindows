@@ -416,9 +416,8 @@ void MainWindow::setupTypeControls(){
     ui::setScrubDefault(size,TextContent{}.fontSize);ui::setScrubDefault(tracking,TextContent{}.tracking);
     auto* leading=new QLineEdit;leading->setObjectName("textLeading");leading->setAccessibleName("Leading");leading->setPlaceholderText("Auto");ui::styleAsNumberField(leading);
     auto* applyForeground=new QAction("Apply Text Color",this);applyForeground->setObjectName("textApplyForeground");
-    // The commands stay in the bar for their object names; the pills below are what shows.
-    auto* cancel=bar->addAction("Cancel");cancel->setObjectName("textCancel");cancel->setVisible(false);
-    auto* done=bar->addAction("Done");done->setObjectName("textDone");done->setVisible(false);
+    auto* cancel=bar->addAction("Cancel");cancel->setObjectName("textCancel");
+    auto* done=bar->addAction("Done");done->setObjectName("textDone");
     ui::addToolbarTitle(bar,"Type","typeTitle");
     bar->addWidget(fonts);bar->addWidget(styles);
     // The field widths follow the Mac bar: Size and Leading 52, Tracking 45, and Size has no unit.
