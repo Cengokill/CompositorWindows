@@ -1,3 +1,7 @@
+#include "core/DocumentExport.h"
+#include "effects/Adjustments.h"
+#include "render/ReduceNoiseFrames.h"
+#include "ui/ViewportCompositeJob.h"
 #include "ui/MainWindow.h"
 #include "ui/NativeCanvas.h"
 #include "ui/SegmentedControl.h"
@@ -21,11 +25,15 @@
 #include <QScreen>
 #include <QSlider>
 #include <QKeyEvent>
+#include <QTabWidget>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QWidgetAction>
+#include <array>
+#include <future>
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -44,7 +52,9 @@ void up(EditorProject&p,Point at,Qt::KeyboardModifiers flags={}){p.canvas->point
 void draw(EditorProject&p,Point start={10,12},Point end={20,24},Qt::KeyboardModifiers flags={}){down(p,start);move(p,end,flags);up(p,end,flags);}
 const Layer& added(const EditorProject&p){auto it=std::find_if(p.document->layers.begin(),p.document->layers.end(),[&](const Layer& l){return l.id==p.active;});REQUIRE(it!=p.document->layers.end()&&!it->shapeJson.empty());return *it;}
 void shape_insert_sibling(){MainWindow w(true);auto d=fixture();auto&p=w.addProject(d);p.active="middle";p.selected={p.active};shapeTool(w);draw(p);REQUIRE(p.document->layers.size()==4);REQUIRE(p.document->layers[2].id==p.active&&added(p).parentId.empty());REQUIRE(p.document->layers[3].id=="top");}
-void shape_insert_folder(){MainWindow w(true);auto d=fixture();d.layers[0].raster.reset();d.layers[0].group=true;d.layers[1].parentId="bottom";auto&p=w.addProject(d);p.active="bottom";p.selected={p.active};p.collapsedGroups.insert("bottom");shapeTool(w);draw(p);REQUIRE(p.document->layers.size()==4);REQUIRE(p.document->layers[1].id==p.active&&added(p).parentId=="bottom");REQUIRE(p.document->layers[2].id=="middle"&&p.collapsedGroups.contains("bottom"));}
+void shape_insert_folder(){MainWindow w(true);auto d=fixture();d.layers[0].raster.reset();d.layers[0].group=true;d.layers[1].parentId="bottom";auto&p=w.addProject(d);p.active="bottom";p.selected={p.active};p.collapsedGroups.insert("bottom");shapeTool(w);draw(p);REQUIRE(p.document->layers.size()==4);REQUIRE(p.document->layers[1].id=="middle");REQUIRE(p.document->layers[2].id==p.active&&added(p).parentId=="bottom");REQUIRE(p.document->layers[3].id=="top"&&p.collapsedGroups.contains("bottom"));}
+void shape_insert_nested_folder(){MainWindow w(true);auto d=fixture();for(int i:{0,1}){d.layers[i].raster.reset();d.layers[i].group=true;}d.layers[1].parentId="bottom";Layer leaf=d.layers[2];leaf.id="leaf";leaf.name="leaf";leaf.parentId="middle";d.layers.insert(d.layers.begin()+2,leaf);auto&p=w.addProject(d);p.active="middle";p.selected={p.active};shapeTool(w);draw(p);REQUIRE(p.document->layers[3].id==p.active&&added(p).parentId=="middle");REQUIRE(p.document->layers[4].id=="top"&&p.history.undoCount()==1);}
+void shape_insert_empty_folder(){MainWindow w(true);auto d=fixture();d.layers[1].raster.reset();d.layers[1].group=true;auto&p=w.addProject(d);p.active="middle";p.selected={p.active};shapeTool(w);draw(p);REQUIRE(p.document->layers[2].id==p.active&&added(p).parentId=="middle"&&p.document->layers[3].id=="top");}
 void shape_insert_nested_child(){MainWindow w(true);auto d=fixture();d.layers[0].raster.reset();d.layers[0].group=true;d.layers[1].parentId="bottom";auto&p=w.addProject(d);p.active="middle";p.selected={p.active};shapeTool(w);draw(p);REQUIRE(p.document->layers[2].id==p.active&&added(p).parentId=="bottom"&&p.document->layers[3].id=="top");}
 void shape_fractional_anchor(){MainWindow w(true);auto&p=w.addProject(fixture());shapeTool(w);draw(p,{10.6,12.4},{20.2,22.6});REQUIRE(added(p).transform==Transform{11,12,9,11});REQUIRE(added(p).raster->width==9&&added(p).raster->height==11);}
 void shape_center_square(){MainWindow w(true);auto&p=w.addProject(fixture());shapeTool(w);draw(p,{-10.6,12.4},{-4.2,16.4},Qt::ShiftModifier|Qt::AltModifier);REQUIRE(added(p).transform==Transform{-18,5,14,14});}
@@ -58,6 +68,7 @@ void shape_stroke_draw(){MainWindow w(true);auto&p=w.addProject(fixture());shape
 void shape_style_loads_from_selected_layer(){MainWindow w(true);auto d=fixture();editing::ShapeStyle style{editing::ShapeKind::Rectangle,0,0,0,0};style.strokeEnabled=true;style.strokeWidth=3;d.layers.push_back(*editing::createShapeLayer({10,10,20,20},style,"Stroked"));auto&p=w.addProject(d);p.active=d.layers.back().id;p.selected={p.active};shapeTool(w);REQUIRE(w.findChild<QCheckBox*>("shapeStroke")->isChecked());REQUIRE(w.findChild<QDoubleSpinBox*>("shapeStrokeWidth")->value()==3);}
 void shape_controls_edit_selected_layer(){MainWindow w(true);auto&p=w.addProject(fixture());shapeTool(w);draw(p);const auto id=p.active;const auto fill=editing::decodeShapeStyle(added(p).shapeJson);w.findChild<QCheckBox*>("shapeStroke")->setChecked(true);w.findChild<QDoubleSpinBox*>("shapeStrokeWidth")->setValue(3);const auto style=editing::decodeShapeStyle(added(p).shapeJson);REQUIRE(p.active==id&&style.strokeEnabled&&style.strokeWidth==3);REQUIRE(style.red==fill.red&&style.green==fill.green&&style.blue==fill.blue);REQUIRE(p.history.undoName()=="Shape Style");}
 QAction* command(MainWindow&w,const char*id){for(auto*action:w.findChildren<QAction*>())if(action->property("commandId").toString()==id)return action;throw std::runtime_error(std::string("missing registered command ")+id);}
+void shape_joins_clipping_stack_only_inside_it(){MainWindow w(true);auto d=fixture();d.layers[1].maskSourceId="bottom";d.layers[2].maskSourceId="bottom";auto&p=w.addProject(d);shapeTool(w);p.active="bottom";p.selected={p.active};draw(p);REQUIRE(p.document->layers.size()==4&&p.document->layers[1].id==p.active&&added(p).maskSourceId=="bottom"&&p.history.undoCount()==1);command(w,"edit.undo")->trigger();REQUIRE(p.document->layers.size()==3&&p.document->layers[1].maskSourceId=="bottom");p.active="top";p.selected={p.active};draw(p);REQUIRE(p.document->layers.size()==4&&p.document->layers.back().id==p.active&&added(p).maskSourceId.empty());}
 QAction* labeledCommand(MainWindow& w,const char* id,const QString& text){for(auto* action:w.findChildren<QAction*>())if(action->property("commandId").toString()==id&&action->text()==text)return action;throw std::runtime_error("missing labeled command");}
 PaletteDialog* palettePicker(MainWindow& w){for(auto* widget:w.findChildren<QWidget*>())if(auto* dialog=dynamic_cast<PaletteDialog*>(widget);dialog&&dialog->isVisible())return dialog;throw std::runtime_error("visible palette picker");}
 void chooseShapeBackground(MainWindow& w,const char* hex,bool accept){
@@ -740,4 +751,273 @@ void drag_size_label(){
         p.canvas->pointerCancel();
     }
 }
-int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"drag_size_label",drag_size_label},{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"scrub_double_click_reset",scrub_double_click_reset},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"layer_footer_menu_buttons_follow_editability",layer_footer_menu_buttons_follow_editability},{"layer_footer_menus_match_menu_commands",layer_footer_menus_match_menu_commands},{"layer_footer_menus_open_upward",layer_footer_menus_open_upward},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"tooltips_are_glass",tooltips_are_glass},{"layer_row_hover_is_glass",layer_row_hover_is_glass},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}
+std::vector<uint8_t> shown(EditorProject& p,double units=1){const auto view=p.canvas->viewportProvider(0,0,p.document->width,p.document->height,units);REQUIRE(view.raster);return view.raster->rgba();}
+Pixel shownAt(EditorProject& p,int x,int y){const auto view=p.canvas->viewportProvider(0,0,p.document->width,p.document->height,1);REQUIRE(view.raster);return view.raster->pixel(x,y);}
+Document previewFixture(){
+    Document d;d.id="shape-preview";d.width=100;d.height=80;
+    const auto add=[&](const char* id,Transform placed,Pixel color){Layer l;l.id=id;l.name=id;l.transform=placed;l.raster=Raster::filled(int(placed.width),int(placed.height),color);d.layers.push_back(l);};
+    add("bottom",{20,20,30,30},{200,0,0,255});
+    add("middle",{0,0,100,40},{0,0,200,255});
+    add("top",{0,0,30,80},{0,200,0,255});
+    return d;
+}
+void previewMatchesCommit(const Document& d,const std::string& active,Point from={5,5},Point to={90,70},bool visible=true){
+    MainWindow w(true);auto& p=w.addProject(d);p.active=active;p.selected={active};shapeTool(w);
+    const auto before=shown(p);
+    down(p,from);move(p,to);
+    const auto during=shown(p);
+    REQUIRE((during!=before)==visible);
+    REQUIRE(*p.document==d&&p.history.undoCount()==0);
+    up(p,to);
+    REQUIRE(p.history.undoCount()==1);
+    REQUIRE(shown(p)==during);
+}
+void shape_preview_under_upper_layers(){previewMatchesCommit(previewFixture(),"bottom");previewMatchesCommit(previewFixture(),"middle");previewMatchesCommit(previewFixture(),"top");}
+void shape_preview_clipping_stack(){
+    auto d=previewFixture();d.layers[1].maskSourceId="bottom";d.layers[2].maskSourceId="bottom";
+    previewMatchesCommit(d,"middle");
+    previewMatchesCommit(d,"top");
+    MainWindow w(true);auto& p=w.addProject(d);p.active="top";p.selected={p.active};shapeTool(w);
+    REQUIRE(shownAt(p,80,60).a==0);
+    down(p,{5,5});move(p,{90,70});
+    REQUIRE(shownAt(p,80,60).a==255);
+    p.canvas->pointerCancel();
+}
+void shape_preview_hidden_active_layer(){
+    auto d=previewFixture();d.layers[1].visible=false;
+    previewMatchesCommit(d,"middle");
+    d.layers[1].visible=true;d.layers[2].visible=false;
+    previewMatchesCommit(d,"top");
+}
+void shape_preview_folder(){
+    auto d=previewFixture();d.layers[0].raster.reset();d.layers[0].group=true;d.layers[1].parentId="bottom";
+    previewMatchesCommit(d,"bottom");
+    previewMatchesCommit(d,"middle");
+    d.layers[0].visible=false;
+    previewMatchesCommit(d,"bottom",{5,5},{90,70},false);
+}
+void shape_preview_line_and_stroke(){
+    MainWindow w(true);auto& p=w.addProject(previewFixture());p.active="bottom";p.selected={p.active};shapeTool(w);
+    w.findChild<QCheckBox*>("shapeStroke")->setChecked(true);w.findChild<QDoubleSpinBox*>("shapeStrokeWidth")->setValue(3);
+    for(const int choice:{0,1,2}){
+        kind(w)->choose(choice);p.active="bottom";p.selected={p.active};
+        down(p,{80,70});move(p,{8,6});
+        const auto full=shown(p),reduced=shown(p,7);
+        up(p,{8,6});
+        REQUIRE(shown(p)==full&&shown(p,7)==reduced);
+    }
+}
+void shape_preview_reduced_raster(){
+    Document d;d.id="shape-preview-large";d.width=400;d.height=320;Layer l;l.id="base";l.name="base";l.transform={0,0,400,320};l.raster=Raster::filled(400,320,{200,200,200,255});d.layers={l};
+    MainWindow w(true);auto& p=w.addProject(d);shapeTool(w);p.canvas->zoom=.25;
+    down(p,{40,40});move(p,{360,280});
+    const auto during=shown(p,4);
+    REQUIRE(p.shapePreview&&p.shapePreview->layers.back().raster->width==80&&p.shapePreview->layers.back().raster->height==60);
+    up(p,{360,280});
+    const auto after=shown(p,4);
+    REQUIRE(during.size()==after.size());
+    size_t different=0;for(size_t i=0;i<after.size();++i)different+=std::abs(int(during[i])-int(after[i]))>40;
+    REQUIRE(different<after.size()/50);
+    REQUIRE(added(p).raster->width==320&&added(p).raster->height==240);
+}
+void shape_preview_reduce_noise(){
+    Document d;d.id="shape-preview-noise";d.width=200;d.height=160;Layer base;base.id="base";base.name="base";base.transform={0,0,200,160};
+    std::vector<uint8_t> rgba(200*160*4);unsigned seed=7;
+    for(size_t i=0;i<rgba.size();i+=4){seed=seed*1103515245+12345;const auto value=uint8_t(100+(seed>>16)%60);rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;}
+    base.raster=Raster::fromRgba(200,160,rgba.data(),800);
+    Layer noiseLayer;noiseLayer.id="noise";noiseLayer.name="Reduce Noise";noiseLayer.transform=base.transform;noiseLayer.adjustmentJson=effects::defaultAdjustmentJson("Reduce Noise");
+    d.layers={base,noiseLayer};
+    noise::compute(d,{});
+    MainWindow w(true);auto& p=w.addProject(d);p.active="base";p.selected={p.active};shapeTool(w);kind(w)->choose(1);
+    const auto before=shown(p);
+    down(p,{20,20});move(p,{120,100});
+    const auto during=shown(p);
+    const auto pixel=[](const std::vector<uint8_t>& image,int x,int y){return std::array<uint8_t,4>{image[size_t(y*200+x)*4],image[size_t(y*200+x)*4+1],image[size_t(y*200+x)*4+2],image[size_t(y*200+x)*4+3]};};
+    for(int y=0;y<160;++y)for(int x=0;x<200;++x)if(x<20||x>=120||y<20||y>=100)REQUIRE(pixel(during,x,y)==pixel(before,x,y));
+    REQUIRE(pixel(during,23,23)==pixel(before,23,23));
+    REQUIRE(pixel(during,70,60)!=pixel(before,70,60));
+    REQUIRE(p.shapePreview&&p.shapePreview->layers.size()==3);
+    std::promise<ui::ViewportCompositeJob::Result> done;auto finished=done.get_future();
+    ui::ViewportCompositeJob job([&](ui::ViewportCompositeJob::Result result){done.set_value(std::move(result));},nullptr);
+    ui::ViewportCompositeJob::Request request;request.owner=&p;request.document=*p.shapePreview;request.width=200;request.height=160;request.noiseDraft=p.shapePreview->layers[1].id;
+    job.submit(std::move(request));
+    REQUIRE(QTest::qWaitFor([&]{return finished.wait_for(std::chrono::seconds(0))==std::future_status::ready;},5000));
+    const auto result=finished.get();
+    REQUIRE(result.view.raster&&result.view.raster->rgba()==during);
+    p.canvas->pointerCancel();
+    REQUIRE(shown(p)==before);
+}
+void shape_preview_adjustment_above(){
+    auto d=previewFixture();Layer blur;blur.id="blur";blur.name="Gaussian Blur";blur.transform={0,0,100,80};blur.adjustmentJson=effects::defaultAdjustmentJson("Gaussian Blur");d.layers.push_back(blur);
+    previewMatchesCommit(d,"bottom");
+}
+void shape_preview_project_switch(){
+    const auto d=previewFixture();auto other=previewFixture();other.id="shape-preview-other";
+    MainWindow w(true);auto& p=w.addProject(d,"First");p.active="bottom";p.selected={p.active};shapeTool(w);
+    const auto before=shown(p);
+    down(p,{5,5});move(p,{90,70});REQUIRE(p.shapePreview&&shown(p)!=before);
+    auto& q=w.addProject(other,"Second",false);
+    REQUIRE(!p.shapePreview&&!q.shapePreview);
+    REQUIRE(shown(p)==before&&*p.document==d&&p.history.undoCount()==0);
+}
+void shape_preview_cancel(){
+    const auto d=previewFixture();MainWindow w(true);auto& p=w.addProject(d);p.active="bottom";p.selected={p.active};shapeTool(w);
+    const auto before=shown(p);
+    down(p,{5,5});move(p,{90,70});REQUIRE(shown(p)!=before);
+    p.canvas->pointerCancel();
+    REQUIRE(shown(p)==before&&*p.document==d&&p.history.undoCount()==0);
+    down(p,{5,5});move(p,{90,70});REQUIRE(shown(p)!=before);
+    kind(w)->choose(1);
+    REQUIRE(shown(p)==before&&*p.document==d&&p.history.undoCount()==0);
+}
+void command_pills_are_clickable(){
+    MainWindow w(true);auto& p=w.addProject(fixture());
+    const auto tool=[&](const char* id){command(w,id)->trigger();QApplication::processEvents();};
+    const auto pill=[&](const char* name){auto* button=w.findChild<QPushButton*>(name);REQUIRE(button&&button->isEnabled());return button;};
+    const auto layers=p.document->layers.size();
+    tool("tool.type");p.canvas->pointerDown({20,20},{});p.canvas->pointerUp({20,20},{});pill("textCancelButton")->click();
+    REQUIRE(p.document->layers.size()==layers&&p.history.undoCount()==0);
+    p.canvas->pointerDown({20,20},{});p.canvas->pointerUp({20,20},{});pill("textDoneButton")->click();
+    REQUIRE(p.document->layers.size()==layers+1&&p.history.undoName()=="New Text Layer");
+    p.active="top";p.selected={p.active};tool("tool.gradient");draw(p,{1,1},{7,7});pill("gradientCancelButton")->click();
+    REQUIRE(p.history.undoCount()==1);
+    draw(p,{1,1},{7,7});pill("gradientApplyButton")->click();
+    REQUIRE(p.history.undoCount()==2);
+    tool("tool.shape");draw(p);pill("shapeRestyleButton");
+}
+ui::ColorWell* fillWell(MainWindow& w){auto* well=dynamic_cast<ui::ColorWell*>(w.findChild<QAbstractButton*>("shapeFillColor"));REQUIRE(well&&well->isEnabled());return well;}
+std::string fillWellHex(MainWindow& w){return fillWell(w)->color().name().mid(1).toUpper().toStdString();}
+std::string pickFill(MainWindow& w,const char* hex,bool accept=true){
+    std::string initial;
+    QTimer::singleShot(0,&w,[&]{if(auto* dialog=qobject_cast<QColorDialog*>(QApplication::activeModalWidget())){initial=dialog->currentColor().name().mid(1).toUpper().toStdString();dialog->setCurrentColor(QColor(QString("#")+hex));if(accept)dialog->accept();else dialog->reject();}});
+    fillWell(w)->click();QApplication::processEvents();REQUIRE(!initial.empty());return initial;
+}
+void acceptPalette(MainWindow& w,const char* id,const char* hex=nullptr){
+    labeledCommand(w,id,QString(id)=="palette.background"?"Background":"Foreground")->trigger();QApplication::processEvents();
+    auto* picker=palettePicker(w);
+    if(hex)picker->sample(*effects_tools::PaletteColor::fromHex(hex));
+    picker->accept();QApplication::processEvents();
+}
+std::string fillHex(const Layer& layer){const auto style=editing::decodeShapeStyle(layer.shapeJson);return QColor::fromRgbF(style.red,style.green,style.blue).name().mid(1).toUpper().toStdString();}
+void select(MainWindow& w,EditorProject& p,const std::string& id){p.active=id;p.selected={id};shapeTool(w);}
+void next_fill_carries_to_new_shapes(){
+    MainWindow w(true);auto& p=w.addProject(fixture());shapeTool(w);draw(p,{2,10},{22,30});
+    const auto first=p.active;const auto base=p.history.undoCount();
+    REQUIRE(pickFill(w,"0000FF")=="000000");
+    REQUIRE(fillHex(layerById(p,first))=="0000FF"&&p.history.undoCount()==base+1&&p.history.undoName()=="Shape Style");
+    REQUIRE(fillWellHex(w)=="0000FF");
+    REQUIRE(paletteHex(w,"palette.foreground")=="000000"&&paletteHex(w,"palette.background")=="FFFFFF");
+    struct Case {int kind;Point from,to,inside;};
+    const Case cases[]{{0,{30,10},{50,30},{40,20}},{1,{55,10},{75,30},{65,20}},{2,{30,40},{90,70},{60,55}}};
+    const Pixel blue{0,0,255,255};
+    for(const auto& c:cases){
+        select(w,p,"top");kind(w)->choose(c.kind);
+        const auto count=p.history.undoCount();
+        down(p,c.from);move(p,c.to);
+        REQUIRE(shownAt(p,int(c.inside.x),int(c.inside.y))==blue);
+        const auto during=shown(p);
+        up(p,c.to);
+        REQUIRE(shown(p)==during&&p.history.undoCount()==count+1);
+        REQUIRE(int(editing::decodeShapeStyle(added(p).shapeJson).kind)==c.kind&&fillHex(added(p))=="0000FF"&&fillWellHex(w)=="0000FF");
+    }
+    QTemporaryDir folder;REQUIRE(folder.isValid());const auto file=folder.filePath("shapes.png");
+    exportDocumentAtomic(*p.document,file.toStdWString());
+    const QImage exported(file);REQUIRE(exported.size()==QSize(100,80));
+    REQUIRE(exported.pixelColor(12,20).name()=="#0000ff");
+    for(const auto& c:cases)REQUIRE(exported.pixelColor(int(c.inside.x),int(c.inside.y))==QColor(0,0,255));
+}
+void next_fill_cleared_by_foreground(){
+    MainWindow w(true);auto& p=w.addProject(fixture());shapeTool(w);draw(p,{10,10},{30,30});
+    pickFill(w,"0000FF");auto unchanged=*p.document;
+    command(w,"palette.swap")->trigger();REQUIRE(fillWellHex(w)=="FFFFFF"&&*p.document==unchanged);
+    command(w,"palette.swap")->trigger();REQUIRE(fillWellHex(w)=="000000"&&*p.document==unchanged);
+    command(w,"palette.swap")->trigger();pickFill(w,"FF0000");REQUIRE(fillWellHex(w)=="FF0000");unchanged=*p.document;
+    command(w,"palette.defaults")->trigger();REQUIRE(fillWellHex(w)=="000000"&&*p.document==unchanged);
+    acceptPalette(w,"palette.foreground","0AC81E");REQUIRE(fillWellHex(w)=="0AC81E"&&*p.document==unchanged);
+    pickFill(w,"00FF00");unchanged=*p.document;
+    acceptPalette(w,"palette.foreground");REQUIRE(fillWellHex(w)=="00FF00");
+    acceptPalette(w,"palette.background","FF00FF");REQUIRE(fillWellHex(w)=="00FF00"&&*p.document==unchanged);
+    acceptPalette(w,"palette.foreground","123456");REQUIRE(fillWellHex(w)=="123456"&&*p.document==unchanged);
+    const auto first=p.active;const auto count=p.history.undoCount();draw(p,{40,40},{60,60});
+    REQUIRE(fillHex(added(p))=="123456"&&fillHex(layerById(p,first))=="00FF00"&&p.history.undoCount()==count+1);
+}
+void next_fill_ignores_selected_shape(){
+    MainWindow w(true);auto& p=w.addProject(fixture());shapeTool(w);draw(p,{10,10},{30,30});const auto first=p.active;
+    acceptPalette(w,"palette.foreground","FF0000");REQUIRE(fillWellHex(w)=="FF0000"&&fillHex(added(p))=="000000");
+    draw(p,{40,10},{60,30});REQUIRE(fillHex(added(p))=="FF0000");
+    select(w,p,first);REQUIRE(fillWellHex(w)=="FF0000");
+    command(w,"tool.move")->trigger();REQUIRE(fillWellHex(w)=="FF0000");
+    shapeTool(w);draw(p,{10,40},{30,60});
+    REQUIRE(fillHex(added(p))=="FF0000"&&fillHex(layerById(p,first))=="000000");
+}
+void next_fill_undo_redo(){
+    MainWindow w(true);auto& p=w.addProject(fixture());shapeTool(w);draw(p,{10,10},{30,30});const auto before=added(p);
+    pickFill(w,"0000FF");const auto painted=added(p);REQUIRE(painted!=before);
+    command(w,"edit.undo")->trigger();REQUIRE(added(p)==before&&fillWellHex(w)=="0000FF");
+    command(w,"edit.redo")->trigger();REQUIRE(added(p)==painted&&fillWellHex(w)=="0000FF");
+    command(w,"edit.undo")->trigger();draw(p,{40,40},{60,60});
+    REQUIRE(fillHex(added(p))=="0000FF"&&layerById(p,before.id)==before);
+}
+void next_fill_cancel(){
+    MainWindow w(true);auto& p=w.addProject(fixture());shapeTool(w);draw(p,{10,10},{30,30});
+    for(const char* expected:{"000000","0000FF"}){
+        const auto before=*p.document;const auto count=p.history.undoCount();
+        REQUIRE(pickFill(w,"FF0000",false)==expected);
+        REQUIRE(*p.document==before&&p.history.undoCount()==count&&fillWellHex(w)==expected);
+        REQUIRE(paletteHex(w,"palette.foreground")=="000000"&&paletteHex(w,"palette.background")=="FFFFFF");
+        pickFill(w,"0000FF");
+    }
+}
+void next_fill_without_selection(){
+    MainWindow w(true);auto& p=w.addProject(fixture());shapeTool(w);draw(p,{10,10},{30,30});const auto first=p.active;
+    pickFill(w,"0000FF");select(w,p,"top");REQUIRE(fillWellHex(w)=="0000FF");
+    const auto before=*p.document;const auto count=p.history.undoCount();
+    REQUIRE(pickFill(w,"000000")=="0000FF");
+    REQUIRE(fillWellHex(w)=="000000"&&*p.document==before&&p.history.undoCount()==count);
+    draw(p,{40,40},{60,60});REQUIRE(fillHex(added(p))=="000000"&&fillHex(layerById(p,first))=="0000FF");
+    select(w,p,"top");pickFill(w,"00FF00");
+    REQUIRE(paletteHex(w,"palette.foreground")=="00FF00"&&fillWellHex(w)=="00FF00");
+}
+void next_fill_follows_eyedropper(){
+    MainWindow w(true);auto& p=w.addProject(fixture());shapeTool(w);draw(p,{20,20},{40,40});
+    pickFill(w,"0000FF");const auto before=*p.document;const auto shape=p.active;
+    command(w,"tool.eyedropper")->trigger();
+    down(p,{4,4});REQUIRE(fillWellHex(w)=="323C46");up(p,{4,4});
+    REQUIRE(fillWellHex(w)=="323C46"&&*p.document==before&&p.active==shape);
+    shapeTool(w);draw(p,{50,50},{70,70});REQUIRE(fillHex(added(p))=="323C46");
+}
+void next_fill_per_project(){
+    MainWindow w(true);auto& a=w.addProject(fixture(),"A");shapeTool(w);draw(a,{10,10},{30,30});pickFill(w,"0000FF");
+    auto other=fixture();other.id="other";auto& b=w.addProject(other,"B");shapeTool(w);
+    REQUIRE(fillWellHex(w)=="000000");draw(b,{10,10},{30,30});REQUIRE(fillHex(added(b))=="000000");
+    pickFill(w,"FF0000");
+    auto* tabs=w.findChild<QTabWidget*>();REQUIRE(tabs);
+    const int second=tabs->currentIndex();
+    tabs->setCurrentIndex(second-1);QApplication::processEvents();
+    REQUIRE(fillWellHex(w)=="0000FF");draw(a,{40,40},{60,60});REQUIRE(fillHex(added(a))=="0000FF");
+    tabs->setCurrentIndex(second);QApplication::processEvents();
+    REQUIRE(fillWellHex(w)=="FF0000");draw(b,{40,40},{60,60});REQUIRE(fillHex(added(b))=="FF0000");
+}
+void next_fill_restyle(){
+    MainWindow w(true);auto& p=w.addProject(fixture());shapeTool(w);draw(p,{10,10},{30,30});const auto first=p.active;
+    draw(p,{40,10},{60,30});pickFill(w,"0000FF");
+    select(w,p,first);REQUIRE(fillHex(added(p))=="000000");
+    auto* restyle=w.findChild<QPushButton*>("shapeRestyleButton");REQUIRE(restyle&&restyle->isEnabled());
+    const auto count=p.history.undoCount();restyle->click();
+    REQUIRE(p.active==first&&fillHex(added(p))=="0000FF"&&p.history.undoCount()==count+1);
+    command(w,"palette.swap")->trigger();restyle->click();
+    REQUIRE(fillHex(added(p))=="FFFFFF"&&p.history.undoCount()==count+2);
+}
+void next_fill_refused_by_locked_shape(){
+    MainWindow w(true);auto& p=w.addProject(fixture());w.resize(1600,900);w.show();shapeTool(w);draw(p,{10,10},{30,30});const auto first=p.active;
+    command(w,"filter.gaussian")->trigger();QApplication::processEvents();
+    QDialog* panel=nullptr;for(auto* d:w.findChildren<QDialog*>())if(d->isVisible())panel=d;
+    REQUIRE(panel&&p.active==first);
+    const auto before=*p.document;const auto count=p.history.undoCount();bool opened=false;
+    QTimer::singleShot(0,&w,[&]{if(auto* dialog=qobject_cast<QColorDialog*>(QApplication::activeModalWidget())){opened=true;dialog->setCurrentColor(QColor("#0000FF"));dialog->accept();}});
+    fillWell(w)->click();QApplication::processEvents();
+    REQUIRE(!opened&&*p.document==before&&p.history.undoCount()==count&&fillWellHex(w)=="000000");
+    panel->reject();QApplication::processEvents();
+    select(w,p,"top");REQUIRE(fillWellHex(w)=="000000");draw(p,{40,40},{60,60});REQUIRE(fillHex(added(p))=="000000");
+}
+int main(int argc,char**argv){QApplication app(argc,argv);std::map<std::string,void(*)()>tests{{"shape_preview_under_upper_layers",shape_preview_under_upper_layers},{"shape_preview_clipping_stack",shape_preview_clipping_stack},{"shape_preview_hidden_active_layer",shape_preview_hidden_active_layer},{"command_pills_are_clickable",command_pills_are_clickable},{"shape_preview_folder",shape_preview_folder},{"shape_insert_nested_folder",shape_insert_nested_folder},{"shape_insert_empty_folder",shape_insert_empty_folder},{"shape_preview_line_and_stroke",shape_preview_line_and_stroke},{"shape_preview_reduced_raster",shape_preview_reduced_raster},{"shape_preview_cancel",shape_preview_cancel},{"shape_preview_reduce_noise",shape_preview_reduce_noise},{"shape_preview_adjustment_above",shape_preview_adjustment_above},{"shape_preview_project_switch",shape_preview_project_switch},{"drag_size_label",drag_size_label},{"scrub_drag_is_one_undo_step",scrub_drag_is_one_undo_step},{"scrub_escape_and_click",scrub_escape_and_click},{"scrub_zoom_title",scrub_zoom_title},{"scrub_double_click_reset",scrub_double_click_reset},{"tool_bars_show_their_own_controls",tool_bars_show_their_own_controls},{"filter_sliders_use_option_slider",filter_sliders_use_option_slider},{"filter_lists_use_glass_dropdown",filter_lists_use_glass_dropdown},{"lens_effects_panel_fits_its_rows",lens_effects_panel_fits_its_rows},{"layer_blend_list_is_glass",layer_blend_list_is_glass},{"layer_effect_lists_are_glass",layer_effect_lists_are_glass},{"options_lists_are_rounded_glass",options_lists_are_rounded_glass},{"layer_footer_menus_are_rounded_glass",layer_footer_menus_are_rounded_glass},{"layer_footer_menu_buttons_follow_editability",layer_footer_menu_buttons_follow_editability},{"layer_footer_menus_match_menu_commands",layer_footer_menus_match_menu_commands},{"layer_footer_menus_open_upward",layer_footer_menus_open_upward},{"menu_bar_menus_are_rounded_glass",menu_bar_menus_are_rounded_glass},{"glass_darkens_bright_backdrops",glass_darkens_bright_backdrops},{"tooltips_are_glass",tooltips_are_glass},{"layer_row_hover_is_glass",layer_row_hover_is_glass},{"fill_well_opens_color_dialog",fill_well_opens_color_dialog},{"shape_controls_edit_selected_layer",shape_controls_edit_selected_layer},{"shape_style_loads_from_selected_layer",shape_style_loads_from_selected_layer},{"shape_stroke_draw",shape_stroke_draw},{"shape_line_controls",shape_line_controls},{"shape_insert_sibling",shape_insert_sibling},{"shape_insert_folder",shape_insert_folder},{"shape_insert_nested_child",shape_insert_nested_child},{"shape_fractional_anchor",shape_fractional_anchor},{"shape_center_square",shape_center_square},{"shape_kind_change_cancels",shape_kind_change_cancels},{"shape_radius_limit",shape_radius_limit},{"shape_joins_clipping_stack_only_inside_it",shape_joins_clipping_stack_only_inside_it},{"shape_radius_frozen",shape_radius_frozen},{"shape_draft_immutable",shape_draft_immutable},{"shape_click_noop",shape_click_noop},{"shape_history_selection",shape_history_selection},{"shape_undo_resyncs_bar",shape_undo_resyncs_bar},{"shape_width_steps_coalesce",shape_width_steps_coalesce},{"shape_smoothing_draft",shape_smoothing_draft},{"shape_smoothing_history",shape_smoothing_history},{"shape_bar_limits_selected_shape",shape_bar_limits_selected_shape},{"shape_background_fill_selected",shape_background_fill_selected},{"shape_background_fill_ellipse_and_line",shape_background_fill_ellipse_and_line},{"shape_background_fill_cancel",shape_background_fill_cancel},{"shape_background_fill_same_color",shape_background_fill_same_color},{"shape_background_fill_other_tool",shape_background_fill_other_tool},{"shape_background_fill_pixel_layer",shape_background_fill_pixel_layer},{"shape_background_fill_draft",shape_background_fill_draft},{"next_fill_carries_to_new_shapes",next_fill_carries_to_new_shapes},{"next_fill_cleared_by_foreground",next_fill_cleared_by_foreground},{"next_fill_ignores_selected_shape",next_fill_ignores_selected_shape},{"next_fill_undo_redo",next_fill_undo_redo},{"next_fill_cancel",next_fill_cancel},{"next_fill_without_selection",next_fill_without_selection},{"next_fill_follows_eyedropper",next_fill_follows_eyedropper},{"next_fill_per_project",next_fill_per_project},{"next_fill_restyle",next_fill_restyle},{"next_fill_refused_by_locked_shape",next_fill_refused_by_locked_shape}};int failed=0,passed=0;for(const auto&[name,test]:tests){if(argc>1&&argv[1]!=name)continue;try{test();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}}if(argc>1&&!tests.contains(argv[1]))return 2;std::cout<<"RESULT passed="<<passed<<" failed="<<failed<<'\n';return failed?1:0;}

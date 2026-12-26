@@ -1,6 +1,7 @@
 #include "NativeCanvas.h"
 #include "CanvasAccessibility.h"
 #include "LayerPanelTokens.h"
+#include "SelectionCursors.h"
 #include <QCursor>
 #include <QGuiApplication>
 #include <QStyleHints>
@@ -570,25 +571,14 @@ if(selectionDraft_&&!selectionDraft_->points.empty()&&documentWidth_>0&&document
     if(selectionDraft_->kind==editing::LassoKind::Polygonal){const auto first=points.front();const auto handle=D2D1::RectF(float(first.x-4),float(first.y-4),float(first.x+4),float(first.y+4));context_->FillRectangle(handle,white.Get());context_->DrawRectangle(handle,black.Get(),1);}
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
 }
-if(shapeDraft_&&documentWidth_>0&&documentHeight_>0){
-    // TransformOverlay.drawShapeDraft: a transient document-space fill with a
-    // one-DIP black outline. No layer pixels or history exist before release.
+if(shapeDraft_&&shapeDraft_->style.kind!=editing::ShapeKind::Line&&documentWidth_>0&&documentHeight_>0){
     const auto& draft=*shapeDraft_;const auto mapping=viewMapping();
     const auto a=mapping.toView({draft.rect.x,draft.rect.y}),b=mapping.toView({draft.rect.x+draft.rect.width,draft.rect.y+draft.rect.height});
     const auto bounds=D2D1::RectF(float(a.x),float(a.y),float(b.x),float(b.y));
-    ComPtr<ID2D1SolidColorBrush> fill,outline;
-    check(context_->CreateSolidColorBrush(D2D1::ColorF(draft.fill.r/255.f,draft.fill.g/255.f,draft.fill.b/255.f,draft.fill.a/255.f),&fill),"Shape draft fill");
+    ComPtr<ID2D1SolidColorBrush> outline;
     check(context_->CreateSolidColorBrush(D2D1::ColorF(0,0,0,.6f),&outline),"Shape draft outline");
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    if(draft.style.kind==editing::ShapeKind::Line){
-        auto point=[&](double x,double y){return D2D1::Point2F(float(bounds.left+x*(bounds.right-bounds.left)),float(bounds.top+y*(bounds.bottom-bounds.top)));};
-        const auto cap=draft.style.lineCap==editing::ShapeLineCap::Round?D2D1_CAP_STYLE_ROUND:D2D1_CAP_STYLE_SQUARE;
-        const auto pattern=editing::shapeLinePattern(draft.style.lineStyle);std::vector<float> dashes;for(size_t i=0;i<pattern.size();++i)dashes.push_back(float(i%2?pattern[i]+1:std::max(.001,pattern[i]-1)));
-        D2D1_STROKE_STYLE_PROPERTIES properties=D2D1::StrokeStyleProperties(cap,cap,cap,D2D1_LINE_JOIN_MITER,10,pattern.empty()?D2D1_DASH_STYLE_SOLID:D2D1_DASH_STYLE_CUSTOM,0);
-        ComPtr<ID2D1StrokeStyle> stroke;check(factory_->CreateStrokeStyle(properties,dashes.empty()?nullptr:dashes.data(),UINT32(dashes.size()),&stroke),"Line draft stroke");
-        context_->DrawLine(point(draft.style.startX,draft.style.startY),point(draft.style.endX,draft.style.endY),fill.Get(),float(std::max(1.,draft.style.lineWidth)*pointsPerPixel()),stroke.Get());
-    }
-    else if(draft.style.kind==editing::ShapeKind::Ellipse){const auto ellipse=D2D1::Ellipse(D2D1::Point2F((bounds.left+bounds.right)/2,(bounds.top+bounds.bottom)/2),(bounds.right-bounds.left)/2,(bounds.bottom-bounds.top)/2);context_->FillEllipse(ellipse,fill.Get());context_->DrawEllipse(ellipse,outline.Get(),1);}
+    if(draft.style.kind==editing::ShapeKind::Ellipse){const auto ellipse=D2D1::Ellipse(D2D1::Point2F((bounds.left+bounds.right)/2,(bounds.top+bounds.bottom)/2),(bounds.right-bounds.left)/2,(bounds.bottom-bounds.top)/2);context_->DrawEllipse(ellipse,outline.Get(),1);}
     else{
         const auto geometry=editing::rectangleShapeOutline({0,0,draft.rect.width,draft.rect.height},draft.style);
         ComPtr<ID2D1PathGeometry> path;
@@ -598,7 +588,6 @@ if(shapeDraft_&&documentWidth_>0&&documentHeight_>0){
         const float scale=float(mapping.pointsPerPixel);
         geometry.writeGeometry(sink.Get(),{scale,0,0,scale,bounds.left,bounds.top});
         check(sink->Close(),"Shape draft path close");
-        context_->FillGeometry(path.Get(),fill.Get());
         context_->DrawGeometry(path.Get(),outline.Get(),1);
     }
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
@@ -654,7 +643,7 @@ if(!cameraRawGuides_.empty()&&documentWidth_>0&&documentHeight_>0){
     }
     context_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
 }
-if((transformOverlay_||distortionOverlay_)&&documentWidth_>0&&documentHeight_>0){auto overlay=distortionOverlay_?editing_transform::OverlayGeometry::fromCorners(*distortionOverlay_,viewMapping()):editing_transform::OverlayGeometry::fromTransform(*transformOverlay_,viewMapping());ComPtr<ID2D1SolidColorBrush> line,fill;check(context_->CreateSolidColorBrush(canvasAccent(),&line),"Transform outline");check(context_->CreateSolidColorBrush(D2D1::ColorF(1,1,1),&fill),"Transform handle");auto point=[](Point p){return D2D1::Point2F(float(p.x),float(p.y));};for(int i=0;i<4;++i)context_->DrawLine(point(overlay.outline[i]),point(overlay.outline[(i+1)%4]),line.Get(),1);for(auto h:overlay.handles){auto box=D2D1::RectF(float(h.x-3),float(h.y-3),float(h.x+3),float(h.y+3));context_->FillRectangle(box,fill.Get());context_->DrawRectangle(box,line.Get(),1);}if(overlay.showsRotation){context_->DrawLine(point(overlay.handles[1]),point(overlay.rotationHandle),line.Get(),1);context_->FillEllipse(D2D1::Ellipse(point(overlay.rotationHandle),4,4),fill.Get());context_->DrawEllipse(D2D1::Ellipse(point(overlay.rotationHandle),4,4),line.Get(),1);}}
+if((transformOverlay_||distortionOverlay_)&&documentWidth_>0&&documentHeight_>0){auto overlay=distortionOverlay_?editing_transform::OverlayGeometry::fromCorners(*distortionOverlay_,viewMapping()):editing_transform::OverlayGeometry::fromTransform(*transformOverlay_,viewMapping());ComPtr<ID2D1SolidColorBrush> line,fill;check(context_->CreateSolidColorBrush(canvasAccent(),&line),"Transform outline");check(context_->CreateSolidColorBrush(D2D1::ColorF(1,1,1),&fill),"Transform handle");auto point=[](Point p){return D2D1::Point2F(float(p.x),float(p.y));};for(int i=0;i<4;++i)context_->DrawLine(point(overlay.outline[i]),point(overlay.outline[(i+1)%4]),line.Get(),1);for(auto h:overlay.handles){auto box=D2D1::RectF(float(h.x-3),float(h.y-3),float(h.x+3),float(h.y+3));context_->FillRectangle(box,fill.Get());context_->DrawRectangle(box,line.Get(),1);}}
 if(brushCursor_){
     const auto& cursor=*brushCursor_;const auto center=D2D1::Point2F(float(cursor.center.x),float(cursor.center.y));const float radius=float(cursor.diameter/2);
     ComPtr<ID2D1SolidColorBrush> black,white;check(context_->CreateSolidColorBrush(D2D1::ColorF(0,0,0),&black),"Brush cursor black");check(context_->CreateSolidColorBrush(D2D1::ColorF(1,1,1),&white),"Brush cursor white");
@@ -971,7 +960,7 @@ void NativeCanvas::updateHoverCursor(QPointF view,Qt::KeyboardModifiers modifier
         if(textOverlay_->showFrame)for(int index=0;index<8;++index){const auto point=mapping.toView(textOverlay_->handles[size_t(index)]);const double distance=std::hypot(point.x-view.x(),point.y-view.y());if(distance<=best){best=distance;hit=index;}}
         setCursor(hit>=0?cursors[hit]:Qt::IBeamCursor);
     }
-    if(!navigatorContains(view)&&rulerBandAt(view)==RulerBand::None&&!guideIndexAt(view)&&(transformOverlay_||distortionOverlay_)){auto geometry=distortionOverlay_?editing_transform::OverlayGeometry::fromCorners(*distortionOverlay_,viewMapping()):editing_transform::OverlayGeometry::fromTransform(*transformOverlay_,viewMapping());auto mode=geometry.hit({view.x(),view.y()});auto cursor=mode?geometry.cursor(*mode,{modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::AltModifier),modifiers.testFlag(Qt::ControlModifier),false},distortionOverlay_.has_value()):editing_transform::Cursor::Move;Qt::CursorShape shape=Qt::SizeAllCursor;switch(cursor){case editing_transform::Cursor::Horizontal:shape=Qt::SizeHorCursor;break;case editing_transform::Cursor::Vertical:shape=Qt::SizeVerCursor;break;case editing_transform::Cursor::DiagonalDown:shape=Qt::SizeFDiagCursor;break;case editing_transform::Cursor::DiagonalUp:shape=Qt::SizeBDiagCursor;break;case editing_transform::Cursor::Rotate:case editing_transform::Cursor::Distort:shape=Qt::CrossCursor;break;default:break;}setCursor(shape);}
+    if(!navigatorContains(view)&&rulerBandAt(view)==RulerBand::None&&!guideIndexAt(view)&&(transformOverlay_||distortionOverlay_)){auto geometry=distortionOverlay_?editing_transform::OverlayGeometry::fromCorners(*distortionOverlay_,viewMapping()):editing_transform::OverlayGeometry::fromTransform(*transformOverlay_,viewMapping());auto mode=geometry.hit({view.x(),view.y()});auto cursor=mode?geometry.cursor(*mode,{modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::AltModifier),modifiers.testFlag(Qt::ControlModifier),false},distortionOverlay_.has_value()):editing_transform::Cursor::Move;Qt::CursorShape shape=Qt::SizeAllCursor;switch(cursor){case editing_transform::Cursor::Horizontal:shape=Qt::SizeHorCursor;break;case editing_transform::Cursor::Vertical:shape=Qt::SizeVerCursor;break;case editing_transform::Cursor::DiagonalDown:shape=Qt::SizeFDiagCursor;break;case editing_transform::Cursor::DiagonalUp:shape=Qt::SizeBDiagCursor;break;case editing_transform::Cursor::Distort:shape=Qt::CrossCursor;break;default:break;}if(cursor==editing_transform::Cursor::Rotate)setCursor(ui::rotationCursor(geometry.rotationAngle({view.x(),view.y()}),devicePixelRatioF()));else setCursor(shape);}
 }
 bool NativeCanvas::updateHoverCursorAtPointer(){
     const QPoint local=mapFromGlobal(QCursor::pos());
@@ -979,14 +968,64 @@ bool NativeCanvas::updateHoverCursorAtPointer(){
     updateHoverCursor(local,QGuiApplication::keyboardModifiers());
     return true;
 }
+bool NativeCanvas::nativeEvent(const QByteArray& type,void* message,qintptr* result){
+    if(type!="windows_generic_MSG"||!message)return QWidget::nativeEvent(type,message,result);
+    const auto& native=*static_cast<const MSG*>(message);
+    if(!mouseHistoryEnabled_)return QWidget::nativeEvent(type,message,result);
+    if(native.message==WM_LBUTTONDOWN||native.message==WM_LBUTTONDBLCLK){
+        mouseMoves_.clear();
+        mouseAnchor_=ui::MouseHistoryPoint{{native.pt.x,native.pt.y},native.time};
+        mouseAnchorIsPress_=true;
+    }else if(native.message==WM_LBUTTONUP||native.message==WM_CAPTURECHANGED){mouseAnchor_.reset();mouseMoves_.clear();}
+    else if(native.message==WM_MOUSEMOVE&&mouseAnchor_)recordMouseMove(native);
+    return QWidget::nativeEvent(type,message,result);
+}
+void NativeCanvas::recordMouseMove(const MSG& message){
+    MOUSEMOVEPOINT newest{message.pt.x&0xffff,message.pt.y&0xffff,message.time,0},points[64];
+    const int count=GetMouseMovePointsEx(sizeof(newest),&newest,points,64,GMMP_USE_DISPLAY_POINTS);
+    std::vector<ui::MouseHistoryPoint> history;
+    for(int i=0;i<count;++i)history.push_back({{int16_t(points[i].x),int16_t(points[i].y)},points[i].time});
+    const auto local=[&](QPoint screen){
+        POINT point{screen.x(),screen.y()};
+        ScreenToClient(message.hwnd,&point);
+        return QPointF(point.x,point.y)/devicePixelRatioF();
+    };
+    MouseMove move{local({message.pt.x,message.pt.y}),{}};
+    for(const auto point:ui::mousePathBetween(history,*mouseAnchor_,mouseAnchorIsPress_))move.passed.push_back(local(point));
+    mouseMoves_.push_back(std::move(move));
+    if(count>0){
+        mouseAnchor_=ui::MouseHistoryPoint{{message.pt.x,message.pt.y},message.time};
+        mouseAnchorIsPress_=false;
+    }
+}
+std::vector<QPointF> NativeCanvas::takePassedPoints(QPointF position){
+    std::vector<QPointF> passed;
+    const auto delivered=std::find_if(mouseMoves_.begin(),mouseMoves_.end(),[&](const MouseMove& move){
+        return std::abs(move.position.x()-position.x())<1&&std::abs(move.position.y()-position.y())<1;
+    });
+    if(delivered==mouseMoves_.end()){mouseMoves_.clear();return passed;}
+    for(auto move=mouseMoves_.begin();move!=delivered;++move){
+        passed.insert(passed.end(),move->passed.begin(),move->passed.end());
+        passed.push_back(move->position);
+    }
+    passed.insert(passed.end(),delivered->passed.begin(),delivered->passed.end());
+    mouseMoves_.erase(mouseMoves_.begin(),delivered+1);
+    return passed;
+}
 void NativeCanvas::mouseMoveEvent(QMouseEvent*e){
+    auto passed=takePassedPoints(e->position());
     if(tabletActive_){e->accept();return;}
     wheelHover_.reset();
     if(guideDrag_){updateGuideDrag(e->position());last_=e->position();return;}
     updateHoverCursor(e->position(),e->modifiers());
     if(navigating_){navigateFrom(e->position());last_=e->position();return;}
     if(rightDragging_){if(rightPointerMove)rightPointerMove(e->position(),e->modifiers(),false);last_=e->position();return;}
-    if(panning_&&(!navigationAllowed||navigationAllowed()))panBy(e->position()-last_);else if(dragging_&&pointerMove)pointerMove(documentPoint(e->position()),e->modifiers());last_=e->position();
+    if(panning_&&(!navigationAllowed||navigationAllowed()))panBy(e->position()-last_);else if(dragging_&&pointerMove){
+        PointerSample sample(documentPoint(e->position()));
+        for(const auto point:passed)sample.passed.push_back(documentPoint(point));
+        pointerMove(std::move(sample),e->modifiers());
+    }
+    last_=e->position();
 }
 void NativeCanvas::mouseDoubleClickEvent(QMouseEvent* e){
     if(tabletActive_||e->button()!=Qt::LeftButton||rightDragging_){e->accept();return;}

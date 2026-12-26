@@ -65,7 +65,8 @@ bool commandEnabled(CommandGate gate,const CommandState&s){
     case CommandGate::ImageAlpha:return editable&&s.asset;
     case CommandGate::Selection:return editable&&s.selection;
     case CommandGate::ModifySelection:return editable&&selected&&!s.lassoDraft;
-    case CommandGate::Copy:return canCopyPixels(s);
+    case CommandGate::Copy:return canCopyPixels(s)||(editable&&s.activeLayer&&!s.selection&&!s.maskSelected);
+    case CommandGate::LayerViaCopy:return s.selection?canCopyPixels(s):editable&&s.activeLayer;
     case CommandGate::Cut:return s.selection&&canCopyPixels(s);
     case CommandGate::CopyMerged:return editable&&(!s.selection||!s.selectionEmpty)&&s.renderHasPixels;
     case CommandGate::Paste:return editable&&s.clipboardImage;
@@ -113,8 +114,9 @@ const std::vector<CommandSpec>& commandCatalog(){
         add("clipboard.cut","Clipboard","Cut","Ctrl+X",C::Pixels,G::Cut,P::FinishAppearance,"Compositor/CompositorApp.swift:113",T::Cut);
         add("clipboard.copy","Clipboard","Copy","Ctrl+C",C::Pixels,G::Copy,P::None,"Compositor/CompositorApp.swift:120",T::Copy);
         add("clipboard.paste","Clipboard","Paste","Ctrl+V",C::Pixels,G::Paste,P::FinishAppearance,"Compositor/CompositorApp.swift:127",T::Paste);
+        add("clipboard.paste_in_place","Clipboard","Paste in Place","Ctrl+Shift+V",C::Pixels,G::Paste,P::FinishAppearance,"Windows layer clipboard (issue #212)");
         add("clipboard.copy_merged","Clipboard","Copy Merged","Ctrl+Shift+C",C::Pixels,G::CopyMerged,P::None,"Compositor/Document/SelectionClipboard.swift:55");
-        add("layer.via_copy","Clipboard","Layer via Copy","Ctrl+J",C::Layer,G::Duplicate,P::FinishAppearance,"Compositor/CompositorApp.swift:228");
+        add("layer.via_copy","Clipboard","Layer via Copy","Ctrl+J",C::Layer,G::LayerViaCopy,P::FinishAppearance,"Compositor/CompositorApp.swift:228");
         add("pixels.clear","Clipboard","Clear","",C::Pixels,G::Clear,P::FinishAppearance,"Compositor/CompositorApp.swift:149");
         add("selection.all","Select","All","Ctrl+A",C::Selection,G::Layers,P::None,"Compositor/Document/Selection.swift:230",T::SelectAll);
         add("selection.deselect","Select","Deselect","Ctrl+D",C::Selection,G::Selection,P::FinishAppearance,"Compositor/CompositorApp.swift:162");
@@ -143,6 +145,7 @@ const std::vector<CommandSpec>& commandCatalog(){
         add("view.snap_document_center","Snap To","Document Center","",C::View,G::Always,P::None,"Windows layout grid (issue #11)");
         add("layer.text","Layer","Text Layer…","",C::Layer,G::Layers,P::FinishAppearance,"Compositor/Document/Text.swift");
         add("help.shortcuts","Help","Keyboard Shortcuts…","",C::Application,G::Always,P::None,"Windows shortcut window");
+        add("help.mcp","Help","MCP Control…","",C::Application,G::Always,P::None,"Windows MCP control window");
         add("help.command_palette","Help","Command Palette…","Ctrl+Shift+P",C::Application,G::Always,P::None,"Windows command search");
         add("view.fit","View","Fit Canvas","Ctrl+0",C::View,G::Document,P::None,"Compositor/CompositorApp.swift:87");
         add("view.actual","View","Actual Pixels","Ctrl+1",C::View,G::Document,P::None,"Compositor/CompositorApp.swift:88");

@@ -246,13 +246,14 @@ struct GrowingBrushSession::Impl {
     std::optional<BrushSourceRect> allocated;
     GrowingBrushMetrics metrics;
     uint64_t limit{};
-    bool begun{},finished{},emptySelection{},reduced{};
+    bool begun{},finished{},emptySelection{},reduced{},deferred{};
     std::vector<std::pair<Point,double>> log; // every accepted input, replayed on a display-resolution grid
     std::string error;
     GrowingTileCompositor compositor;
     Impl(Layer layer,BrushSessionSettings value,int cw,int ch,std::shared_ptr<D3D11BrushCoverage> gpu,std::shared_ptr<const GrayRaster> selected,bool mask,uint64_t pixelBudget,GrowingTileCompositor compose,uint64_t animationPixelBudget):settings(value),accelerator(std::move(gpu)),selection(std::move(selected)),limit(pixelBudget),compositor(std::move(compose)){
         if(!layer.transform.valid()||cw<1||ch<1||cw>30000||ch>30000||pixelBudget<1||pixelBudget>100000000||(!mask&&(layer.group||!layer.adjustmentJson.empty()))||mask&&(!layer.mask||!layer.mask->raster))throw std::invalid_argument("Invalid growing brush target");
         if(!std::isfinite(value.radius)||value.radius<.5||value.radius>(compositor?1002:1000)||!std::isfinite(value.hardness)||value.hardness<0||value.hardness>1||!std::isfinite(value.opacity)||value.opacity<.01||value.opacity>1)throw std::invalid_argument("Invalid growing brush settings");
+        settings.forcePencilHardness();
         auto initial=std::make_shared<GrowingBrushSnapshot::Impl>();initial->original=std::move(layer);initial->animationPixelBudget=animationPixelBudget;initial->mask=mask;initial->widePaint=!mask&&!compositor&&bool(initial->original.deep);initial->counters=std::make_shared<Counters>();initial->base=mask?initial->original.mask->placement.value_or(initial->original.transform):initial->original.transform;
         auto original=initial->original.raster;bool placed=mask&&initial->original.mask->placement.has_value();initial->baseWidth=placed?initial->original.mask->raster->width:original?original->width:int(std::round(initial->original.transform.width));initial->baseHeight=placed?initial->original.mask->raster->height:original?original->height:int(std::round(initial->original.transform.height));
         int w=initial->baseWidth,h=initial->baseHeight;if(w<1||h<1||w>30000||h>30000)throw std::invalid_argument("Invalid growing brush source grid");
@@ -266,27 +267,36 @@ struct GrowingBrushSession::Impl {
         if(selection){if(selection->width!=cw||selection->height!=ch||!selection->validStorage())throw std::invalid_argument("Brush selection must use document coordinates");emptySelection=!selection->hasCoverage();}
         state=std::move(initial);published=std::shared_ptr<const GrowingBrushSnapshot>(new GrowingBrushSnapshot(state));originalSnapshot=published;
     }
-    // Accepts one input sample and renders it. Throws BudgetError before any state changes.
-    bool accept(Point point,double pressure){
-        const auto sample=normalizedBrushSample(point,pressure);
-        if(!samples.empty()&&sample.repeats(samples.back(),settings))return false;
+    // Accepts input samples and renders them together. Throws BudgetError before any state changes.
+    bool accept(std::span<const Point> points,double pressure){
         auto next=samples;
-        next.push_back(sample);
-        if(next.size()>4)next.erase(next.begin());
-        const auto count=next.size();
         std::vector<BrushSegment> settled,tail;
-        if(count==1)settled.push_back(brushSegment(next[0],next[0],settings));
-        else if(count>=3)settled=brushContinuousCurve(next[count-3],next[count-2],next[count>=4?count-4:0].point,point,settings);
-        if(count>=2)tail.push_back(brushSegment(next[count-2],next[count-1],settings));
+        uint64_t accepted=0;
+        for(const auto point:points){
+            const auto sample=normalizedBrushSample(point,pressure);
+            if(!next.empty()&&sample.repeats(next.back(),settings))continue;
+            next.push_back(sample);
+            if(next.size()>4)next.erase(next.begin());
+            const auto count=next.size();
+            if(count==1)settled.push_back(brushSegment(next[0],next[0],settings));
+            else if(count>=3){
+                const auto curve=brushContinuousCurve(next[count-3],next[count-2],next[count>=4?count-4:0].point,point,settings);
+                settled.insert(settled.end(),curve.begin(),curve.end());
+            }
+            tail.clear();
+            if(count>=2)tail.push_back(brushSegment(next[count-2],next[count-1],settings));
+            ++accepted;
+        }
+        if(!accepted)return false;
         render(settled,tail);
         samples.swap(next);
-        ++metrics.coverage.acceptedSamples;
+        metrics.coverage.acceptedSamples+=accepted;
         return true;
     }
     // Source-grid budget reached on a layer shown smaller than its pixels: restart from the
     // untouched layer on a grid sized to its displayed size and replay every accepted input.
     // The live state is replaced only after the whole replay succeeded.
-    bool reduceToDisplay(std::optional<std::pair<Point,double>> extra){
+    bool reduceToDisplay(std::span<const Point> extra,double extraPressure=1){
         const auto& origin=*originalSnapshot->impl_;const auto& sourceLayer=origin.original;
         if(reduced||origin.mask||compositor||sourceLayer.group||sourceLayer.animation||sourceLayer.deep||!sourceLayer.raster)return false;
         const double fx=std::min(1.,std::hypot(mapping.a,mapping.b)),fy=std::min(1.,std::hypot(mapping.c,mapping.d));
@@ -308,8 +318,8 @@ struct GrowingBrushSession::Impl {
         }
         auto layer=sourceLayer;layer.raster=std::move(raster);
         Impl fresh(std::move(layer),settings,mapping.canvasWidth,mapping.canvasHeight,accelerator,selection,false,limit,compositor,origin.animationPixelBudget);
-        for(const auto& [point,pressure]:log)fresh.accept(point,pressure);
-        if(extra)fresh.accept(extra->first,extra->second);
+        for(const auto& [point,pressure]:log)fresh.accept({&point,1},pressure);
+        fresh.accept(extra,extraPressure);
         state=std::move(fresh.state);published=std::move(fresh.published);mapping=fresh.mapping;accelerator=std::move(fresh.accelerator);
         coverage=std::move(fresh.coverage);tailKeys=std::move(fresh.tailKeys);samples=std::move(fresh.samples);allocated=fresh.allocated;metrics=fresh.metrics;
         if(!fresh.error.empty())error=fresh.error;
@@ -348,7 +358,7 @@ struct GrowingBrushSession::Impl {
         auto begin=Clock::now();auto nextTail=affected(tail),changed=affected(settled);changed.insert(nextTail.begin(),nextTail.end());changed.insert(tailKeys.begin(),tailKeys.end());if(changed.empty()){tailKeys=std::move(nextTail);return;}
         auto nextAllocated=allocated;struct Work{BrushTileKey key;int x,y;std::shared_ptr<BrushTile> tile;BrushUniforms uniforms;};std::vector<Work> work;work.reserve(changed.size());
         for(auto key:changed){auto p=state->origin(key);int x=int(p.x),y=int(p.y),w=std::min(256,state->extent.x+state->extent.width-x),h=std::min(256,state->extent.y+state->extent.height-y);BrushSourceRect rect{x,y,w,h};if(!coverage.contains(key)){auto bounds=nextAllocated.value_or(state->mask||state->original.raster?BrushSourceRect{0,0,state->baseWidth,state->baseHeight}:BrushSourceRect{});nextAllocated=unite(bounds,rect);budget(*nextAllocated,limit);}
-            auto found=coverage.find(key);auto tile=found==coverage.end()?std::make_shared<BrushTile>(uint32_t(w),uint32_t(h),settings.capsSoftOpacity()):std::make_shared<BrushTile>(*found->second);BrushUniforms u;u.mapping={float(mapping.a),float(mapping.b),float(mapping.c),float(mapping.d)};u.geometry={float(mapping.tx+x*mapping.a+y*mapping.c),float(mapping.ty+x*mapping.b+y*mapping.d),float(settings.radius),float(settings.hardness)};u.canvas={float(mapping.canvasWidth),float(mapping.canvasHeight),float(std::max(.001,std::min(std::hypot(mapping.a,mapping.b),std::hypot(mapping.c,mapping.d)))),float(std::max(.25,settings.radius*2*(settings.hardness>=1?.015:.025)))};work.push_back({key,x,y,std::move(tile),u});}
+            auto found=coverage.find(key);auto tile=found==coverage.end()?std::make_shared<BrushTile>(uint32_t(w),uint32_t(h),settings.capsSoftOpacity()):std::make_shared<BrushTile>(*found->second);BrushUniforms u;u.mapping={float(mapping.a),float(mapping.b),float(mapping.c),float(mapping.d)};u.geometry={float(mapping.tx+x*mapping.a+y*mapping.c),float(mapping.ty+x*mapping.b+y*mapping.d),float(settings.radius),float(settings.hardness)};u.canvas={float(mapping.canvasWidth),float(mapping.canvasHeight),float(std::max(.001,std::min(std::hypot(mapping.a,mapping.b),std::hypot(mapping.c,mapping.d)))),float(std::max(.25,settings.radius*2*(settings.hardness>=1?.015:.025)))};u.options[2]=settings.pencilUniform();work.push_back({key,x,y,std::move(tile),u});}
         auto prepared=Clock::now();metrics.coverage.tilePreparationMilliseconds+=std::chrono::duration<double,std::milli>(prepared-begin).count();
         std::vector<BrushTileRender> requests;requests.reserve(work.size());
         for(auto& item:work)requests.push_back({item.tile.get(),item.uniforms});
@@ -361,7 +371,7 @@ struct GrowingBrushSession::Impl {
         }else renderBrushCpuBatch(requests,settled,tail);
         auto covered=Clock::now();metrics.coverage.coverageRenderMilliseconds+=std::chrono::duration<double,std::milli>(covered-prepared).count();auto next=std::make_shared<GrowingBrushSnapshot::Impl>(*state);auto nextCoverage=coverage;bool pixelsChanged=false;
         for(auto& item:work){auto oldCoverage=coverage.find(item.key);auto oldPixels=state->tiles.find(item.key);std::shared_ptr<Raster::Tile> output;
-            if(compositor){pixelsChanged|=composeTile(*next,item.key,item.x,item.y,*item.tile,compositor);nextCoverage[item.key]=item.tile;++metrics.coverage.coverageTileAllocations;continue;}
+            if(compositor){if(!deferred)pixelsChanged|=composeTile(*next,item.key,item.x,item.y,*item.tile,compositor);nextCoverage[item.key]=item.tile;++metrics.coverage.coverageTileAllocations;continue;}
             const bool directRows=state->directBaseRows();
             std::array<Pixel,256> baseRow;
             for(uint32_t y=0;y<item.tile->height;++y){
@@ -400,14 +410,17 @@ bool GrowingBrushSession::begin(Point point,double pressure) {
     impl_->begun=true;
     try{return append(point,pressure);}catch(...){impl_->begun=false;throw;}
 }
-bool GrowingBrushSession::append(Point point,double pressure) {
+bool GrowingBrushSession::append(Point point,double pressure) {return append({&point,1},pressure);}
+bool GrowingBrushSession::append(std::span<const Point> points,double pressure) {
     auto& stroke=*impl_;
     if(!stroke.begun||stroke.finished)throw std::logic_error("Growing stroke is not active");
-    if(!validPoint(point))return false;
+    std::vector<Point> valid;
+    for(const auto point:points)if(validPoint(point))valid.push_back(point);
+    if(valid.empty())return false;
     bool accepted;
-    try{accepted=stroke.accept(point,pressure);}
-    catch(const BudgetError&){if(!stroke.reduceToDisplay(std::pair{point,pressure}))throw;accepted=true;}
-    if(accepted)stroke.log.push_back({point,pressure});
+    try{accepted=stroke.accept(valid,pressure);}
+    catch(const BudgetError&){if(!stroke.reduceToDisplay(valid,pressure))throw;accepted=true;}
+    if(accepted)for(const auto point:valid)stroke.log.push_back({point,pressure});
     return accepted;
 }
 std::shared_ptr<const GrowingBrushSnapshot> GrowingBrushSession::preview()const{return impl_->published;}
@@ -419,7 +432,7 @@ void GrowingBrushSession::flushCoverage() {
     auto settled=brushContinuousCurve(stroke.samples[count-2],last,stroke.samples[count>=3?count-3:0].point,last.point,stroke.settings);
     try{stroke.render(settled,{});}
     catch(const BudgetError&){
-        if(!stroke.reduceToDisplay(std::nullopt))throw;
+        if(!stroke.reduceToDisplay({}))throw;
         const auto n=stroke.samples.size();
         stroke.render(brushContinuousCurve(stroke.samples[n-2],stroke.samples.back(),stroke.samples[n>=3?n-3:0].point,stroke.samples.back().point,stroke.settings),{});
     }
@@ -428,6 +441,7 @@ void GrowingBrushSession::flushCoverage() {
 BrushSourceRect GrowingBrushSession::virtualBounds()const{return impl_->state->extent;}
 std::vector<GrowingCoverageTile> GrowingBrushSession::coverageSnapshot()const{std::vector<GrowingCoverageTile> result;for(const auto& [key,tile]:impl_->coverage){const auto p=impl_->state->origin(key);result.push_back({{int(p.x),int(p.y),int(tile->width),int(tile->height)},tile});}return result;}
 std::shared_ptr<const Raster> GrowingBrushSession::readOriginal(BrushSourceRect rect)const{return impl_->originalSnapshot->sample(rect.x,rect.y,rect.width,rect.height);}
+void GrowingBrushSession::deferComposition(){impl_->deferred=true;}
 void GrowingBrushSession::recomposeTouched(GrowingTileCompositor compositor,bool retainCoveredTiles){auto& s=*impl_;if(s.finished)throw std::logic_error("Growing stroke is finished");if(!compositor)throw std::invalid_argument("Missing tile compositor");auto next=std::make_shared<GrowingBrushSnapshot::Impl>(*s.state);bool changed=false;for(const auto& [key,tile]:s.coverage){auto p=s.state->origin(key);changed|=s.composeTile(*next,key,int(p.x),int(p.y),*tile,compositor,retainCoveredTiles);}if(changed){s.finishBounds(*next,s.allocated);s.state=std::move(next);s.published=std::shared_ptr<const GrowingBrushSnapshot>(new GrowingBrushSnapshot(s.state));++s.metrics.snapshots;++s.metrics.coverage.publishedSnapshots;}s.compositor=std::move(compositor);}
 std::shared_ptr<const GrowingBrushSnapshot> GrowingBrushSession::commit(){flushCoverage();impl_->finished=true;return impl_->published;}
 std::shared_ptr<const GrowingBrushSnapshot> GrowingBrushSession::cancel(){impl_->published=impl_->originalSnapshot;impl_->state=impl_->originalSnapshot->impl_;impl_->coverage.clear();impl_->tailKeys.clear();impl_->samples.clear();impl_->finished=true;impl_->metrics.coverage.touchedTiles=0;impl_->metrics.coverage.coverageStorageBytes=0;return impl_->published;}

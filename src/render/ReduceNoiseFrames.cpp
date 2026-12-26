@@ -127,15 +127,21 @@ std::vector<Key> missing(const Document& document){
     std::erase_if(result,[](const Key& key){return exact(key).has_value();});
     return result;
 }
-ReduceNoiseFrames cached(const Document& document,const std::string* previewLayer){
+ReduceNoiseFrames cached(const Document& document,const std::string* previewLayer,const std::string& draftLayer){
     ReduceNoiseFrames result;
     for(const auto& key:keys(document)){
         std::shared_ptr<const Raster> picture;
+        std::shared_ptr<const Layer> draft;
         if(!fedBy(key,previewLayer)){
-            if(const auto found=exact(key))picture=*found;
-            else picture=standIn(key);
+            auto made=key;
+            if(const auto found=std::find_if(made.inputs.begin(),made.inputs.end(),[&](const Layer& input){return input.id==draftLayer;});found!=made.inputs.end()){
+                draft=std::make_shared<const Layer>(*found);
+                made.inputs.erase(found);
+            }
+            if(const auto found=exact(made))picture=*found;
+            else picture=standIn(made);
         }
-        result.emplace_back(key.layerId,std::move(picture));
+        result.push_back({key.layerId,std::move(picture),std::move(draft)});
     }
     return result;
 }
@@ -201,7 +207,7 @@ ReduceNoiseFrames compute(const Document& document,const std::function<bool()>& 
     for(const auto& key:wanted)result.emplace_back(key.layerId,pictures[key.layerId]);
     return result;
 }
-std::shared_ptr<const Raster> place(const Raster& picture,std::shared_ptr<const Raster> input,graphics::RenderRegion region){
+std::shared_ptr<const Raster> place(const Raster& picture,std::shared_ptr<const Raster> input,graphics::RenderRegion region,const Layer* draft){
     const int width=input->width,height=input->height;
     std::vector<Pixel> pixels(size_t(width)*height);
     const double units=region.unitsPerPixel;
@@ -219,12 +225,18 @@ std::shared_ptr<const Raster> place(const Raster& picture,std::shared_ptr<const 
         return result;
     };
     const auto columns=spans(region.x,width,picture.width),rows=spans(region.y,height,picture.height);
+    const auto drafted=[&](int x,int y){
+        if(!draft||!draft->raster)return false;
+        const auto& placed=draft->transform;
+        const double u=(region.x+(x+.5)*units-placed.x)/placed.width,v=(region.y+(y+.5)*units-placed.y)/placed.height;
+        return u>=0&&v>=0&&u<1&&v<1&&draft->raster->pixel(int(u*draft->raster->width),int(v*draft->raster->height)).a>0;
+    };
     for(int y=0;y<height;++y){
         const auto row=rows[size_t(y)];
         for(int x=0;x<width;++x){
             const auto column=columns[size_t(x)];
             auto& out=pixels[size_t(y)*width+x];
-            if(!row.inside||!column.inside){out=input->pixel(x,y);continue;}
+            if(!row.inside||!column.inside||drafted(x,y)){out=input->pixel(x,y);continue;}
             if(units<=1){out=picture.pixel(column.first,row.first);continue;}
             uint64_t r=0,g=0,b=0,a=0,count=0;
             for(int py=row.first;py<std::max(row.last,row.first+1);++py)

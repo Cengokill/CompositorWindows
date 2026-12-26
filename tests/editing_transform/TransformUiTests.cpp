@@ -1,5 +1,6 @@
 #include "editing/Shapes.h"
 #include "ui/MainWindow.h"
+#include "ui/SelectionCursors.h"
 #include "ui/ViewportCompositeJob.h"
 #include <QApplication>
 #include <QAction>
@@ -13,6 +14,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <numbers>
 #include <stdexcept>
 
 using namespace compositor;
@@ -77,6 +79,52 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
     QTemporaryDir preferences;if(!preferences.isValid())return 2;
     QCoreApplication::setOrganizationName("CompositorFixture");QCoreApplication::setApplicationName("TransformUi");QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
     auto test=[&](const char* name,const std::function<void()>& run){try{QSettings().clear();run();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception& error){++failed;std::cout<<"FAIL "<<name<<": "<<error.what()<<'\n';}};
+    test("ui_dragging_outside_each_corner_rotates_and_shows_the_angle",[]{
+        for(const Point side:{Point{-1,-1},Point{1,-1},Point{1,1},Point{-1,1}}){
+            MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);
+            const auto before=project.document->layers.back().transform;const double reach=10+12/project.canvas->viewMapping().pointsPerPixel;const Point start{30+side.x*reach,30+side.y*reach},end{30-side.y*reach,30+side.x*reach};
+            down(project,start);require(!project.canvas->dragSize(),"A press showed an angle");move(project,end);
+            const auto rotated=project.document->layers.back().transform;require(rotated.rotation==90&&rotated.x==before.x&&rotated.width==before.width,"The corner drag did not rotate in place");
+            const auto& label=project.canvas->dragSize();require(label&&label->text=="90°"&&label->corner==end,"The angle did not follow the draft and pointer");
+            up(project,end);require(!project.canvas->dragSize()&&project.history.undoCount()==1,"The rotation did not end as one step");
+            historyAction(window,QKeySequence::Undo,"Undo missing")->trigger();require(project.document->layers.back().transform==before,"Undo did not restore the rotation");
+            historyAction(window,QKeySequence::Redo,"Redo missing")->trigger();require(project.document->layers.back().transform==rotated,"Redo lost the rotation");
+        }
+    });
+    test("ui_rotation_angle_wraps_and_clears_however_the_drag_ends",[]{
+        auto document=distanceExample();document.layers.back().transform.rotation=180;
+        MainWindow window(true);auto& project=window.addProject(document);setup(window,project);showCanvas(window);
+        const double reach=10+12/project.canvas->viewMapping().pointsPerPixel;const auto turn=[&]{down(project,{30+reach,30+reach});move(project,{30-reach,30+reach});require(project.canvas->dragSize().has_value(),"A rotation showed no angle");};
+        turn();require(project.canvas->dragSize()->text=="-90°","The angle was not kept within a half turn");
+        project.canvas->pointerCancel();require(!project.canvas->dragSize()&&project.document->layers.back().transform.rotation==180&&project.history.undoCount()==0,"Cancel kept the rotation");
+        action(window,"freeTransform");turn();project.canvas->pointerInterrupted();require(!project.canvas->dragSize(),"The angle stayed after an interrupted drag");
+        turn();action(window,"cancelTransform");require(!project.canvas->dragSize()&&project.document->layers.back().transform.rotation==180&&project.history.undoCount()==0,"Cancel Transform kept the rotation");
+        project.canvas->pointerCancel();action(window,"freeTransform");turn();action(window,"applyTransform");require(!project.canvas->dragSize()&&project.history.undoCount()==1,"Apply did not keep one rotation step");
+    });
+    test("ui_click_outside_a_corner_changes_nothing",[]{
+        auto document=distanceExample();document.layers.back().transform={20.5,20.25,20,20,10.5};const auto before=document.layers.back().transform;
+        MainWindow window(true);auto& project=window.addProject(document);setup(window,project);showCanvas(window);
+        const auto corner=editing_transform::corners(before)[2];const double past=12/project.canvas->viewMapping().pointsPerPixel;const Point at{corner.x+past,corner.y+past};
+        down(project,at);up(project,at);require(project.document->layers.back().transform==before&&project.history.undoCount()==0,"A click moved or rounded the layer");
+    });
+    test("ui_rotation_pointer_appears_only_outside_a_corner",[]{
+        MainWindow window(true);auto& project=window.addProject(distanceExample());setup(window,project);showCanvas(window);project.canvas->zoom=2;
+        const auto shape=[&](double offset){const auto at=project.canvas->viewMapping().toView({40,40});project.canvas->updateHoverCursor({at.x+offset,at.y+offset},Qt::NoModifier);return project.canvas->cursor().shape();};
+        require(shape(0)==Qt::SizeFDiagCursor,"The corner handle lost its resize pointer");
+        require(shape(12)==Qt::BitmapCursor,"No rotation pointer outside the corner");
+        require(shape(30)==Qt::SizeAllCursor,"The rotation pointer reaches too far");
+        action(window,"distortTransform");require(shape(12)==Qt::SizeAllCursor,"A distortion offered rotation");
+    });
+    test("ui_rotation_pointer_turns_toward_its_corner",[]{
+        std::vector<QImage> images;
+        for(int corner=0;corner<4;++corner){
+            const double angle=(corner*2+1)*std::numbers::pi/4;const auto image=ui::rotationCursor(angle,1).pixmap().toImage();
+            double x=0,y=0,weight=0;for(int row=0;row<image.height();++row)for(int column=0;column<image.width();++column){const double alpha=qAlpha(image.pixel(column,row));x+=(column+.5-image.width()/2.)*alpha;y+=(row+.5-image.height()/2.)*alpha;weight+=alpha;}
+            require(weight>0&&std::abs(std::remainder(std::atan2(y,x)-angle,2*std::numbers::pi))<std::numbers::pi/8,"The pointer does not face its corner");
+            for(const auto& other:images)require(image!=other,"Two corners share a pointer");
+            require(image==ui::rotationCursor(angle-2*std::numbers::pi,1).pixmap().toImage(),"A full turn changed the pointer");images.push_back(image);
+        }
+    });
     test("ui_distances_need_a_document",[]{
         {MainWindow empty(true);require(!control<QAction>(empty,"viewDistances")->isEnabled(),"Distances was enabled without a document");}
         {MainWindow window(true);window.addProject(distanceExample());require(control<QAction>(window,"viewDistances")->isEnabled(),"Distances was disabled with a document");}
@@ -197,6 +245,10 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
         action(window,"distortTransform");drag(project,{0,0},{8,3});action(window,"applyTransform");require(project.history.undoCount()==1&&originalLayer(project).raster!=before->layers.front().raster,"Distort Apply did not rasterize");require(originalLayer(project).raster->pixel(0,0).a==0,"Distort failed to cut away old corner");
         const auto count=project.document->layers.size();down(project,{32,24},Qt::AltModifier);up(project,{32,24},Qt::AltModifier);require(project.document->layers.size()==count,"Alt click duplicated without movement");drag(project,{32,24},{36,24},Qt::AltModifier);require(project.document->layers.size()==count+1,"Alt drag failed to duplicate layer");require(project.history.undoCount()==2,"Layer duplicate history was not one step");
     });
+    test("ui_alt_duplicate_of_clipping_base_keeps_stack",[]{
+        MainWindow window(true);auto document=example();const auto base=document.layers.front().id;Layer member;member.id=newId();member.name="Member";member.maskSourceId=base;member.transform={40,30,10,10};member.raster=Raster::filled(10,10,{0,255,0,255});document.layers.push_back(member);auto& project=window.addProject(document);setup(window,project);project.active=base;project.selected={base};
+        drag(project,{20,20},{24,20},Qt::AltModifier);const auto& layers=project.document->layers;require(layers.size()==3&&layers.back().id==project.active&&layers.back().maskSourceId.empty(),"Copy of a clipping base was not placed above its stack");require(layers[1].id==member.id&&layers[1].maskSourceId==base&&project.history.undoCount()==1,"Alt drag split the clipping stack");
+    });
     test("ui_linked_and_unlinked_mask_transform_scope",[]{
         MainWindow window(true);auto document=example();document.layers.front().mask=Mask{selection()};auto& project=window.addProject(document);setup(window,project);project.maskSelected=true;
         drag(project,{32,24},{37,24});require(originalLayer(project).transform.x==5&&originalLayer(project).mask->linked,"Linked selected mask did not move with image");
@@ -248,6 +300,49 @@ int main(int argc,char** argv){QApplication app(argc,argv);int passed=0,failed=0
         require(project.canvas->hasMovePreview(),"Covered layer move did not keep the pixels with the frame");
         require(project.history.undoCount()==1&&originalLayer(project).transform.x==8,"Covered layer move did not commit one step");
         gate->store(true);pump(3000);require(!project.canvas->hasMovePreview(),"Covered layer preview survived the composite");
+    });
+    test("ui_shape_move_uses_live_preview",[]{
+        for(const bool shapeAbove:{false,true}){
+            MainWindow window(true);auto document=example();editing::ShapeStyle style{editing::ShapeKind::Rectangle,1,0,0,0};
+            document.layers.push_back(*editing::createShapeLayer({0,0,16,16},style,"Moved"));
+            if(shapeAbove)document.layers.push_back(*editing::createShapeLayer({40,30,8,8},style,"Above"));
+            auto& project=window.addProject(document);setup(window,project);showCanvas(window);control<QCheckBox>(window,"transformAutoSelect")->setChecked(false);
+            const auto id=project.document->layers[1].id,json=project.document->layers[1].shapeJson;project.active=id;project.selected={id};
+            auto gate=std::make_shared<std::atomic_bool>(false);compositeJob(window)->setProceedGate(gate);
+            const auto before=*project.document;
+            down(project,{8,8});move(project,{12,10});waitPreview(project,id);move(project,{20,14});
+            require(project.canvas->hasMovePreview(),"A moving shape lost its live preview");
+            project.canvas->pointerCancel();
+            require(*project.document==before&&project.history.undoCount()==0&&!project.canvas->hasMovePreview(),"Cancel did not restore the shape");
+            drag(project,{8,8},{20,14});waitPreview(project,id);
+            require(project.history.undoCount()==1&&project.document->layers[1].transform.x==12&&project.document->layers[1].shapeJson==json,"Release did not keep one editable shape move");
+            gate->store(true);pump(3000);require(!project.canvas->hasMovePreview(),"Shape preview survived the composite");
+        }
+    });
+    test("ui_resized_shape_move_skips_stale_preview",[]{
+        for(const bool masked:{false,true}){
+            MainWindow window(true);auto document=example();editing::ShapeStyle style{editing::ShapeKind::Rectangle,1,0,0,6};
+            document.layers.push_back(*editing::createShapeLayer({4,4,20,20},style,"Rounded"));
+            if(masked)document.layers[1].mask=Mask{solidMask(20,20)};
+            auto& project=window.addProject(document);setup(window,project);showCanvas(window);control<QCheckBox>(window,"transformAutoSelect")->setChecked(false);
+            const auto id=project.document->layers[1].id;project.active=id;project.selected={id};
+            action(window,"freeTransform");
+            down(project,{14,14});move(project,{16,14});waitPreview(project,id);up(project,{16,14});pump(1000);
+            drag(project,{26,14},{46,14});pump(1000);
+            require(project.document->layers[1].transform.width==40,"The pending resize was not published");
+            down(project,{20,14});move(project,{22,16});pump(1000);
+            require(!project.canvas->hasMovePreview(),"A resized shape previewed its old pixels");
+            up(project,{22,16});action(window,"applyTransform");
+            require(project.history.undoCount()==1&&project.document->layers[1].transform.x==8&&project.document->layers[1].transform.width==40,"Apply did not keep the resized and moved shape");
+        }
+    });
+    test("ui_raster_move_under_shape_uses_live_preview",[]{
+        MainWindow window(true);auto document=example();editing::ShapeStyle style{editing::ShapeKind::Rectangle,1,0,0,0};
+        document.layers.push_back(*editing::createShapeLayer({40,30,8,8},style,"Above"));
+        auto& project=window.addProject(document);setup(window,project);showCanvas(window);control<QCheckBox>(window,"transformAutoSelect")->setChecked(false);
+        const auto id=project.document->layers[0].id;project.active=id;project.selected={id};
+        down(project,{8,8});move(project,{12,10});waitPreview(project,id);up(project,{12,10});
+        require(project.history.undoCount()==1&&originalLayer(project).transform.x==4&&originalLayer(project).transform.y==2,"Raster move under a shape did not commit one step");
     });
     test("translated_mask_preview_matches_composite",[]{
         Document document=example();auto mask=std::make_shared<GrayRaster>();mask->width=64;mask->height=48;mask->pixels.assign(64*48,0);for(int y=10;y<20;++y)for(int x=10;x<20;++x)mask->pixels[size_t(y)*64+x]=255;

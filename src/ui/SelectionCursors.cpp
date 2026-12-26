@@ -7,6 +7,8 @@
 #include <array>
 #include <cmath>
 #include <list>
+#include <map>
+#include <numbers>
 #include <stdexcept>
 
 namespace compositor::ui {
@@ -60,12 +62,43 @@ QCursor makeCursor(editing::LassoKind kind,editing::SelectionMode mode,qreal sca
     }
     painter.end();auto pixels=QPixmap::fromImage(image);pixels.setDevicePixelRatio(scale);return QCursor(pixels,hotSpot.x(),hotSpot.y());
 }
+QCursor makeRotationCursor(int step,int steps,qreal scale){
+    constexpr qreal size=28,radius=7.875,sweep=std::numbers::pi/4.4,head=4.125,halfHead=2.7;
+    const QPointF behind(-4.875,0);
+    QImage image(qRound(size*scale),qRound(size*scale),QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);
+    QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing);painter.scale(scale,scale);
+    painter.translate(size/2,size/2);painter.rotate(step*360./steps);
+    const auto onArc=[&](qreal angle){return behind+QPointF(std::cos(angle),std::sin(angle))*radius;};
+    QPainterPath arc;arc.moveTo(onArc(-sweep));for(int i=1;i<=12;++i)arc.lineTo(onArc(-sweep+2*sweep*i/12));
+    QPainterPath heads;
+    for(const qreal end:{-sweep,sweep}){
+        const qreal sign=end>0?1:-1;const QPointF along(-std::sin(end)*sign,std::cos(end)*sign),side(-along.y(),along.x()),base=onArc(end);
+        heads.moveTo(base+along*head);heads.lineTo(base+side*halfHead);heads.lineTo(base-side*halfHead);heads.closeSubpath();
+    }
+    outlined(painter,arc,4.2,1.5);
+    painter.strokePath(heads,QPen(Qt::white,2.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));painter.fillPath(heads,Qt::black);
+    painter.end();auto pixels=QPixmap::fromImage(image);pixels.setDevicePixelRatio(scale);return QCursor(pixels,int(size/2),int(size/2));
+}
 int iconIndex(editing::LassoKind kind){switch(kind){case editing::LassoKind::Freehand:return 0;case editing::LassoKind::Polygonal:return 1;case editing::LassoKind::Rectangle:return 2;case editing::LassoKind::Ellipse:return 3;}throw std::invalid_argument("Unknown selection cursor tool");}
 struct ScaleCache {qreal scale;std::array<QCursor,12> cursors;};
-}
-QCursor selectionToolCursor(editing::LassoKind kind,editing::SelectionMode mode,qreal deviceScale){
+void requireCursorContext(qreal deviceScale){
     if(!QGuiApplication::instance()||QThread::currentThread()!=QGuiApplication::instance()->thread())throw std::logic_error("Selection cursor requires the GUI thread");
     if(!std::isfinite(deviceScale)||deviceScale<.5||deviceScale>8)throw std::invalid_argument("Invalid selection cursor scale");
+}
+}
+QCursor rotationCursor(double angle,qreal deviceScale){
+    requireCursorContext(deviceScale);
+    if(!std::isfinite(angle))throw std::invalid_argument("Invalid rotation cursor angle");
+    constexpr int steps=16;
+    const int step=(int(std::lround(std::remainder(angle,2*std::numbers::pi)/(2*std::numbers::pi)*steps))+steps)%steps;
+    static std::map<std::pair<qreal,int>,QCursor> cache;
+    if(cache.size()>=8*steps)cache.clear();
+    auto found=cache.find({deviceScale,step});
+    if(found==cache.end())found=cache.emplace(std::pair{deviceScale,step},makeRotationCursor(step,steps,deviceScale)).first;
+    return found->second;
+}
+QCursor selectionToolCursor(editing::LassoKind kind,editing::SelectionMode mode,qreal deviceScale){
+    requireCursorContext(deviceScale);
     const int icon=iconIndex(kind);const int selected=int(mode);if(selected<0||selected>2)throw std::invalid_argument("Unknown selection cursor mode");
     static std::list<ScaleCache> cache;
     for(auto it=cache.begin();it!=cache.end();++it)if(it->scale==deviceScale){cache.splice(cache.begin(),cache,it);return cache.front().cursors[size_t(icon)*3+size_t(selected)];}

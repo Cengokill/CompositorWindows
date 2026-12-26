@@ -27,6 +27,9 @@ Layer drawLayer(const Layer& source,const ShapeStyle& style,bool force){
     if(!force&&width==source.raster->width&&height==source.raster->height)return source;
     auto result=source;result.raster=shapeRaster(style,width,height);result.deep.reset();result.shapeJson=encodeShapeStyle(style);if(result.mask&&!result.mask->placement)result.mask->placement=source.transform;return result;
 }
+ShapeStyle scaledStyle(ShapeStyle style,double factor){
+    style.cornerRadius*=factor;style.lineWidth=std::max(.1,style.lineWidth*factor);if(style.strokeEnabled)style.strokeWidth=std::max(.1,style.strokeWidth*factor);return style;
+}
 // Premultiplied pixel with the stroke composited over the fill. Both coverages are 0-255.
 Pixel strokedPixel(const ShapeStyle& style,int fillAlpha,int strokeAlpha){
     const double fill=fillAlpha/255.,stroke=strokeAlpha/255.,alpha=stroke+fill*(1-stroke);
@@ -87,9 +90,9 @@ static std::shared_ptr<const Raster> shapeRasterImpl(const ShapeStyle& style,int
     for(size_t key=0;key<out->tiles.size();++key){auto tile=std::make_shared<Raster::Tile>();int left=int(key%columns)*256,top=int(key/columns)*256;for(int y=0;y<std::min(256,height-top);++y)for(int x=0;x<std::min(256,width-left);++x){auto alpha=coverage->pixel(left+x,top+y);if(style.strokeEnabled){const int inside=hole?hole->pixel(left+x,top+y):0;tile->pixels[size_t(y)*256+x]=strokedPixel(style,alpha,std::max(0,int(alpha)-inside));continue;}tile->pixels[size_t(y)*256+x]={byte(std::clamp(style.red,0.,1.)*alpha),byte(std::clamp(style.green,0.,1.)*alpha),byte(std::clamp(style.blue,0.,1.)*alpha),alpha};}out->tiles[key]=tile;}return out;
 }
 std::shared_ptr<const Raster> shapeRaster(const ShapeStyle& style,int width,int height){return shapeRasterImpl(style,width,height,1);}
-std::optional<Layer> createShapeLayer(Rect rect,const ShapeStyle& style,std::string name){
+std::optional<Layer> createShapeLayer(Rect rect,const ShapeStyle& style,std::string name,double rasterScale){
     validate(style);for(double value:{rect.x,rect.y,rect.width,rect.height})if(!std::isfinite(value))throw std::runtime_error("Invalid shape rectangle");if(rect.width<1||rect.height<1)return {};if(rect.width>30000||rect.height>30000||uint64_t(rect.width)*uint64_t(rect.height)>100000000)throw std::runtime_error("Shape exceeds pixel budget");
-    Layer layer;layer.id=newId();layer.name=std::move(name);layer.transform.x=rect.x;layer.transform.y=rect.y;layer.transform.width=rect.width;layer.transform.height=rect.height;if(!layer.transform.valid())throw std::runtime_error("Invalid shape placement");layer.raster=shapeRaster(style,int(rect.width),int(rect.height));layer.shapeJson=encodeShapeStyle(style);return layer;
+    Layer layer;layer.id=newId();layer.name=std::move(name);layer.transform.x=rect.x;layer.transform.y=rect.y;layer.transform.width=rect.width;layer.transform.height=rect.height;if(!layer.transform.valid())throw std::runtime_error("Invalid shape placement");layer.raster=rasterScale<1?shapeRasterImpl(scaledStyle(style,rasterScale),std::max(1,int(std::round(int(rect.width)*rasterScale))),std::max(1,int(std::round(int(rect.height)*rasterScale))),std::min(1.,style.lineWidth*rasterScale)):shapeRaster(style,int(rect.width),int(rect.height));layer.shapeJson=encodeShapeStyle(style);return layer;
 }
 std::string nextShapeName(const Document& doc,ShapeKind kind){for(size_t number=1;;++number){std::string name=std::string(kindName(kind))+" "+std::to_string(number);if(std::none_of(doc.layers.begin(),doc.layers.end(),[&](const Layer& layer){return layer.name==name;}))return name;}}
 Layer redrawShape(const Layer& layer){if(layer.shapeJson.empty()||!layer.raster)return layer;return drawLayer(layer,decodeShapeStyle(layer.shapeJson),false);}
@@ -113,6 +116,6 @@ Layer restyleShape(const Layer& layer,const ShapeStyle& style){
 }
 std::shared_ptr<const Raster> shapeTransformPreview(const Layer& layer,const Transform& transform){
     if(layer.shapeJson.empty()||!layer.raster)return {};auto style=decodeShapeStyle(layer.shapeJson);if(style.kind!=ShapeKind::Line&&(style.kind!=ShapeKind::Rectangle||style.cornerRadius<=0))return {};if(!transform.valid())throw std::runtime_error("Invalid shape preview transform");if(std::abs(transform.width-layer.raster->width)<.5&&std::abs(transform.height-layer.raster->height)<.5)return {};
-    double factor=std::min(1.,2048/std::max(transform.width,transform.height));int width=std::max(1,int(std::round(transform.width*factor))),height=std::max(1,int(std::round(transform.height*factor)));style.cornerRadius*=factor;const double lineCoverage=std::min(1.,style.lineWidth*factor);style.lineWidth=std::max(.1,style.lineWidth*factor);if(style.strokeEnabled)style.strokeWidth=std::max(.1,style.strokeWidth*factor);return shapeRasterImpl(style,width,height,lineCoverage);
+    double factor=std::min(1.,2048/std::max(transform.width,transform.height));int width=std::max(1,int(std::round(transform.width*factor))),height=std::max(1,int(std::round(transform.height*factor)));return shapeRasterImpl(scaledStyle(style,factor),width,height,std::min(1.,style.lineWidth*factor));
 }
 }

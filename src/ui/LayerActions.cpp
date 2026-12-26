@@ -49,15 +49,10 @@ void MainWindow::newBlankLayer(){
         Layer layer;layer.id=newId();layer.transform={0,0,double(document.width),double(document.height)};
         int number=1;while(std::any_of(document.layers.begin(),document.layers.end(),[&](const Layer& item){return item.name=="Layer "+std::to_string(number);}))++number;
         layer.name="Layer "+std::to_string(number);
-        auto selected=std::find_if(document.layers.begin(),document.layers.end(),[&](const Layer& item){return item.id==current()->active;});
-        size_t insertion=document.layers.size();
-        if(selected!=document.layers.end()){
-            insertion=size_t(selected-document.layers.begin())+1;layer.parentId=selected->group?selected->id:selected->parentId;
-            if(selected->group){const auto children=layers::descendants(document,selected->id);for(size_t i=0;i<document.layers.size();++i)if(children.contains(document.layers[i].id))insertion=std::max(insertion,i+1);}
-        }
+        const auto [insertion,parent]=layers::insertionAbove(document,current()->active);layer.parentId=parent;
         if(!layer.parentId.empty())current()->collapsedGroups.erase(layer.parentId);
         current()->active=layer.id;current()->selected={layer.id};current()->maskSelected=false;
-        document.layers.insert(document.layers.begin()+insertion,std::move(layer));
+        const auto id=layer.id;document.layers.insert(document.layers.begin()+insertion,std::move(layer));layers::adoptClipping(document,id);
     });
 }
 void MainWindow::finishVisibilitySwipe(){
@@ -200,6 +195,10 @@ void MainWindow::layerCommand(int command){
         }break;
         case 12:applyLayerEdit(layers::releaseSelectedClipping(d,selection));break;
         case 13:applyLayerEdit(layers::ungroup(d,selection));break;
+        case 18:{
+            auto copies=layers::duplicateAndOffset(d,selection,{});if(!copies.changed)break;
+            edit(copies.action.c_str(),[&](Document& document){document=std::move(copies.document);p->active=copies.selection.primary;p->selected=copies.selection.ids;p->maskSelected=false;},true,true);
+        }break;
     }
 }
 void MainWindow::setupLayerActions(){

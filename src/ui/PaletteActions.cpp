@@ -101,6 +101,8 @@ void MainWindow::refreshStatusInfo(){
         }else if(selectionOwner_==p)drag=editing::marqueeDragOutSize(selectionGesture_.draft());
         else if(transformDrag_&&transformPointer_&&transformSession_&&transformOwner_==p&&transformDrag_->mode.kind==editing_transform::ModeKind::Resize)
             drag=editing::resizeDragOutSize(transformSession_->draft.width,transformSession_->draft.height,*transformPointer_);
+        else if(transformDrag_&&transformPointer_&&transformSession_&&transformOwner_==p&&transformDrag_->mode.kind==editing_transform::ModeKind::Rotate)
+            drag=editing::rotationDragOutSize(transformSession_->draft.rotation,*transformPointer_);
         else if(textHandle_>=0&&textResizeDragSize_)drag=textResizeDragSize_;
         canvas()->setDragSize(std::move(drag));
     }
@@ -161,6 +163,7 @@ void MainWindow::refreshPaletteControls(){
     paletteSwatches_->setColors(masked?QColor(maskPaintWhite_?Qt::white:Qt::black):foreground_,masked?QColor(maskPaintWhite_?Qt::black:Qt::white):background_);
     // The Brush bar shows the foreground color; a mask paints only black or white, which the swatches already show.
     if(auto* well=dynamic_cast<ui::ColorWell*>(findChild<QAbstractButton*>("brushColor"))){well->setColor(foreground_);well->setEnabled(!masked&&!stroke_&&!retouch_);}
+    if(auto* fill=dynamic_cast<ui::ColorWell*>(findChild<QAbstractButton*>("shapeFillColor")))fill->setColor(nextShapeFill());
 }
 void MainWindow::openPalette(bool background){
     if(stroke_||retouch_)return;

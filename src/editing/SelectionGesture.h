@@ -105,6 +105,7 @@ std::optional<DragOutSize> boxDragOutSize(Point anchor, Point dragged, Rect box,
 std::optional<DragOutSize> marqueeDragOutSize(const std::optional<LassoDraft>&);
 // A Move tool resize: the layer's whole-pixel size, beside the pointer.
 DragOutSize resizeDragOutSize(double width, double height, Point pointer);
+DragOutSize rotationDragOutSize(double degrees, Point pointer);
 // Source drawDragOutSize: a label of this view size 14 points above and right of the corner, flipped to the
 // other side within 4 points of the view's right or top edge, then kept 4 points inside the view.
 Rect dragOutLabelBox(Point corner, double width, double height, Rect view);

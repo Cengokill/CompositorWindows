@@ -55,12 +55,12 @@ QIcon arrangeIcon(int command){
 struct MovePreviewPlan { bool sprite{}; bool covered{}; bool masked{}; std::vector<const Layer*> above; };
 MovePreviewPlan planMovePreview(const Document& document,const Layer& moving){
     MovePreviewPlan plan;
-    const bool plain=!moving.group&&moving.raster&&moving.blend==Blend::Normal&&!moving.effects.active()&&moving.adjustmentJson.empty()&&moving.maskSourceId.empty()&&moving.shapeJson.empty()&&moving.parentId.empty()&&(!moving.mask||moving.mask->linked)&&std::none_of(document.layers.begin(),document.layers.end(),[&](const Layer& layer){return layer.maskSourceId==moving.id;});
+    const bool plain=!moving.group&&moving.raster&&moving.blend==Blend::Normal&&!moving.effects.active()&&moving.adjustmentJson.empty()&&moving.maskSourceId.empty()&&moving.parentId.empty()&&(!moving.mask||moving.mask->linked)&&std::none_of(document.layers.begin(),document.layers.end(),[&](const Layer& layer){return layer.maskSourceId==moving.id;});
     if(!plain)return plan;
     std::vector<const Layer*> top;for(const auto& layer:document.layers)if(layer.parentId.empty())top.push_back(&layer);
     auto at=std::find_if(top.begin(),top.end(),[&](const Layer* layer){return layer->id==moving.id;});if(at==top.end())return plan;
     for(auto it=std::next(at);it!=top.end();++it){const auto& layer=**it;if(!layer.visible)continue;
-        if(layer.group||layer.blend!=Blend::Normal||layer.effects.active()||!layer.adjustmentJson.empty()||!layer.maskSourceId.empty()||!layer.shapeJson.empty())return {};
+        if(layer.group||layer.blend!=Blend::Normal||layer.effects.active()||!layer.adjustmentJson.empty()||!layer.maskSourceId.empty())return {};
         if(!layer.raster)continue;plan.above.push_back(*it);}
     auto visible=editing_transform::visiblePlacements(document);
     plan.sprite=!moving.mask&&plan.above.empty()&&!visible.empty()&&visible.back().id==moving.id;
@@ -143,14 +143,14 @@ void MainWindow::updateTransform(Point point,Qt::KeyboardModifiers modifiers,boo
             if(state.duplicateOnDrag&&!state.duplicated&&point!=transformDrag_->start) {
                 auto source=std::find_if(state.original.layers.begin(),state.original.layers.end(),[&](const Layer& layer){return layer.id==state.target;});
                 if(source==state.original.layers.end())throw std::runtime_error("The duplicate target was removed");
-                Layer copy=*source;copy.id=newId();copy.name+=" Copy";state.target=copy.id;state.ids={copy.id};state.original.layers.insert(source+1,std::move(copy));state.duplicated=true;
+                Layer copy=*source;const auto slot=layers::duplicateSlot(state.original,state.target);copy.id=newId();copy.name+=" Copy";state.target=copy.id;state.ids={copy.id};state.original.layers.insert(state.original.layers.begin()+slot,std::move(copy));state.duplicated=true;
             }
             const auto targets=snapLines(state.original,state.ids).value_or(editing_transform::SnapTargets{});
             // Windows Ctrl retains handle distortion and temporarily suppresses
             // move snapping. Source Command and Control are context-mapped here.
             auto preview=editing_transform::previewDrag(*transformDrag_,point,lockRatio_,{modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::AltModifier),modifiers.testFlag(Qt::ControlModifier),modifiers.testFlag(Qt::ControlModifier)},targets,canvas()->pointsPerPixel());
             // A press that has not moved is a click: snapping must not shift the layer.
-            const bool clicked=transformDrag_->mode.kind==editing_transform::ModeKind::Move&&point.x==transformDrag_->start.x&&point.y==transformDrag_->start.y;
+            const bool clicked=(transformDrag_->mode.kind==editing_transform::ModeKind::Move||transformDrag_->mode.kind==editing_transform::ModeKind::Rotate)&&point.x==transformDrag_->start.x&&point.y==transformDrag_->start.y;
             if(clicked){state.draft=transformDrag_->original;state.corners=transformDrag_->originalCorners;}
             else if(preview.accepted){state.draft=preview.transform;state.corners=preview.distortion;if(!finish)canvas()->setSnapGuides(preview.snap.x,preview.snap.y);}
         }
@@ -158,7 +158,8 @@ void MainWindow::updateTransform(Point point,Qt::KeyboardModifiers modifiers,boo
         const bool plainMove=!state.pixels&&!state.corners&&!state.maskOnly&&!state.group&&state.ids.size()==1&&transformDrag_->mode.kind==editing_transform::ModeKind::Move;
         const Layer* moving=nullptr;if(plainMove)for(const auto& layer:state.original.layers)if(layer.id==state.ids.front())moving=&layer;
         const auto preview=moving?planMovePreview(state.original,*moving):MovePreviewPlan{};
-        const bool fast=moving&&(preview.sprite||preview.covered||preview.masked);
+        Transform unmoved=state.draft;if(moving){unmoved.x=moving->transform.x;unmoved.y=moving->transform.y;}
+        const bool fast=moving&&(moving->shapeJson.empty()||unmoved==moving->transform)&&(preview.sprite||preview.covered||preview.masked);
         if(fast){previewDraft_=state.draft;previewLayerId_=moving->id;}
         if(finish&&!state.persistent){applyTransformSession();return;}
         if(!finish&&fast&&canvas()&&canvas()->viewportBounds().valid&&movePreviewJob_){

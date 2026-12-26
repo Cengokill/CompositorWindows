@@ -66,7 +66,6 @@ int main(){
         auto original=value(100,200,100,50,90);const t::ViewMapping view{1.5,{57,-30}};
         auto geometry=t::OverlayGeometry::fromTransform(original,view);
         for(size_t i=0;i<8;++i)near(view.toDocument(geometry.handles[i]),t::outlinePoint(original,t::handleUnits[i]),"Document/view mapping");
-        near(std::hypot(geometry.rotationHandle.x-geometry.handles[1].x,geometry.rotationHandle.y-geometry.handles[1].y),28,"Stem must be DIP fixed");
         original.flipX=true;original.flipY=true;auto flipped=t::OverlayGeometry::fromTransform(original,view);require(flipped.handles==geometry.handles,"Flips swapped outline handles");
         require(t::contains(original,t::center(original))&&t::contains(original,{150,265})&&!t::contains(original,{190,225}),"Rotated bounds hit");
     });
@@ -74,9 +73,21 @@ int main(){
         const auto original=value(100,100,400,300,37);const auto g=t::OverlayGeometry::fromTransform(original,{});
         for(int i=0;i<8;++i)require(g.hit(g.handles[static_cast<size_t>(i)])==t::Mode{t::ModeKind::Resize,i},"Handle hit");
         for(size_t side=0;side<4;++side){const auto a=g.handles[side*2],b=g.handles[(side*2+2)%8];require(g.hit({a.x*.75+b.x*.25,a.y*.75+b.y*.25})==t::Mode{t::ModeKind::Resize,static_cast<int>(side*2+1)},"Rotated edge hit");}
-        require(g.hit(g.rotationHandle)==t::Mode{t::ModeKind::Rotate},"Rotation hit");require(!g.hit(t::center(original)),"Body should not count as handle");
+        require(!g.hit(t::center(original)),"Body should not count as handle");
         auto zero=t::OverlayGeometry::fromTransform(value(0,0,300,100,0),{});require(zero.resizeCursor(0)==t::Cursor::DiagonalDown&&zero.resizeCursor(1)==t::Cursor::Vertical&&zero.resizeCursor(3)==t::Cursor::Horizontal,"Cursor directions");
         require(zero.cursor({t::ModeKind::Resize,0},{false,false,true})==t::Cursor::Distort,"Command distortion cursor");require(zero.cursor({t::ModeKind::Move},{false,true})==t::Cursor::Duplicate,"Option duplicate cursor");
+    });
+    test("rotation_zone_just_outside_each_corner",[]{
+        for(const double angle:{0.,37.,143.})for(const double zoom:{.25,8.}){
+            const auto g=t::OverlayGeometry::fromTransform(value(100,100,800,600,angle),{zoom,{15,-20}});const auto middle=Point{(g.outline[0].x+g.outline[2].x)/2,(g.outline[0].y+g.outline[2].y)/2};
+            for(size_t i=0;i<4;++i){const auto corner=g.outline[i];const double length=std::hypot(corner.x-middle.x,corner.y-middle.y);const Point out{(corner.x-middle.x)/length,(corner.y-middle.y)/length};
+                const auto at=[&](double distance){return Point{corner.x+out.x*distance,corner.y+out.y*distance};};
+                require(g.hit(at(9))==t::Mode{t::ModeKind::Resize,static_cast<int>(2*i)},"Corner handle lost to rotation");
+                require(g.hit(at(11))==t::Mode{t::ModeKind::Rotate}&&g.hit(at(25.9))==t::Mode{t::ModeKind::Rotate},"No rotation outside the corner");
+                require(!g.hit(at(26.1)),"Rotation reaches too far");require(!g.hit(at(-18)),"Rotation inside the box");
+                near(g.rotationAngle(at(18)),std::atan2(out.y,out.x),"Rotation pointer angle");
+            }
+        }
     });
     test("snap_smallest_each_axis_fixed_ties_and_threshold",[]{
         t::SnapTargets targets{{0,9,91},{20,49,100}};auto snap=t::snapOffset({10,10,80,80},targets,10);
@@ -156,6 +167,15 @@ int main(){
         require(targets.centerXs==std::vector<double>{200,150}&&targets.centerYs==std::vector<double>{150,150},"Center lines must list the canvas and layer centers");
         auto draft=t::visiblePlacements(doc,[](const Layer& layer){auto transformed=layer.transform;transformed.x+=20;return transformed;});near(draft[0].transform.x,120,"Displayed transform callback");
     });
+    test("placements_skip_layers_clipped_to_a_hidden_base",[]{
+        Document doc;doc.width=400;doc.height=300;auto raster=Raster::filled(1,1);
+        Layer base;base.id="base";base.visible=false;base.raster=raster;base.transform=value();
+        Layer clipped=base;clipped.id="clipped";clipped.visible=true;clipped.maskSourceId="base";
+        Layer other=base;other.id="other";other.visible=true;
+        doc.layers={base,clipped,other};
+        const auto layers=t::visiblePlacements(doc);
+        require(layers.size()==1&&layers[0].id=="other","A layer clipped to a hidden base must not be a press, snap or distance target");
+    });
     test("source_press_outside_active_moves_option_delays_duplicate",[]{
         const auto original=value(150,100,100,100,0);std::vector<t::Placement> layers{{"active",original}};t::PressContext context;context.activeId="active";context.activeTransform=original;context.visibleLayers=layers;
         auto press=t::resolvePress(context,{20,20},{},{},{false,true});require(press&&press->layerId=="active"&&!press->picked&&press->duplicateOnFirstDrag&&press->mode.kind==t::ModeKind::Move,"Option outside layer must move duplicate on first drag");
@@ -192,7 +212,7 @@ int main(){
         drag.mode={t::ModeKind::Move};auto moved=*drag.movedCorners({3,4});for(size_t i=0;i<4;++i)near(moved[i],plus(c[i],{3,4}),"Distorted body move");
         require(t::usableCorners(c),"Valid corners refused");auto bow=c;std::swap(bow[1],bow[2]);require(!t::usableCorners(bow),"Bow tie accepted");
         drag.mode={t::ModeKind::Distort,0};auto invalid=t::previewDrag(drag,{200,200},false,{}, {},1);require(!invalid.accepted,"Host must retain last valid distortion");
-        auto g=t::OverlayGeometry::fromCorners(c,{2,{10,20}});require(!g.showsRotation&&g.rotationHandle==g.handles[1],"Distortion shows rotate handle");near(g.handles[7],{10,100},"Distortion midpoint");
+        auto g=t::OverlayGeometry::fromCorners(c,{2,{10,20}});require(!g.showsRotation,"Distortion allows rotation");for(const auto corner:g.outline)require(!g.hit(plus(corner,{-12,-12}))&&!g.hit(plus(corner,{12,12})),"Distortion has a rotation zone");near(g.handles[7],{10,100},"Distortion midpoint");
     });
     test("group_following_exact_move_uniform_rotation_and_flips",[]{
         const auto placement=value(20,30,40,20,397);auto old=value(0,0,100,100,0);auto moved=old;moved.x=13.25;moved.y=-8.5;

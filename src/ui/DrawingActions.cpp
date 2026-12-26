@@ -25,6 +25,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QSizePolicy>
+#include <QStatusBar>
 #include <QPushButton>
 #include <algorithm>
 #include <cmath>
@@ -127,17 +128,17 @@ void MainWindow::setupDrawingActions(){
     ui::addToolbarTitle(bar,"Shape","shapeTitle");
     auto*kind=new ui::SegmentedControl({"Rectangle","Ellipse","Line"});kind->setObjectName("shapeKind");kind->setAccessibleName("Shape kind");bar->addWidget(kind);kind->changed=[this](int i){if(refreshing_)return;cancelShape();shapeStyle_.kind=editing::ShapeKind(i);applyShapeStyleToSelection();finishShapeStyleEdit();refresh(false,false);};
     const auto shapeNumber=[this](const char* objectName,const char* accessibleName,double minimum,double maximum,int decimals){auto*field=ui::makeNumberField(minimum,maximum,minimum,accessibleName,decimals);field->setObjectName(objectName);field->releaseFocus=[this]{if(canvas())canvas()->setFocus();};connect(field,&QDoubleSpinBox::editingFinished,this,[this]{finishShapeStyleEdit();});return field;};
-    // The fill well edits the selected shape; with none selected it sets the color of the next shape, like the Brush color.
     auto*fill=new ui::ColorWell;fill->setObjectName("shapeFillColor");fill->setAccessibleName("Shape color");
     connect(fill,&QAbstractButton::clicked,this,[this]{
         const auto* layer=active();
         const bool shapeLayer=layer&&!layer->shapeJson.empty();
-        QColor initial=foreground_;
+        if(shapeLayer&&!canEditLayers())return;
+        QColor initial=nextShapeFill();
         if(shapeLayer){const auto stored=editing::decodeShapeStyle(layer->shapeJson);initial=QColor::fromRgbF(stored.red,stored.green,stored.blue);}
         const auto color=QColorDialog::getColor(initial,this,"Fill color");
         if(!color.isValid())return;
-        if(shapeLayer){background_=color;finishShapeStyleEdit();applyShapeStyleToSelection(std::nullopt,color);finishShapeStyleEdit();}
-        else foreground_=color;
+        if(shapeLayer){finishShapeStyleEdit();applyShapeStyleToSelection(std::nullopt,color);finishShapeStyleEdit();shapeFillChoice_=ShapeFillChoice{color,foreground_};}
+        else{foreground_=color;shapeFillChoice_.reset();}
         refreshGradient();refresh(false,false);
     });
     ui::addToolbarGroup(bar,{ui::makeCaption("Fill"),fill},"shapeFillGroup");
@@ -181,7 +182,7 @@ void MainWindow::setupDrawingActions(){
             if(style.kind!=editing::ShapeKind::Rectangle)style.smoothing=false;
             else if(stored.kind==editing::ShapeKind::Rectangle)style.smoothing=stored.smoothing;
             if(style.kind==editing::ShapeKind::Line)style.strokeEnabled=false;
-            style.red=foreground_.redF();style.green=foreground_.greenF();style.blue=foreground_.blueF();
+            const auto color=nextShapeFill();style.red=color.redF();style.green=color.greenF();style.blue=color.blueF();
             *active()=editing::restyleShape(*active(),style);
         });
     });
@@ -219,6 +220,43 @@ void MainWindow::setupDrawingActions(){
         if(tool_==Tool::Shape){finishShapeStyleEdit();applyShapeStyleToSelection(std::nullopt,color);finishShapeStyleEdit();}
         refreshGradient();refresh(false,false);
     });commands_->releaseShortcut(background);
+}
+namespace {
+struct PlacedShape {Document document;std::string layerId;editing::ShapeStyle style;};
+std::optional<PlacedShape> placeShape(const Document& source,const std::string& activeId,editing::Rect rect,editing::ShapeStyle style,const QColor& fill,std::string name,const std::string& layerId,double rasterScale){
+    if(style.kind==editing::ShapeKind::Line?(rect.width<1&&rect.height<1):(rect.width<1||rect.height<1))return {};
+    if(style.kind==editing::ShapeKind::Line){
+        const double padding=std::ceil(style.lineWidth/std::sqrt(2.)+1);
+        const double sx=rect.x+style.startX*rect.width,sy=rect.y+style.startY*rect.height,ex=rect.x+style.endX*rect.width,ey=rect.y+style.endY*rect.height;
+        rect={rect.x-padding,rect.y-padding,std::ceil(rect.width+2*padding)+1,std::ceil(rect.height+2*padding)+1};
+        style.startX=(sx-rect.x)/(rect.width-1);style.startY=(sy-rect.y)/(rect.height-1);style.endX=(ex-rect.x)/(rect.width-1);style.endY=(ey-rect.y)/(rect.height-1);
+    }
+    style.red=fill.redF();style.green=fill.greenF();style.blue=fill.blueF();
+    auto layer=editing::createShapeLayer(rect,style,std::move(name),rasterScale);
+    if(!layer)return {};
+    if(!layerId.empty())layer->id=layerId;
+    PlacedShape placed{source,layer->id,editing::decodeShapeStyle(layer->shapeJson)};
+    auto& next=placed.document;const auto [insertion,parent]=layers::insertionAbove(next,activeId);layer->parentId=parent;
+    next.layers.insert(next.layers.begin()+insertion,std::move(*layer));layers::adoptClipping(next,placed.layerId);validateDocument(next);
+    return placed;
+}
+}
+QColor MainWindow::nextShapeFill(){
+    if(shapeFillChoice_&&shapeFillChoice_->foreground.rgb()!=foreground_.rgb())shapeFillChoice_.reset();
+    return shapeFillChoice_?shapeFillChoice_->fill:foreground_;
+}
+void MainWindow::refreshShapePreview(){
+    auto* project=current();if(!project||!project->canvas)return;
+    std::shared_ptr<const Document> preview;
+    if(const auto rect=visibleShapeDraft();rect&&project->document){
+        const double longest=std::max({rect->width,rect->height,1.});
+        try{
+            if(auto placed=placeShape(*project->document,project->active,*rect,shapeDraftStyle_,nextShapeFill(),"Shape preview",shapeDraftId_,std::min({1.,project->canvas->zoom,2048/longest})))
+                preview=std::make_shared<const Document>(std::move(placed->document));
+        }catch(const std::exception& error){statusBar()->showMessage(error.what());}
+    }
+    if(!preview&&!project->shapePreview)return;
+    project->shapePreview=std::move(preview);project->canvas->invalidateComposite();
 }
 bool MainWindow::beginDrawing(Point point,Qt::KeyboardModifiers modifiers){
     if(tool_!=Tool::Gradient&&tool_!=Tool::Shape&&tool_!=Tool::Crop)return false;auto*p=current();if(!p||!p->document)return true;press_=point;
@@ -281,25 +319,13 @@ bool MainWindow::updateDrawing(Point point,Qt::KeyboardModifiers modifiers,bool 
     shapeDraftRect_=editing::dragBox(press_,corner,modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::AltModifier));
     if(shapeDraftStyle_.kind==editing::ShapeKind::Line){shapeDraftStyle_.startX=corner.x<press_.x?1:0;shapeDraftStyle_.endX=1-shapeDraftStyle_.startX;shapeDraftStyle_.startY=corner.y<press_.y?1:0;shapeDraftStyle_.endY=1-shapeDraftStyle_.startY;}
     if(!finish){refresh(false,false);return true;}
-    auto rect=*shapeDraftRect_;auto style=shapeDraftStyle_;cancelShape();
-    if(!canEditLayers()||(style.kind==editing::ShapeKind::Line?(rect.width<1&&rect.height<1):(rect.width<1||rect.height<1))){refresh(false,false);return true;}
-    if(style.kind==editing::ShapeKind::Line){
-        const double padding=std::ceil(style.lineWidth/std::sqrt(2.)+1);
-        const double sx=rect.x+style.startX*rect.width,sy=rect.y+style.startY*rect.height,ex=rect.x+style.endX*rect.width,ey=rect.y+style.endY*rect.height;
-        rect={rect.x-padding,rect.y-padding,std::ceil(rect.width+2*padding)+1,std::ceil(rect.height+2*padding)+1};
-        style.startX=(sx-rect.x)/(rect.width-1);style.startY=(sy-rect.y)/(rect.height-1);style.endX=(ex-rect.x)/(rect.width-1);style.endY=(ey-rect.y)/(rect.height-1);
-    }
-    style.red=foreground_.redF();style.green=foreground_.greenF();style.blue=foreground_.blueF();
-    auto layer=editing::createShapeLayer(rect,style,editing::nextShapeName(*p->document,style.kind));
-    if(!layer){refresh(false,false);return true;}
-    // SelectionClipboard.addPixelLayer inserts immediately above the active
-    // record, including a folder's record; it keeps the existing selection.
-    auto next=*p->document;const auto at=std::find_if(next.layers.begin(),next.layers.end(),[&](const Layer& value){return value.id==p->active;});
-    const auto insertion=at==next.layers.end()?next.layers.size():size_t(at-next.layers.begin())+1;
-    if(at!=next.layers.end())layer->parentId=at->group?at->id:at->parentId;
-    auto selected=std::vector<std::string>{layer->id};auto activeId=layer->id;
-    const auto committedStyle=editing::decodeShapeStyle(layer->shapeJson);
-    next.layers.insert(next.layers.begin()+insertion,std::move(*layer));validateDocument(next);
+    const auto rect=*shapeDraftRect_;const auto style=shapeDraftStyle_;cancelShape();
+    if(!canEditLayers()){refresh(false,false);return true;}
+    auto placed=placeShape(*p->document,p->active,rect,style,nextShapeFill(),editing::nextShapeName(*p->document,style.kind),{},1);
+    if(!placed){refresh(false,false);return true;}
+    auto next=std::move(placed->document);auto activeId=std::move(placed->layerId);
+    auto selected=std::vector<std::string>{activeId};
+    const auto committedStyle=std::move(placed->style);
     auto previousSelected=p->selected;const bool previousMask=p->maskSelected;finishOpacityEdit();finishShapeStyleEdit();
     // Keep the tool preferences and remember the actual committed style separately.
     shapeStyleLayer_=activeId;shapeStyleSynced_=committedStyle;
@@ -316,6 +342,7 @@ std::optional<editing::Rect> MainWindow::visibleShapeDraft() const {
 void MainWindow::cancelShape(){
     const bool hadDraft=!shapeDraftId_.empty();
     shapeDraftId_.clear();shapeDraftRect_.reset();
+    for(const auto& project:projects_)if(project->shapePreview){project->shapePreview.reset();if(project->canvas){project->canvas->invalidateComposite();project->canvas->update();}}
     if(hadDraft){refreshShapeControls();refreshStatusInfo();}
     if(canvas()){
         if(!hadDraft)canvas()->setShapeDraft({});
@@ -340,7 +367,6 @@ void MainWindow::refreshShapeControls(){
     }
     const bool controls=tool_==Tool::Shape||(shapeLayer&&!gradientTool&&tool_!=Tool::Crop);
     for(const char* name:{"shapeTitle","shapeFillGroup","shapeRestyleButton"})if(auto* control=findChild<QWidget*>(name))setToolbarControlVisible(bar,control,controls);
-    if(auto* fill=dynamic_cast<ui::ColorWell*>(findChild<QAbstractButton*>("shapeFillColor")))fill->setColor(shapeLayer?QColor::fromRgbF(shapeStyle_.red,shapeStyle_.green,shapeStyle_.blue):foreground_);
     if(auto* kind=ui::findSegmentedControl(this,"shapeKind")){kind->setCurrentIndex(int(shapeStyle_.kind));setToolbarControlVisible(bar,kind,controls);}
     const bool rectangleControls=controls&&shapeStyle_.kind==editing::ShapeKind::Rectangle;
     const bool lineControls=controls&&shapeStyle_.kind==editing::ShapeKind::Line;
@@ -371,11 +397,11 @@ void MainWindow::refreshShapeControls(){
     if(auto* well=findChild<QAbstractButton*>("shapeStrokeColor"))setToolbarControlVisible(bar,well,strokable&&shapeStyle_.strokeEnabled);
     if(!canvas())return;std::optional<NativeCanvas::ShapeDraftOverlay> overlay;
     if(const auto rect=visibleShapeDraft())
-        overlay=NativeCanvas::ShapeDraftOverlay{*rect,shapeDraftStyle_,{uint8_t(foreground_.red()),uint8_t(foreground_.green()),uint8_t(foreground_.blue()),255}};
+        overlay=NativeCanvas::ShapeDraftOverlay{*rect,shapeDraftStyle_};
     canvas()->setShapeDraft(std::move(overlay));
+    refreshShapePreview();
 }
 // Bar controls edit a selected shape directly and keep its fill, unlike Update Shape Style.
-// fill is only for a confirmed background colour while the Shape tool is active.
 void MainWindow::applyShapeStyleToSelection(std::optional<bool> smoothing,std::optional<QColor> fill){
     if(!shapeDraftId_.empty()||!active()||active()->shapeJson.empty()||!canEditLayers())return;
     const auto stored=editing::decodeShapeStyle(active()->shapeJson);

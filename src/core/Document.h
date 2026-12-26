@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace compositor {
@@ -198,6 +199,7 @@ struct Document {
     std::optional<Selection> selection;
     std::vector<Guide> guides;
     CmykProfilePtr cmykProfile;
+    bool hiddenBasesClip{};
     bool operator==(const Document&) const = default;
 };
 // Immutable render-only source override. It is never part of Document, history,
@@ -223,6 +225,7 @@ inline constexpr std::uint64_t maxRasterPixels = 100'000'000;
 // One imported raster plus four Split to Layers channel copies of a max-size image.
 inline constexpr std::uint64_t maxDocumentImagePixels = 5 * maxRasterPixels;
 void validateDocument(const Document&);
+std::unordered_set<std::string> shownLayerIds(const Document&);
 Pixel blendPixel(Pixel destination,Pixel source,Blend mode);
 class IRasterBackend {
 public:
@@ -234,7 +237,13 @@ public:
 // offsetX and offsetY select pixels inside a larger tile at x, y with the same sample positions.
 struct ScaledTile {double x{},y{};int width{},height{},offsetX{},offsetY{};};
 // Each Reduce Noise layer's picture of the whole document, by layer id. A null picture leaves its input unchanged.
-using ReduceNoiseFrames=std::vector<std::pair<std::string,std::shared_ptr<const Raster>>>;
+struct ReduceNoiseFrame{
+    std::string first;
+    std::shared_ptr<const Raster> second;
+    std::shared_ptr<const Layer> draft;
+    bool operator==(const ReduceNoiseFrame& other)const{return first==other.first&&second==other.second;}
+};
+using ReduceNoiseFrames=std::vector<ReduceNoiseFrame>;
 class SoftwareRenderer final:public IRasterBackend {
     std::shared_ptr<const LayerRenderPreview> preview_;
     int lensPreviewMaxEdge_{};
@@ -245,11 +254,12 @@ class SoftwareRenderer final:public IRasterBackend {
     mutable std::shared_ptr<const DeepImage> lensDeepFrame_;
     mutable int lensDeepX_{},lensDeepY_{};
     bool deferReduceNoise_{};
+    std::string noiseDraft_;
     mutable std::optional<Document> noiseDocument_;
     mutable ReduceNoiseFrames noiseFrames_;
 public:
     // Interactive renders never compute Reduce Noise: they show the pictures already made.
-    void deferReduceNoise(){deferReduceNoise_=true;noiseDocument_.reset();}
+    void deferReduceNoise(std::string draftLayer={}){deferReduceNoise_=true;noiseDraft_=std::move(draftLayer);noiseDocument_.reset();}
     // The pictures this renderer uses for a document. They stay the same while the document does.
     const ReduceNoiseFrames& reduceNoiseFrames(const Document&,const std::function<bool()>& cancelled={}) const;
     explicit SoftwareRenderer(std::shared_ptr<const LayerRenderPreview> preview={},int lensPreviewMaxEdge=0):preview_(std::move(preview)),lensPreviewMaxEdge_(lensPreviewMaxEdge){}
@@ -288,10 +298,12 @@ class CompositeCache {
     size_t lastViewportPatchedTiles_{};
     int lensPreviewMaxEdge_{};
     bool deferReduceNoise_{};
+    std::string noiseDraft_;
     // The Reduce Noise pictures that composed the retained output.
     ReduceNoiseFrames noise_,viewportNoise_;
 public:
     void setDeferReduceNoise(bool defer){if(deferReduceNoise_==defer)return;deferReduceNoise_=defer;reset();}
+    void setNoiseDraft(std::string layer){noiseDraft_=std::move(layer);}
     void setLensPreviewMaxEdge(int edge){if(edge<0)edge=0;if(lensPreviewMaxEdge_==edge)return;lensPreviewMaxEdge_=edge;reset();}
     std::shared_ptr<const Raster> render(const Document&);
     CompositeViewport renderViewport(const Document&,double x,double y,double width,double height,double unitsPerPixel=1,size_t maxVisibleTiles=64,size_t maxRetainedTiles=256,std::shared_ptr<const LayerRenderPreview> preview={},const std::function<bool()>& cancelled={});
@@ -302,7 +314,7 @@ public:
     size_t lastViewportPatchedTiles()const{return lastViewportPatchedTiles_;}
     void reset(){previous_.reset();output_.reset();viewportPrevious_.reset();viewportTiles_.clear();viewportUnits_=viewportPhaseX_=viewportPhaseY_=0;viewportTick_=0;viewportPreview_.reset();noise_.clear();viewportNoise_.clear();}
 };
-struct Snapshot { std::optional<Document> document; std::string activeLayer; uint64_t revision{}; };
+struct Snapshot { std::optional<Document> document; std::string activeLayer; uint64_t revision{}; std::vector<std::string> selected{}; };
 class History {
     struct Entry { std::string name; Snapshot before,after; };
     std::vector<Entry> past_,future_;
@@ -319,9 +331,9 @@ public:
     size_t entryLimit{100},byteLimit{defaultByteLimit};
     // A session may retain a small number of essential steps above the byte budget.
     size_t minimumEntries{};
-    void begin(std::string name,const std::optional<Document>& doc,const std::string& active);
-    void end(const std::optional<Document>& doc,const std::string& active);
-    void end(std::optional<Document>& doc,const std::string& active);
+    void begin(std::string name,const std::optional<Document>& doc,const std::string& active,std::vector<std::string> selected={});
+    void end(const std::optional<Document>& doc,const std::string& active,std::vector<std::string> selected={});
+    void end(std::optional<Document>& doc,const std::string& active,std::vector<std::string> selected={});
     std::optional<Snapshot> cancel() noexcept;
     std::optional<Snapshot> undo();
     std::optional<Snapshot> redo();

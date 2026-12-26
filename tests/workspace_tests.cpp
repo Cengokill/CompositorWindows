@@ -5,6 +5,7 @@
 #include <QInputDialog>
 #include <QTimer>
 #include "ui/LayerPanel.h"
+#include "ui/ProjectLayerDrag.h"
 #include "core/DocumentExport.h"
 #include "persistence/ProjectStore.h"
 #include <QComboBox>
@@ -12,6 +13,7 @@
 #include <QImage>
 #include <QMimeData>
 #include <QUrl>
+#include <QSettings>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTemporaryDir>
@@ -26,7 +28,9 @@ template<class T>T* control(QObject*object,const char*name){auto*p=object->findC
 void action(MainWindow&w,const char*text){for(auto*a:w.findChildren<QAction*>())if(a->text()==text){a->trigger();return;}throw std::runtime_error("Action missing");}
 }
 int main(int argc,char**argv){QApplication app(argc,argv);std::cout<<std::unitbuf;int passed=0,failed=0;
-auto test=[&](const char*name,std::function<void()>fn){try{fn();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}};
+QTemporaryDir preferences;if(!preferences.isValid())return 2;
+QCoreApplication::setOrganizationName("CompositorFixture");QCoreApplication::setApplicationName("Workspace");QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
+auto test=[&](const char*name,std::function<void()>fn){try{QSettings().clear();QApplication::clipboard()->clear();fn();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception&e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}};
 test("initial_empty_tab_create_undo_redo_same_tab",[]{
  MainWindow w(true);auto&p=w.addEmptyProject();auto*tabs=w.findChild<QTabWidget*>();check(tabs->count()==1&&!p.document&&p.page->currentWidget()==p.welcome,"Initial window is not one empty welcome tab");
  control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->setValue(91);control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->setValue(67);control<QPushButton>(p.welcome,"createCanvas")->click();
@@ -144,6 +148,173 @@ test("paste_inherits_parent_floors_external_center_and_duplicate_shares_source",
  const auto& pasted=p.document->layers.back();check(pasted.parentId=="g"&&pasted.name=="Layer 2"&&pasted.transform.x==36&&pasted.transform.y==23,"Paste parent/name/floor origin wrong");
  const auto source=pasted.raster;const auto transform=pasted.transform;action(w,"Layer via Copy");check(p.document->layers.size()==4&&p.document->layers.back().raster==source&&p.document->layers.back().transform==transform&&p.document->layers.back().parentId=="g","Layer via Copy without selection resampled or lost parent");
 });
+test("copied_layers_paste_into_another_project_as_one_step",[]{
+ MainWindow w(true);
+ auto make=[](const std::string&id,double x,Pixel color){Layer l;l.id=id;l.name=id;l.transform={x,4,8,8};l.raster=Raster::filled(8,8,color);return l;};
+ Document d;d.id=newId();d.width=96;d.height=64;const auto a=newId(),b=newId(),c=newId();
+ d.layers={make(a,2,{200,0,0,255}),make(b,20,{0,200,0,255}),make(c,40,{0,0,200,255})};d.layers[0].name="A";d.layers[1].name="B";d.layers[2].name="C";d.layers[2].opacity=.5;
+ Document other;other.id=newId();other.width=60;other.height=40;other.layers={make(newId(),0,{9,9,9,255})};
+ auto&source=w.addProject(d);auto&target=w.addProject(other);auto*tabs=w.findChild<QTabWidget*>();
+ tabs->setCurrentWidget(source.page);source.active=c;source.selected={a,c};action(w,"Copy");
+ for(auto*item:w.findChildren<QAction*>())if(item->text()=="Cut")check(!item->isEnabled(),"Cut is enabled for a layer selection");
+ check(source.document==std::optional(d)&&source.history.undoCount()==0,"Copy changed the source");
+ const auto*mime=QApplication::clipboard()->mimeData();check(mime->hasFormat(ui::layerClipboardMime)&&mime->hasImage(),"Clipboard lacks layers or the image for other applications");
+ const auto image=QApplication::clipboard()->image();check(image.width()==46&&image.height()==8,"Merged image was not cropped to the copied layers");
+ tabs->setCurrentWidget(target.page);target.selected={target.active};const auto previous=target.selected;action(w,"Paste");
+ check(target.document->layers.size()==3&&target.document->layers[1].name=="A copy"&&target.document->layers[2].name=="C copy"&&target.document->layers[2].opacity==.5,"Paste lost layers, order or data");
+ check(target.document->layers[2].transform.x-target.document->layers[1].transform.x==38&&target.document->layers[1].transform.x==7&&target.document->layers[1].transform.y==16,"Paste did not centre the block");
+ check(target.history.undoCount()==1&&target.selected.size()==2&&source.document==std::optional(d),"Paste was not one step selecting the copies");
+ const auto pasted=target.document;const auto copies=target.selected;
+ QTemporaryDir dir;check(dir.isValid(),"temporary project directory");const auto path=std::filesystem::path(dir.filePath("Pasted.comp").toStdWString());ProjectStore store(makeWicProjectCodec());store.save(path,*pasted,target.active);
+ check(store.load(path).document.layers.size()==3,"Reopened project lost pasted layers");
+ action(w,"Undo Paste");check(target.document==std::optional(other)&&target.selected==previous,"Undo did not remove the paste and restore the selection");
+ action(w,"Redo Paste");check(target.document==pasted&&target.selected==copies,"Redo lost the pasted layers or their selection");
+ action(w,"Paste in Place");check(target.document->layers.size()==5&&target.document->layers[3].transform.x==2&&target.document->layers[4].transform.x==40,"Paste in Place moved the layers");
+ QImage outside(5,3,QImage::Format_ARGB32);outside.fill(Qt::red);QApplication::clipboard()->setImage(outside);action(w,"Paste");
+ check(target.document->layers.size()==6&&target.document->layers.back().raster->width==5,"An image copied elsewhere did not replace the copied layers");
+});
+test("layer_via_copy_duplicates_the_selection_without_the_clipboard",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ const auto folder=newId(),child=newId(),loose=newId();
+ Layer group;group.id=folder;group.group=true;group.name="Group";group.transform={0,0,96,64};
+ Layer inner;inner.id=child;inner.parentId=folder;inner.name="Child";inner.transform={3,4,8,8};inner.raster=Raster::filled(8,8,{20,50,70,255});
+ Layer other=inner;other.id=loose;other.parentId.clear();other.name="Loose";
+ d.layers={group,inner,other};auto&p=w.addProject(d);QApplication::clipboard()->setText("kept");
+ p.active=loose;p.selected={folder,loose};action(w,"Layer via Copy");
+ check(p.document->layers.size()==6&&p.selected.size()==2&&p.history.undoCount()==1&&p.document->layers.back().transform==other.transform,"Layer via Copy did not duplicate the selection in place");
+ check(QApplication::clipboard()->text()=="kept","Layer via Copy used the clipboard");
+ action(w,"Undo Duplicate Layers");check(p.document==std::optional(d)&&p.selected==std::vector<std::string>{folder,loose},"Undo did not restore the selection");
+});
+test("layer_shortcuts_work_from_the_focused_layers_panel",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;Layer l;l.id=newId();l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});d.layers={l};auto&p=w.addProject(d);
+ w.show();w.activateWindow();QApplication::processEvents();auto*tree=control<QTreeWidget>(&w,"layersTree");tree->setFocus();QApplication::processEvents();check(tree->hasFocus(),"Layers panel did not take focus");
+ QTest::keyClick(tree,Qt::Key_C,Qt::ControlModifier);check(QApplication::clipboard()->mimeData()->hasFormat(ui::layerClipboardMime),"Ctrl+C in the Layers panel did not copy the layer");
+ QTest::keyClick(tree,Qt::Key_V,Qt::ControlModifier);check(p.document->layers.size()==2,"Ctrl+V in the Layers panel did not paste");
+ QTest::keyClick(tree,Qt::Key_V,Qt::ControlModifier|Qt::ShiftModifier);check(p.document->layers.size()==3,"Ctrl+Shift+V in the Layers panel did not paste");
+ QTest::keyClick(tree,Qt::Key_J,Qt::ControlModifier);check(p.document->layers.size()==4,"Ctrl+J in the Layers panel did not duplicate");
+});
+test("new_tab_takes_copied_layer_bounds_and_a_replaced_clipboard_releases_the_layers",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;std::vector<uint8_t>half(8*8*4,0);for(int y=0;y<8;++y)for(int x=0;x<4;++x)half[(y*8+x)*4+3]=255;
+ Layer l;l.id=newId();l.transform={2,4,8,8};l.raster=Raster::fromRgba(8,8,half.data(),32);d.layers={l};auto&p=w.addProject(d);action(w,"Copy");
+ action(w,"&New Canvas…");auto*page=w.findChild<QTabWidget*>()->currentWidget();
+ check(control<QDoubleSpinBox>(page,"newCanvasWidth")->value()==8&&control<QDoubleSpinBox>(page,"newCanvasHeight")->value()==8,"New tab did not take the size of the copied layers");
+ action(w,"Close Project");const auto token=QApplication::clipboard()->mimeData()->data(ui::layerClipboardMime);QApplication::clipboard()->setText("elsewhere");QApplication::processEvents();
+ auto*stale=new QMimeData;stale->setData(ui::layerClipboardMime,token);QApplication::clipboard()->setMimeData(stale);QApplication::processEvents();
+ action(w,"Paste");check(p.document->layers.size()==1,"Replaced layers were kept in memory");
+});
+test("copy_with_a_pixel_selection_still_copies_pixels",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;Layer l;l.id=newId();l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});d.layers={l};w.addProject(d);
+ action(w,"All");action(w,"Copy");const auto*mime=QApplication::clipboard()->mimeData();check(!mime->hasFormat(ui::layerClipboardMime)&&mime->hasImage(),"Pixel copy was replaced by a layer copy");
+});
+test("paste_with_folder_selected_creates_sibling_above_folder",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ Layer outer;outer.id="outer";outer.group=true;outer.name="Outer";outer.transform={0,0,96,64};
+ Layer inner;inner.id="inner";inner.group=true;inner.parentId="outer";inner.name="Inner";inner.transform={0,0,96,64};
+ Layer leaf;leaf.id="leaf";leaf.parentId="inner";leaf.name="Layer 1";leaf.transform={0,0,96,64};leaf.raster=Raster::filled(96,64,{20,50,70,255});
+ Layer top;top.id="top";top.name="Top";top.transform={0,0,96,64};
+ d.layers={outer,inner,leaf,top};auto&p=w.addProject(d);
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);
+ p.active="inner";p.selected={"inner"};action(w,"Paste");
+ check(p.document->layers.size()==5&&p.document->layers[3].id==p.active&&p.document->layers[3].parentId=="outer"&&p.document->layers[4].id=="top","Paste above a nested folder did not become its sibling right after its last descendant");
+ check(p.history.undoCount()==1&&p.history.undoName()=="Paste","Paste above a folder was not one undo step");
+ action(w,"Undo Paste");check(p.document->layers.size()==4&&p.document->layers[3].id=="top","Undo did not remove the pasted sibling");
+ action(w,"Redo Paste");check(p.document->layers.size()==5&&p.document->layers[3].parentId=="outer"&&p.document->layers[4].id=="top","Redo lost the pasted sibling parent or order");
+ p.active="outer";p.selected={"outer"};action(w,"Paste");
+ check(p.document->layers.size()==6&&p.document->layers[4].id==p.active&&p.document->layers[4].parentId.empty()&&p.document->layers[5].id=="top","Paste above a root folder did not become a root sibling after its last descendant");
+});
+test("paste_with_folder_selected_goes_right_after_folder_when_sibling_precedes_its_children",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ Layer folder;folder.id="folder";folder.group=true;folder.name="Folder";folder.transform={0,0,96,64};
+ Layer moved;moved.id="moved";moved.name="Moved";moved.transform={0,0,96,64};
+ Layer child;child.id="child";child.parentId="folder";child.name="Child";child.transform={0,0,96,64};
+ d.layers={folder,moved,child};auto&p=w.addProject(d);
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);
+ p.active="folder";p.selected={"folder"};action(w,"Paste");
+ check(p.document->layers.size()==4&&p.document->layers[1].id==p.active&&p.document->layers[1].parentId.empty()&&p.document->layers[2].id=="moved"&&p.document->layers[3].id=="child","Paste above a folder jumped over a sibling that precedes the folder's children");
+});
+test("paste_with_ordinary_layer_selected_stays_beside_it",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ Layer group;group.id="g";group.group=true;group.name="Group";group.transform={0,0,96,64};
+ Layer first;first.id="a";first.parentId="g";first.name="Layer 1";first.transform={0,0,96,64};first.raster=Raster::filled(96,64,{20,50,70,255});
+ Layer second;second.id="b";second.parentId="g";second.name="Layer 2";second.transform={0,0,96,64};second.raster=Raster::filled(96,64,{70,50,20,255});
+ d.layers={group,first,second};auto&p=w.addProject(d);
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);
+ p.active="a";p.selected={"a"};action(w,"Paste");
+ check(p.document->layers.size()==4&&p.document->layers[2].id==p.active&&p.document->layers[2].parentId=="g"&&p.document->layers[3].id=="b","Paste with an ordinary layer selected changed its placement");
+});
+test("new_blank_layer_joins_clipping_stack_only_inside_it",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ auto make=[&](const char*id,const char*parent,const char*base){Layer l;l.id=id;l.parentId=parent;l.maskSourceId=base;l.name=id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
+ Layer folder;folder.id="folder";folder.group=true;folder.name="Folder";folder.transform={0,0,96,64};
+ d.layers={make("base","",""),make("a","","base"),make("b","","base"),folder,make("inner","folder",""),make("member","folder","inner")};auto&p=w.addProject(d);
+ auto created=[&]{return *std::find_if(p.document->layers.begin(),p.document->layers.end(),[&](const Layer& l){return l.id==p.active;});};
+ p.active="a";p.selected={"a"};action(w,"New Layer");check(p.document->layers[2].id==p.active&&created().maskSourceId=="base"&&p.history.undoCount()==1,"Blank layer inserted inside a clipping stack did not join it as one step");
+ action(w,"Undo New Blank Layer");check(p.document->layers.size()==6&&p.document->layers[2].id=="b","Undo did not remove the adopted blank layer");
+ p.active="base";p.selected={"base"};action(w,"New Layer");check(p.document->layers[1].id==p.active&&created().maskSourceId=="base","Blank layer inserted above the base did not join the stack");
+ p.active="b";p.selected={"b"};action(w,"New Layer");check(created().maskSourceId.empty()&&p.document->layers[4].id==p.active,"Blank layer above the top clipped member was clipped");
+ p.active="inner";p.selected={"inner"};action(w,"New Layer");check(created().parentId=="folder"&&created().maskSourceId=="inner","Blank layer inside a folder did not join the folder's stack");
+});
+test("paste_joins_clipping_stack_only_inside_it",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ const auto base=newId(),a=newId(),b=newId();
+ auto make=[&](const std::string&id,const std::string&source){Layer l;l.id=id;l.maskSourceId=source;l.name="Layer "+id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
+ d.layers={make(base,""),make(a,base),make(b,base)};auto&p=w.addProject(d);
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::red);QApplication::clipboard()->setImage(image);
+ auto created=[&]{return *std::find_if(p.document->layers.begin(),p.document->layers.end(),[&](const Layer& l){return l.id==p.active;});};
+ p.active=a;p.selected={a};action(w,"Paste");check(p.document->layers[2].id==p.active&&created().maskSourceId==base&&p.history.undoCount()==1,"Paste inside a clipping stack did not join it as one step");
+ const auto adopted=p.active;action(w,"Undo Paste");check(p.document->layers.size()==3&&p.document->layers[2].id==b,"Undo did not remove the adopted paste");
+ action(w,"Redo Paste");check(p.document->layers[2].id==adopted&&p.document->layers[2].maskSourceId==base,"Redo did not restore the adopted clipping");
+ QTemporaryDir dir;check(dir.isValid(),"temporary project directory");const auto project=std::filesystem::path(dir.filePath("Clipped.comp").toStdWString());ProjectStore store(makeWicProjectCodec());store.save(project,*p.document,p.active);
+ const auto loaded=store.load(project).document;check(loaded.layers[2].id==adopted&&loaded.layers[2].maskSourceId==base,"Reopened project lost the adopted clipping");
+ action(w,"Undo Paste");
+ p.active=b;p.selected={b};action(w,"Paste");check(created().maskSourceId.empty(),"Paste above the top clipped member was clipped");
+ action(w,"Undo Paste");p.active=a;p.selected={a};action(w,"All");action(w,"Layer via Copy");check(p.document->layers.size()==4&&p.document->layers[2].id==p.active&&created().maskSourceId==base,"Layer via Copy inside a clipping stack did not join it");
+});
+test("text_goes_to_the_top_of_the_selected_folder",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ auto make=[&](const std::string&id,const std::string&parent,bool group){Layer l;l.id=id;l.parentId=parent;l.name=id;l.group=group;l.transform={0,0,96,64};return l;};
+ const auto outer=newId(),inner=newId(),leaf=newId(),side=newId(),empty=newId(),top=newId();
+ d.layers={make(outer,"",true),make(inner,outer,true),make(leaf,inner,false),make(side,outer,false),make(empty,"",true),make(top,"",false)};auto&p=w.addProject(d);
+ action(w,"Type (T)");
+ auto type=[&](const std::string&selected){p.active=selected;p.selected={selected};p.canvas->pointerDown({20,20},{});p.canvas->pointerUp({20,20},{});action(w,"Done");};
+ auto placed=[&](size_t index,const std::string&parent){return p.document->layers[index].id==p.active&&p.document->layers[index].text&&p.document->layers[index].parentId==parent;};
+ p.collapsedGroups.insert(outer);type(outer);check(placed(4,outer)&&p.history.undoCount()==1&&p.collapsedGroups.contains(outer),"Text was not placed at the top of the root folder");
+ const auto after=p.document;QTemporaryDir dir;check(dir.isValid(),"temporary project directory");const auto project=std::filesystem::path(dir.filePath("Text.comp").toStdWString());ProjectStore store(makeWicProjectCodec());store.save(project,*p.document,p.active);
+ const auto loaded=store.load(project).document;check(loaded.layers[4].text&&loaded.layers[4].parentId==outer&&loaded.layers[5].id==empty,"Reopened project lost the text placement");
+ action(w,"Undo New Text Layer");check(p.document->layers.size()==6,"Undo did not remove the text");action(w,"Redo New Text Layer");check(p.document==after,"Redo lost the text placement");action(w,"Undo New Text Layer");
+ type(inner);check(placed(3,inner),"Text was not placed at the top of the nested folder");action(w,"Undo New Text Layer");
+ type(empty);check(placed(5,empty)&&p.document->layers[6].id==top,"Text was not placed inside the empty folder");action(w,"Undo New Text Layer");
+ p.active=outer;p.selected={outer};p.canvas->pointerDown({10,10},{});p.canvas->pointerMove({80,50},{});p.canvas->pointerUp({80,50},{});action(w,"Done");check(placed(4,outer),"Paragraph text was not placed at the top of the selected folder");
+});
+test("text_goes_above_the_layer_active_when_typing_began",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ const auto folder=newId(),base=newId(),a=newId(),b=newId(),top=newId();
+ auto make=[&](const std::string&id,const std::string&parent,const std::string&source){Layer l;l.id=id;l.parentId=parent;l.maskSourceId=source;l.name=id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
+ Layer group=make(folder,"","");group.group=true;group.raster.reset();d.layers={group,make(base,folder,""),make(a,folder,base),make(b,folder,base),make(top,"","")};auto&p=w.addProject(d);
+ action(w,"Type (T)");
+ auto begin=[&]{p.active=a;p.selected={a};p.canvas->pointerDown({20,20},{});p.canvas->pointerUp({20,20},{});};
+ begin();QTest::keyClick(p.canvas,Qt::Key_Escape);check(p.document==std::optional(d)&&p.history.undoCount()==0,"Cancelled text changed the document");
+ begin();p.active=top;p.selected={top};action(w,"Done");
+ const auto&created=p.document->layers[3];check(created.id==p.active&&created.text&&created.parentId==folder&&created.maskSourceId==base&&p.history.undoCount()==1,"Text did not stay above the layer active when typing began");
+});
+test("layer_via_copy_of_a_folder_mask_goes_to_the_top_of_the_folder",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ Layer folder;folder.id="folder";folder.group=true;folder.name="Folder";folder.transform={0,0,96,64};folder.mask=Mask{std::make_shared<GrayRaster>(GrayRaster{1,1,{255}})};
+ Layer child;child.id="child";child.parentId="folder";child.name="Child";child.transform={0,0,96,64};
+ Layer top;top.id="top";top.name="Top";top.transform={0,0,96,64};
+ d.layers={folder,child,top};auto&p=w.addProject(d);p.active="folder";p.selected={"folder"};p.maskSelected=true;action(w,"All");action(w,"Layer via Copy");
+ check(p.document->layers.size()==4&&p.document->layers[2].id==p.active&&p.document->layers[2].parentId=="folder"&&p.document->layers[3].id=="top","Layer via Copy was not placed at the top of the folder");
+});
+test("duplicating_a_clipping_base_places_copy_above_the_stack",[]{
+ MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;
+ auto make=[&](const char*id,const char*base){Layer l;l.id=id;l.maskSourceId=base;l.name=id;l.transform={0,0,96,64};l.raster=Raster::filled(96,64,{20,50,70,255});return l;};
+ d.layers={make("base",""),make("a","base"),make("b","base"),make("other","")};auto&p=w.addProject(d);
+ for(const char*command:{"Duplicate Layer","Layer via Copy"}){
+  p.active="base";p.selected={"base"};action(w,command);check(p.document->layers.size()==5&&p.document->layers[3].id==p.active&&p.document->layers[3].maskSourceId.empty()&&p.document->layers[1].maskSourceId=="base"&&p.document->layers[2].maskSourceId=="base","Copy of a clipping base split its stack");
+  action(w,"Undo Duplicate Layer");check(p.document->layers.size()==4,"Undo did not remove the copy");
+ }
+ p.active="a";p.selected={"a"};action(w,"Duplicate Layer");check(p.document->layers[2].id==p.active&&p.document->layers[2].maskSourceId=="base","Copy of a clipped member left its stack");
+});
 test("copy_layer_to_empty_project_is_history_baseline",[]{
  MainWindow w(true);Document d;d.id=newId();d.width=96;d.height=64;Layer layer;layer.id="source";layer.transform={0,0,96,64};layer.raster=Raster::filled(96,64,{20,50,70,255});d.layers={layer};auto&source=w.addProject(d);auto&target=w.addEmptyProject(false);auto*tabs=w.findChild<QTabWidget*>();tabs->setCurrentWidget(source.page);
  QTimer::singleShot(0,[]{for(auto* widget:QApplication::topLevelWidgets())if(auto* dialog=qobject_cast<QInputDialog*>(widget)){auto* combo=dialog->findChild<QComboBox*>();check(combo&&combo->count()==2,"Copy destinations omitted empty tab");combo->setCurrentIndex(1);dialog->accept();}});
@@ -250,6 +421,53 @@ test("first_import_names_untitled_project",[]{
  const auto waitFor=[&](const char* text){for(int i=0;i<100&&!tabs->tabText(0).contains(text);++i)QTest::qWait(50);return tabs->tabText(0).contains(text);};
  w.importSelectedImages({first});check(waitFor("Sunset"),"First import did not name the project after the image");
  w.importSelectedImages({second});QTest::qWait(500);check(tabs->tabText(0).contains("Sunset")&&!tabs->tabText(0).contains("Harbor"),"A later import renamed the project again");
+});
+test("new_canvas_remembers_last_created_size_in_a_new_window",[]{
+ {MainWindow w(true);auto&p=w.addEmptyProject();control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->setValue(91);control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->setValue(67);control<QComboBox>(p.welcome,"newCanvasBackground")->setCurrentIndex(1);control<QPushButton>(p.welcome,"createCanvas")->click();check(p.document.has_value(),"Canvas was not created");}
+ MainWindow w(true);auto&p=w.addEmptyProject();
+ check(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->value()==91&&control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->value()==67,"Last created size was not restored");
+ check(control<QComboBox>(p.welcome,"newCanvasPreset")->currentIndex()==0&&control<QComboBox>(p.welcome,"newCanvasUnit")->currentData().toInt()==int(editing::PrintUnit::Pixels)&&control<QSpinBox>(p.welcome,"newCanvasResolution")->value()==72&&control<QComboBox>(p.welcome,"newCanvasBackground")->currentIndex()==0,"Restored card did not use Custom, Pixels, 72 DPI and Transparent");
+});
+test("new_canvas_remembers_print_sizes_as_pixels",[]{
+ MainWindow w(true);auto&p=w.addEmptyProject();
+ control<QComboBox>(p.welcome,"newCanvasUnit")->setCurrentIndex(1);control<QSpinBox>(p.welcome,"newCanvasResolution")->setValue(300);control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->setValue(4);auto*height=control<QDoubleSpinBox>(p.welcome,"newCanvasHeight");height->setValue(6);QTest::keyClick(height,Qt::Key_Return);
+ auto&q=w.addEmptyProject(false);
+ check(control<QDoubleSpinBox>(q.welcome,"newCanvasWidth")->value()==1200&&control<QDoubleSpinBox>(q.welcome,"newCanvasHeight")->value()==1800&&control<QComboBox>(q.welcome,"newCanvasUnit")->currentData().toInt()==int(editing::PrintUnit::Pixels),"Print size was not remembered in pixels");
+});
+test("new_canvas_remembered_size_selects_matching_pixel_preset",[]{
+ MainWindow w(true);auto&p=w.addEmptyProject();auto*preset=control<QComboBox>(p.welcome,"newCanvasPreset");
+ preset->setCurrentIndex(preset->findText("4K UHD · 3840 × 2160"));control<QPushButton>(p.welcome,"createCanvas")->click();
+ auto&q=w.addEmptyProject(false);
+ check(control<QComboBox>(q.welcome,"newCanvasPreset")->currentText()=="4K UHD · 3840 × 2160"&&control<QDoubleSpinBox>(q.welcome,"newCanvasWidth")->value()==3840,"Matching pixel preset was not selected");
+});
+test("new_canvas_keeps_remembered_size_without_blank_creation",[]{
+ MainWindow w(true);auto&p=w.addEmptyProject();control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->setValue(91);control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->setValue(67);control<QPushButton>(p.welcome,"createCanvas")->click();
+ const auto shows=[&](int width,int height){auto&next=w.addEmptyProject(false);return control<QDoubleSpinBox>(next.welcome,"newCanvasWidth")->value()==width&&control<QDoubleSpinBox>(next.welcome,"newCanvasHeight")->value()==height;};
+ QApplication::clipboard()->clear();
+ auto&q=w.addEmptyProject(false);auto*width=control<QDoubleSpinBox>(q.welcome,"newCanvasWidth");width->setValue(30000);control<QDoubleSpinBox>(q.welcome,"newCanvasHeight")->setValue(30000);control<QComboBox>(q.welcome,"newCanvasBackground")->setCurrentIndex(1);QTest::keyClick(width,Qt::Key_Return);
+ check(!q.document&&shows(91,67),"Unaccepted or refused size was remembered");
+ QImage image(23,17,QImage::Format_ARGB32);image.fill(Qt::green);QApplication::clipboard()->setImage(image);
+ auto&r=w.addEmptyProject(false);QTest::keyClick(control<QDoubleSpinBox>(r.welcome,"newCanvasWidth"),Qt::Key_V,Qt::ControlModifier);
+ check(r.document&&r.document->width==23,"Ctrl+V did not create the image canvas");
+ check(shows(23,17),"Clipboard size lost precedence over the remembered size");
+ QApplication::clipboard()->clear();
+ check(shows(91,67),"A pasted image canvas replaced the remembered size");
+});
+test("new_canvas_ignores_invalid_remembered_size",[]{
+ const std::pair<QVariant,QVariant> stored[]{{0,600},{800,30001},{"abc",600},{800,QVariant()}};
+ for(const auto&[width,height]:stored){
+  QSettings settings;settings.clear();settings.setValue("newCanvas/width",width);if(height.isValid())settings.setValue("newCanvas/height",height);settings.sync();
+  MainWindow w(true);auto&p=w.addEmptyProject();
+  check(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->value()==1920&&control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->value()==1080&&control<QComboBox>(p.welcome,"newCanvasPreset")->currentText()=="Full HD · 1920 × 1080","Invalid stored size did not fall back to the default");
+ }
+});
+test("new_canvas_restores_remembered_size_at_the_limits",[]{
+ const std::pair<int,int> stored[]{{30000,1},{1,30000},{30000,30000},{1,1}};
+ for(const auto&[width,height]:stored){
+  QSettings settings;settings.clear();settings.setValue("newCanvas/width",width);settings.setValue("newCanvas/height",height);settings.sync();
+  MainWindow w(true);auto&p=w.addEmptyProject();
+  check(control<QDoubleSpinBox>(p.welcome,"newCanvasWidth")->value()==width&&control<QDoubleSpinBox>(p.welcome,"newCanvasHeight")->value()==height&&control<QPushButton>(p.welcome,"createCanvas")->isEnabled(),"A valid stored size at a limit was rejected");
+ }
 });
 std::cout<<"{\"passed\":"<<passed<<",\"failed\":"<<failed<<",\"native_window\":false}\n";return failed?1:0;
 }

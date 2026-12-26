@@ -5,10 +5,7 @@
 #include "LayerPanelWidgets.h"
 #include "SegmentedControl.h"
 #include "ToolbarControls.h"
-#include <QApplication>
 #include <QCheckBox>
-#include <QDir>
-#include <QFileInfo>
 #include <QLabel>
 #include <QMessageBox>
 #include <QRandomGenerator>
@@ -208,12 +205,8 @@ bool MainWindow::beginRetouch(Point point,Qt::KeyboardModifiers modifiers) {
         const auto& document=*project->document;
         retouch::validateCanvasExtent(document.width,document.height);
         const auto remainingPixels=retouchPixelBudget(document,original,mask);
-        if(!brushGpu_) {
-            auto shader=QDir(QApplication::applicationDirPath()).filePath("shaders/BrushCoverage.hlsl");
-            if(!QFileInfo::exists(shader))shader=QStringLiteral(COMPOSITOR_SOURCE_ROOT)+"/shaders/BrushCoverage.hlsl";
-            try{brushGpu_=std::make_shared<graphics::D3D11BrushCoverage>(std::filesystem::path(shader.toStdWString()),warp_);}
-            catch(const std::exception& error){fallback=QString("Using software retouch coverage: ")+error.what();}
-        }
+        try{ensureBrushGpu();}
+        catch(const std::exception& error){fallback=QString("Using software retouch coverage: ")+error.what();}
         if(settings.mode==retouch::Mode::Clone&&settings.sampleAllLayers){sources.allLayersSource=retouch::compositeSource(document);sources.compositeDocument=document;}
         const auto selection=selected?selected->coverage:nullptr;
         auto working=original;
@@ -253,7 +246,7 @@ void MainWindow::publishRetouch(bool finish) {
     retouchOwner_->retouchPreview.reset();
 }
 
-bool MainWindow::updateRetouch(Point point,Qt::KeyboardModifiers modifiers) {
+bool MainWindow::updateRetouch(Point point,Qt::KeyboardModifiers modifiers,bool showPreview) {
     if(!retouch_)return tool_==Tool::CloneStamp||tool_==Tool::SpotHealing||tool_==Tool::Blur;
     try {
         if(current()!=retouchOwner_||!retouchOwner_->document||retouchOwner_->active!=retouchOriginal_->id||retouchOwner_->maskSelected!=retouchMask_){cancelRetouch();return true;}
@@ -261,14 +254,16 @@ bool MainWindow::updateRetouch(Point point,Qt::KeyboardModifiers modifiers) {
         if(!layer||*layer!=*retouchOriginal_)throw std::runtime_error("The retouch target changed during the stroke");
         point=constrainRetouch(point,modifiers);
         retouch_->append(point);lastBrushPoint_=point;
-        publishRetouch(false);refresh(true,false);
+        if(!showPreview)return true;
+        publishRetouch(false);refreshBrushPointer();
+        if(auto* view=canvas()){view->invalidateComposite();view->update();}
     } catch(const std::exception& error) {cancelRetouch();statusBar()->showMessage(error.what());}
     return true;
 }
 
 bool MainWindow::endRetouch(Point point,Qt::KeyboardModifiers modifiers) {
     if(!retouch_)return tool_==Tool::CloneStamp||tool_==Tool::SpotHealing||tool_==Tool::Blur;
-    updateRetouch(point,modifiers);
+    updateRetouch(point,modifiers,false);
     if(!retouch_)return true;
     try {
         publishRetouch(true);validateDocument(*retouchOwner_->document);

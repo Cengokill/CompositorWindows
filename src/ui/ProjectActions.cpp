@@ -38,6 +38,7 @@
 #include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QScopeGuard>
+#include <QSettings>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QTimer>
@@ -226,7 +227,7 @@ void MainWindow::initializeProject(EditorProject&project){
     project.canvas->showPixelGrid=true;
     project.canvas->pointerDown=[this](NativeCanvas::PointerSample p,Qt::KeyboardModifiers m){try{pointerBegin(p.position,m,1,p.pressure);}catch(const std::exception&e){pointerCancel();statusBar()->showMessage(e.what());}};
     project.canvas->pointerDoubleClick=[this](QPointF p,Qt::KeyboardModifiers m){try{pointerBegin(p,m,2);}catch(const std::exception&e){pointerCancel();statusBar()->showMessage(e.what());}};
-    project.canvas->pointerMove=[this](NativeCanvas::PointerSample p,Qt::KeyboardModifiers m){try{pointerUpdate(p.position,m,p.pressure.value_or(1));}catch(const std::exception&e){pointerCancel();statusBar()->showMessage(e.what());}};
+    project.canvas->pointerMove=[this](NativeCanvas::PointerSample p,Qt::KeyboardModifiers m){try{pointerUpdate(p.position,m,p.pressure.value_or(1),p.passed);}catch(const std::exception&e){pointerCancel();statusBar()->showMessage(e.what());}};
     project.canvas->pointerUp=[this](NativeCanvas::PointerSample p,Qt::KeyboardModifiers m){try{pointerEnd(p.position,m,p.pressure.value_or(1));}catch(const std::exception&e){pointerCancel();statusBar()->showMessage(e.what());}};
     project.canvas->viewChanged=[this]{refreshZoomControl();refreshStatusInfo();};
     project.canvas->pointerCancel=[this]{pointerCancel();};project.canvas->pointerInterrupted=[this]{interruptPointer();};
@@ -256,7 +257,7 @@ void MainWindow::initializeProject(EditorProject&project){
         if(!bounds.valid||!owner->document)return false;
         *requested=bounds;
         auto request=viewportSnapshot(*owner,bounds);
-        if(!request.preview)requestReduceNoise(*owner,request.document);
+        if(!request.preview&&!owner->shapePreview)requestReduceNoise(*owner,request.document);
         request.retainViewportCache=!request.preview&&!request.crop&&request.document==*owner->document;
         zoomJob->submit(std::move(request));
         return true;
@@ -312,6 +313,11 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
     auto*form=new QFormLayout(panel);form->setContentsMargins(28,28,28,26);form->setVerticalSpacing(14);form->setHorizontalSpacing(18);
     auto*heading=new QLabel("New canvas");heading->setObjectName("newCanvasHeading");QFont font=heading->font();font.setPointSize(20);heading->setFont(font);form->addRow(heading);
     auto draft=std::make_shared<NewCanvasDraft>();
+    {
+        const QSettings settings;
+        const int lastWidth=settings.value("newCanvas/width").toInt(),lastHeight=settings.value("newCanvas/height").toInt();
+        if(lastWidth>=1&&lastWidth<=30000&&lastHeight>=1&&lastHeight<=30000){draft->width=lastWidth;draft->height=lastHeight;}
+    }
     auto*preset=new ui::CapsuleDropdown;preset->useGlassPopup();preset->setObjectName("newCanvasPreset");preset->setAccessibleName("Canvas preset");
     preset->addItem("Custom",-1);
     std::string_view category;int defaultPreset=0;
@@ -319,7 +325,7 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
         const auto& item=newCanvasPresets[entry];
         if(item.category!=category){category=item.category;preset->addItem(QString::fromUtf8(item.category));static_cast<QStandardItemModel*>(preset->model())->item(preset->count()-1)->setEnabled(false);}
         preset->addItem(item.label,entry);
-        if(item.unit==editing::PrintUnit::Pixels&&item.width==1920&&item.height==1080)defaultPreset=preset->count()-1;
+        if(item.unit==editing::PrintUnit::Pixels&&item.width==draft->width&&item.height==draft->height)defaultPreset=preset->count()-1;
     }
     preset->setCurrentIndex(defaultPreset);
     auto*unit=new ui::CapsuleDropdown;unit->useGlassPopup();unit->setObjectName("newCanvasUnit");unit->setAccessibleName("Canvas units");
@@ -329,7 +335,7 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
     auto*background=new ui::CapsuleDropdown;background->useGlassPopup();background->setObjectName("newCanvasBackground");background->setAccessibleName("Background");
     background->addItem("Transparent",QColor(Qt::transparent));background->addItem("White",QColor(Qt::white));background->addItem("Black",QColor(Qt::black));
     auto*summary=new QLabel;summary->setObjectName("newCanvasSummary");
-    if(!first){const auto image=QApplication::clipboard()->image();if(!image.isNull()&&image.width()<=30000&&image.height()<=30000){draft->width=image.width();draft->height=image.height();preset->setCurrentIndex(0);}}
+    if(!first){const auto size=holdsCopiedLayers()?copiedLayersSize().value_or(QSize{}):QApplication::clipboard()->image().size();if(!size.isEmpty()&&size.width()<=30000&&size.height()<=30000){draft->width=size.width();draft->height=size.height();preset->setCurrentIndex(0);}}
     form->addRow("Preset",preset);form->addRow("Units",unit);form->addRow("Width",width);form->addRow("Height",height);form->addRow("Resolution",resolution);form->addRow("Background",background);form->addRow(summary);
     auto*buttons=new QDialogButtonBox;auto*open=buttons->addButton("Open project",QDialogButtonBox::ActionRole);auto*import=buttons->addButton("Import image",QDialogButtonBox::ActionRole);import->setObjectName("welcomeImportImage");auto*create=buttons->addButton("Create canvas",QDialogButtonBox::AcceptRole);create->setObjectName("createCanvas");create->setDefault(true);for(auto*button:{open,import,create})button->setProperty("pill",true);create->setProperty("primary",true);form->addRow(buttons);
     connect(open,&QPushButton::clicked,this,[this]{openProjectDialog();});connect(import,&QPushButton::clicked,this,[this]{importWelcomeImage();});
@@ -380,7 +386,7 @@ EditorProject& MainWindow::addEmptyProject(bool reuseEmpty){
         if(pasted&&!solid){layer.name="Paste";layer.raster=pasted;}
         document.layers.push_back(layer);
         if(pasted&&solid){layer=Layer{};layer.id=newId();layer.name="Paste";layer.transform={0,0,double(pasted->width),double(pasted->height)};layer.raster=pasted;document.layers.push_back(layer);}
-        raw->history.begin("New Canvas",std::nullopt,{});raw->document=std::move(document);raw->active=layer.id;raw->selected={layer.id};raw->history.end(raw->document,raw->active);refresh();raw->canvas->fit();raw->canvas->setFocus();
+        raw->history.begin("New Canvas",std::nullopt,{});raw->document=std::move(document);raw->active=layer.id;raw->selected={layer.id};raw->history.end(raw->document,raw->active);if(!pasted){QSettings settings;settings.setValue("newCanvas/width",draft->width);settings.setValue("newCanvas/height",draft->height);}refresh();raw->canvas->fit();raw->canvas->setFocus();
     };
     connect(create,&QPushButton::clicked,this,[createCanvas]{createCanvas(nullptr);});
     const auto createFromImage=[createCanvas](QImage image){

@@ -230,7 +230,9 @@ QDockWidget* MainWindow::setupLayersDock() {
     list->setObjectName("layerListStack");
     list->setMinimumWidth(0);
     list->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    layers_ = new ui::LayerTree(list);
+    auto* tree = new ui::LayerTree(list);
+    tree->yieldsAltArrows = [this] { return tool_ == Tool::Move; };
+    layers_ = tree;
     layers_->setObjectName("layersTree");
     layers_->setHeaderHidden(true);
     layers_->setAccessibleName("Layer list");

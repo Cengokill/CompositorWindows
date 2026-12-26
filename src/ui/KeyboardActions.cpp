@@ -50,6 +50,12 @@ bool MainWindow::handleEditingKey(QKeyEvent* event){
             if(plain&&selectionTool&&!selectionGesture_.active()&&hasSelection(*project->document)){
                 if(canEditLayers()){finishOpacityEdit();edit("Move Selection",[&](Document& document){document.selection=editing::moveSelectionCoverage(document.selection,delta);});}return true;
             }
+            if((modifiers&~Qt::ShiftModifier)==Qt::AltModifier&&tool_==Tool::Move){
+                if(!transformDrag_&&!selectionGesture_.active()&&(!transformSession_||applyTransformSession())&&canEditLayers()){
+                    finishOpacityEdit();auto result=layers::duplicateAndOffset(*project->document,layerSelection(),delta);
+                    if(result.changed)edit(result.action.c_str(),[&](Document& document){document=std::move(result.document);project->active=result.selection.primary;project->selected=result.selection.ids;project->maskSelected=false;},true,true);
+                }return true;
+            }
             if(plain&&tool_==Tool::Move){
                 const bool alreadyEditing=bool(transformSession_);
                 if((alreadyEditing||canEditLayers())&&startTransformSession(false)){

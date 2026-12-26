@@ -20,7 +20,7 @@ bool lensFrameFits(int width,int height,uint64_t budget=lensViewportPixelBudget)
 std::shared_ptr<const Raster> adjusted(const Layer& layer,std::shared_ptr<const Raster> current,graphics::RenderRegion region,const ReduceNoiseFrames& noise,const effects::AdjustmentRegion& adjustment,const std::function<bool()>& cancelled){
     if(effects::reduceNoiseAdjustment(layer.adjustmentJson)){
         const auto frame=std::find_if(noise.begin(),noise.end(),[&](const auto& value){return value.first==layer.id;});
-        return frame!=noise.end()&&frame->second?noise::place(*frame->second,std::move(current),region):current;
+        return frame!=noise.end()&&frame->second?noise::place(*frame->second,std::move(current),region,frame->draft.get()):current;
     }
     return effects::applyAdjustment(std::move(current),layer.adjustmentJson,nullptr,adjustment,cancelled);
 }
@@ -51,7 +51,7 @@ const ReduceNoiseFrames& SoftwareRenderer::reduceNoiseFrames(const Document& doc
     if(std::none_of(document.layers.begin(),document.layers.end(),[](const Layer& layer){return layer.adjustmentJson.find("Reduce Noise")!=std::string::npos;}))return none;
     if(noiseDocument_&&*noiseDocument_==document)return noiseFrames_;
     const std::string* previewLayer=preview_?&preview_->layer.id:nullptr;
-    auto frames=deferReduceNoise_?noise::cached(document,previewLayer):noise::compute(document,cancelled,previewLayer);
+    auto frames=deferReduceNoise_?noise::cached(document,previewLayer,noiseDraft_):noise::compute(document,cancelled,previewLayer);
     noiseFrames_=std::move(frames);noiseDocument_=document;
     return noiseFrames_;
 }

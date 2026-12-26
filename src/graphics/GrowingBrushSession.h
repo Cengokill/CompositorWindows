@@ -61,12 +61,14 @@ public:
     GrowingBrushSession& operator=(const GrowingBrushSession&)=delete;
     bool begin(Point,double pressure=1);
     bool append(Point,double pressure=1);
+    bool append(std::span<const Point>,double pressure=1);
     void flushCoverage();
     BrushSourceRect virtualBounds()const;
     std::vector<GrowingCoverageTile> coverageSnapshot()const;
     std::shared_ptr<const Raster> readOriginal(BrushSourceRect)const;
     // Healing publishes coverage patches even when their final bytes equal the
     // source. Selection clips pixel composition, not that source patch identity.
+    void deferComposition();
     void recomposeTouched(GrowingTileCompositor,bool retainCoveredTiles=false);
     std::shared_ptr<const GrowingBrushSnapshot> preview()const;
     std::shared_ptr<const GrowingBrushSnapshot> commit();

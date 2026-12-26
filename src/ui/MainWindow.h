@@ -43,8 +43,13 @@
 #include <QColor>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
 #include <vector>
 #include <unordered_set>
+#include <QJsonObject>
+#include <QUuid>
 class QMimeData;
 class QTimer;
 class QUrl;
@@ -55,6 +60,7 @@ class QSpinBox;
 class QToolButton;
 
 namespace compositor {
+namespace mcp {class Bridge;enum class Access;}
 namespace ui {class SegmentedControl;class ImportQueue;class WorkspaceDropQueue;class LayerOpacityField;class PaletteSwatches;}
 struct EditorProject {
     std::optional<Document> document;
@@ -77,8 +83,10 @@ struct EditorProject {
     std::shared_ptr<const editing::GradientPreview> gradientPreview;
     std::optional<std::pair<std::string,Blend>> blendPreview;
     std::shared_ptr<const Document> effectPreview;
+    std::shared_ptr<const Document> shapePreview;
     std::string brushLayerId;
     QString path;
+    QString mcpId{QUuid::createUuid().toString(QUuid::WithoutBraces)};
     QString defaultTitle{"Untitled"};
     // The image the document was opened from and the format it was last exported in. Session only, never saved in a
     // project. Undo never empties a tab again, so both stay with the document.
@@ -177,6 +185,7 @@ private:
     QColor background_{Qt::white};
     editing::GradientSettings gradientSettings_;
     editing::ShapeStyle shapeStyle_;
+    std::optional<ShapeFillChoice> shapeFillChoice_;
     // The layer whose style shapeStyle_ last loaded, and the stored style it matched; the bar reloads when either changes (e.g. undo).
     std::string shapeStyleLayer_;
     editing::ShapeStyle shapeStyleSynced_;
@@ -194,6 +203,7 @@ private:
     struct TextSession {
         EditorProject* owner{};
         std::string layerId;
+        std::string anchorLayerId;
         double originX{},originY{};
         // Origin when the session opened. Done without an edit compares against this,
         // so an automatic ink alignment does not replace the imported pixels.
@@ -270,6 +280,15 @@ private:
     std::unique_ptr<graphics::GrowingBrushSession> stroke_;
     EditorProject* pointerOwner_{};
     std::shared_ptr<graphics::D3D11BrushCoverage> brushGpu_;
+    struct BrushGpuState {
+        std::mutex mutex;
+        std::shared_ptr<graphics::D3D11BrushCoverage> gpu;
+        bool started{},failed{},failureNotified{};
+        std::string error;
+    };
+    std::shared_ptr<BrushGpuState> brushGpuState_=std::make_shared<BrushGpuState>();
+    void prepareBrushGpu();
+    void ensureBrushGpu();
     graphics::CloneCursorPreview cloneCursorPreview_;
     bool cloneCrosshairShown_{};
     Point press_;
@@ -313,6 +332,12 @@ private:
     void initializeCommands();
     void openCommandPalette();
     void openShortcutEditor();
+    void openMcpControl();
+    mcp::Access askMcpConsent();
+    QJsonObject performMcp(const QString& action,const QJsonObject& arguments);
+    QJsonObject mcpProjectSummary(EditorProject&);
+    EditorProject& mcpTargetProject(const QJsonObject& arguments,bool editing);
+    mcp::Bridge* mcpBridge_{};
     void bindCommand(QAction*,const QString& menu,const QString& label,std::function<void()>);
     ui::ImportQueue* ensureImportQueue();
     ui::WorkspaceDropQueue* ensureWorkspaceDropQueue();
@@ -330,7 +355,7 @@ private:
     void refreshGifTimeline();
     void stopGifPlayback();
     void selectGifFrame(size_t index);
-    void edit(const char* name,const std::function<void(Document&)>& operation,bool rebuildLayers=true);
+    void edit(const char* name,const std::function<void(Document&)>& operation,bool rebuildLayers=true,bool restoresSelection=false);
     QAction* action(QMenu*,const QString&,const QKeySequence&,std::function<void()>);
     void newDialog();
     void checkForUpdates();
@@ -359,7 +384,7 @@ private:
     std::function<void()> projectSaveBeforeWrite_;
     bool closeProject(int);
     void pointerBegin(QPointF,Qt::KeyboardModifiers,int clickCount=1,std::optional<double> pressure={});
-    void pointerUpdate(QPointF,Qt::KeyboardModifiers,double pressure=1);
+    void pointerUpdate(QPointF,Qt::KeyboardModifiers,double pressure=1,const std::vector<QPointF>& passed={});
     void pointerEnd(QPointF,Qt::KeyboardModifiers,double pressure=1);
     void pointerCancel();
     void interruptPointer();
@@ -367,6 +392,8 @@ private:
     std::optional<double> cropRatio();
     void changeCropRatio();
     void cancelShape();
+    QColor nextShapeFill();
+    void refreshShapePreview();
     void refreshShapeControls();
     void applyShapeStyleToSelection(std::optional<bool> smoothing={},std::optional<QColor> fill={});
     void finishShapeStyleEdit();
@@ -393,6 +420,7 @@ private:
     bool beginPalette(Point,Qt::KeyboardModifiers);
     bool updatePalette(Point,bool finish);
     void refreshBrushControls();
+    bool pencilTool() const{return (tool_==Tool::Brush||tool_==Tool::Eraser)&&!brushSettings_.antialiased;}
     void updateBrushPointer(QPointF,Qt::KeyboardModifiers);
     void clearBrushPointer();
     void refreshBrushPointer();
@@ -417,14 +445,14 @@ private:
     void setupRetouchActions();
     void refreshRetouchControls();
     bool beginRetouch(Point,Qt::KeyboardModifiers);
-    bool updateRetouch(Point,Qt::KeyboardModifiers);
+    bool updateRetouch(Point,Qt::KeyboardModifiers,bool showPreview=true);
     bool endRetouch(Point,Qt::KeyboardModifiers);
     void cancelRetouch();
     void publishRetouch(bool finish);
     Point constrainRetouch(Point,Qt::KeyboardModifiers);
     bool beginBrush(Point,Qt::KeyboardModifiers,std::optional<double> pressure);
     static void applyRememberedBrushPressure(graphics::BrushSessionSettings&);
-    bool updateBrush(Point,bool finish,double pressure=1);
+    bool updateBrush(Point,bool finish,double pressure=1,const std::vector<QPointF>& passed={});
     void publishBrush(std::shared_ptr<const graphics::GrowingBrushSnapshot>,bool finish=false);
     CompositeViewport brushViewport(EditorProject&,double,double,double,double,double);
     ui::ViewportCompositeJob::Request viewportSnapshot(EditorProject&,NativeCanvas::ViewportBounds);
@@ -465,8 +493,16 @@ private:
     bool eventFilter(QObject*,QEvent*) override;
     bool nativeEventFilter(const QByteArray&,void*,qintptr*) override;
     void copySelection(bool merged,bool cut=false,bool viaLayer=false);
-    void addPixelLayer(std::shared_ptr<const Raster>,Point,const char*);
-    void pasteSelection();
+    void addPixelLayer(std::shared_ptr<const Raster>,Point,const char*,bool besideFolder=false);
+    void pasteSelection(bool inPlace=false);
+    void copyLayers();
+    void pasteCopiedLayers(bool inPlace);
+    bool holdsCopiedLayers() const;
+    std::optional<QSize> copiedLayersSize() const;
+    void releaseReplacedLayers();
+    static QMimeData* imageClipboardData(const Raster&);
+    std::optional<layers::LayerClip> layerClip_;
+    QByteArray layerClipToken_;
     void pixelEdit(int operation);
     void setupLayerActions();
     void newBlankLayer();
@@ -572,6 +608,8 @@ public:
     EditorProject& addEmptyProject(bool reuseEmpty=true);
     EditorProject& addProject(Document d,QString title="Untitled",bool reuseEmpty=true);
     void addFeasibilityDocument();
+    bool startMcpBridge(const QString& pipeName);
+    QByteArray handleMcpRequest(const QByteArray& line);
     void openPath(const QString&);
     void receiveDropPaths(const QStringList&,NativeCanvas* destination=nullptr,std::optional<Point> point={});
     bool openProjectPaths(const QStringList&);
